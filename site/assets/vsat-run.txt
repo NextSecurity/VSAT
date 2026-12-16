@@ -1,0 +1,31 @@
+Simulated lab (govmomi vcsim + mock NSX Manager). No real infrastructure.
+[vsat] VSAT 2.8.0 starting; output: /tmp/vsat-lab/out
+[tls] Using operator-approved certificate pin for 127.0.0.1:18989 (session scope only).
+[session] Connected to vcenter 127.0.0.1:18989
+
+ Step timings
+   Connecting to 127.0.0.1:18989                            5.7s
+   Collecting vsphere.vcenter (ep-vc01)        1 objects   454ms
+   Collecting vsphere.events (ep-vc01)         7 objects    2.0s
+   Collecting vsphere.inventory (ep-vc01)      1 objects   295ms
+   Collecting vsphere.hosts (ep-vc01)         13 objects    7.3s
+   Collecting vsphere.vds (ep-vc01)            3 objects   221ms
+   Collecting vsphere.datastores (ep-vc01)     2 objects   115ms
+   Collecting vsphere.vms (ep-vc01)           30 objects   861ms
+   Connecting to 127.0.0.1:18443                           116ms
+   Collecting nsx.manager (ep-nsx01)           1 objects   241ms
+   Collecting nsx.fabric (ep-nsx01)            2 objects    27ms
+   Collecting nsx.networking (ep-nsx01)        3 objects   133ms
+   Collecting nsx.groups (ep-nsx01)            3 objects   125ms
+   Collecting nsx.dfw (ep-nsx01)               3 objects    98ms
+   Collecting nsx.gfw (ep-nsx01)               0 objects    16ms
+   Collecting nsx.inventory (ep-nsx01)         5 objects    18ms
+   Correlating inventory                                   177ms
+   Evaluating rules                                         6.4s
+   Building the engagement change timeline                 714ms
+   Modeling attack paths and failure impact                 55ms
+   Building cross-platform security graph                   2.5s
+   Writing report and evidence package                     12.4s
+   Total                                                   40.4s
+
+ Receipt: VSAT-GTDT-PRR4-GRVZ-9TJB   (read this code to your auditor)
