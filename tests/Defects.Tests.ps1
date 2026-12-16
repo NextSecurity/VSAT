@@ -178,9 +178,10 @@ Describe 'Windows PowerShell 5.1: TLS 1.2 for NSX/vCenter connections' {
     }
     It 'names the .NET Framework 4.7.1 requirement when the pinning callback does not compile' {
         # Fresh child process: the VsatTls type is not loaded there yet. The Add-Type function shadows the cmdlet.
-        $code = ". '$($script:VsatScript)' -LibraryMode; function Add-Type { throw 'error CS1061: ''HttpClientHandler'' does not contain a definition for ''ServerCertificateCustomValidationCallback''' }; " +
+        $code = ". '$($script:VsatScript)' -LibraryMode; `$script:VsatQuiet = `$true; function Add-Type { throw 'error CS1061: ''HttpClientHandler'' does not contain a definition for ''ServerCertificateCustomValidationCallback''' }; " +
             '"ok=$(Initialize-VsatTls)"; $script:VsatLog | ForEach-Object { $_.message }'
-        $out = (& $script:Shell -NoProfile -Command $code 6>$null) -join "`n"
+        # -EncodedCommand: Windows PowerShell 5.1 strips embedded double quotes from native arguments.
+        $out = (& $script:Shell -NoProfile -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code)))) -join "`n"
         $out | Should -Match 'ok=False'
         $out | Should -Match 'Certificate pinning needs \.NET Framework 4\.7\.1 or later on Windows PowerShell 5\.1 \(this machine has .+\)\. Install it, or use PowerShell 7\.4\+\.'
         $out | Should -Match 'OS trust store is still enforced'
