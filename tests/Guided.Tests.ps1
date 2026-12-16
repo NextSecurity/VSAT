@@ -87,6 +87,29 @@ Describe '-Guided start' {
     }
 }
 
+Describe '-Guided wiring in Invoke-VsatMain' {
+    BeforeEach {
+        $d = Join-Path ([IO.Path]::GetTempPath()) ('vsat-guided-' + [guid]::NewGuid().ToString('N'))
+        Mock Write-Host { }
+        Mock Get-Credential { throw 'credentials must not be requested' }
+    }
+    AfterEach { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It 'stops before target and credential prompts when the operator does not confirm' {
+        Mock Invoke-VsatGuidedPins { 4 }
+        Mock Get-VsatCliTargets { throw 'must not run' }
+        Invoke-VsatMain -A @{ Guided = $true; OutputPath = $d } | Should -Be 4
+        Should -Invoke Get-VsatCliTargets -Times 0
+    }
+
+    It 'continues to the credential prompts without asking for addresses again' {
+        Mock Invoke-VsatGuidedPins { $A.Server = @('vc01.test'); $A.NsxDeclaredAbsent = $true }
+        Mock Get-VsatCliTargets { throw 'targets reached' }
+        { Invoke-VsatMain -A @{ Guided = $true; OutputPath = $d } } | Should -Throw 'targets reached'
+        Should -Invoke Get-VsatCliTargets -Times 1 -ParameterFilter { -not $Interactive -and $Servers -eq 'vc01.test' -and $Scope.nsxDeclaredAbsent }
+    }
+}
+
 Describe '-Guided in the generated script' {
     It 'is a parameter of vsat.ps1' {
         (Get-Command $script:VsatScript).Parameters.Keys | Should -Contain 'Guided'
