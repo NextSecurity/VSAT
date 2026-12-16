@@ -47,6 +47,11 @@
     Output folder. Defaults to .\vsat-output\<timestamp>.
 .PARAMETER Cli
     Terminal-only workflow; no browser.
+.PARAMETER Guided
+    Interactive terminal run for field use (implies -Cli). Asks for the vCenter and NSX
+    addresses, shows each certificate's SHA-256 fingerprint and trust status, and pins an
+    untrusted certificate only after you compare it with the browser and type YES. Then it
+    asks for credentials and runs the assessment. Needs an interactive console.
 .PARAMETER Doctor
     Readiness check only.
 .PARAMETER Replay
@@ -100,6 +105,8 @@
 .EXAMPLE
     .\vsat.ps1 -Server vc01.example.local -NsxServer nsx01.example.local -Cli
 .EXAMPLE
+    .\vsat.ps1 -Guided
+.EXAMPLE
     .\vsat.ps1 -Replay .\assessment.vsat.zip
 .EXAMPLE
     .\vsat.ps1 -CollectOnly -EngagementStart 2026-09-01
@@ -126,6 +133,7 @@ param(
     [string]$AuditProfile = 'standard',
     [string]$OutputPath,
     [switch]$Cli,
+    [switch]$Guided,
     [switch]$Doctor,
     [string]$Replay,
     [string]$Baseline,
@@ -160,7 +168,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:VsatVersion = '2.8.0'
-$script:VsatBuildCommit = 'src-c812dbcdb39cd4aa'
+$script:VsatBuildCommit = 'src-4a040ba2e9411156'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -211,7 +219,7 @@ function Write-VsatLog {
     }
     if (-not $script:VsatQuiet -and $Level -ne 'debug') {
         $color = switch ($Level) { 'warn' { 'Yellow' } 'error' { 'Red' } default { 'Gray' } }
-        Write-Host ("[{0}] {1}" -f $Source, $safe) -ForegroundColor $color
+        Write-VsatConsoleLine -Text ("[{0}] {1}" -f $Source, $safe) -Color $color
     }
 }
 
@@ -608,11 +616,16 @@ function Invoke-VsatCollector {
     if (Test-VsatCancel) {
         $vsatCollRec.status = 'skipped'; $vsatCollRec.error = 'Run canceled'; $vsatCollRec.endedUtc = (Get-VsatUtcNow)
         $VsatCollEvidence.collection.collectors.Add($vsatCollRec)
+        Complete-VsatStep -Status skipped
         return
     }
     try {
-        $vsatCollCount = & $VsatCollScript
-        if ($vsatCollCount -is [array]) { $vsatCollCount = $vsatCollCount[-1] }
+        # Collector warnings go through the log: a raw warning would land on the live progress line.
+        $vsatCollOut = @(& $VsatCollScript 3>&1 | Where-Object {
+                if ($_ -isnot [System.Management.Automation.WarningRecord]) { return $true }
+                Write-VsatLog -Level warn -Source $VsatCollName -Message $_.Message
+            })
+        $vsatCollCount = $(if ($vsatCollOut.Count) { $vsatCollOut[-1] })
         if ($vsatCollCount -is [int]) { $vsatCollRec.objectCount = $vsatCollCount }
         elseif ($vsatCollCount -is [System.Collections.IDictionary]) {
             $vsatCollRec.objectCount = [int](Get-VsatProp $vsatCollCount 'count' 0)
@@ -627,6 +640,7 @@ function Invoke-VsatCollector {
     }
     $vsatCollRec.endedUtc = (Get-VsatUtcNow)
     $VsatCollEvidence.collection.collectors.Add($vsatCollRec)
+    Complete-VsatStep -Status $vsatCollRec.status -Count $vsatCollRec.objectCount
 }
 
 #endregion Model
@@ -646,18 +660,245 @@ function Initialize-VsatProgress {
     $script:VsatProgress.counts = @{}
     $script:VsatProgress.cancel = $false
     if (-not $script:VsatProgress.ContainsKey('log')) { $script:VsatProgress.log = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList)) }
+    # Step timing for the console (never persisted). steps: finished step records; current: the open one.
+    $script:VsatProgress.steps = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
+    $script:VsatProgress.current = $null
+    $script:VsatProgress.stepWatch = $null
+    $script:VsatProgress.runWatch = [System.Diagnostics.Stopwatch]::StartNew()
+    $script:VsatProgress.item = 0
+    $script:VsatProgress.items = 0
+    $script:VsatProgress.mode = 'off'
+    $script:VsatProgress.ascii = $false
+    # Held while a frame or a console line is written, so the renderer never draws mid-line.
+    $script:VsatProgress.gate = [System.Threading.SemaphoreSlim]::new(1, 1)
+    $script:VsatProgress.renderer = $null
+    $script:VsatProgress.rendererStop = $false
+}
+
+function Clear-VsatRunTiming {
+    # Drops steps recorded before the run (credential prompts, idle time in the browser).
+    if (-not $script:VsatProgress) { return }
+    $script:VsatProgress.steps.Clear()
+    $script:VsatProgress.current = $null
+    $script:VsatProgress.stepWatch = $null
+    $script:VsatProgress.runWatch = [System.Diagnostics.Stopwatch]::StartNew()
 }
 
 function Update-VsatProgress {
-    param([string]$Phase, [string]$Message, [switch]$Step)
-    if (-not $script:VsatProgress) { return }
-    if ($Phase) { $script:VsatProgress.phase = $Phase }
-    if ($Message) { $script:VsatProgress.message = (Protect-VsatText $Message) }
-    if ($Step) { $script:VsatProgress.step = [int]$script:VsatProgress.step + 1 }
+    param([string]$Phase, [string]$Message, [switch]$Step, [int]$Item, [int]$Items)
+    $P = $script:VsatProgress
+    if (-not $P) { return }
+    if ($Phase) { $P.phase = $Phase }
+    if ($Message) {
+        $P.message = (Protect-VsatText $Message)
+        if (-not $P.current -or $P.current.label -ne $P.message) {
+            Complete-VsatStep
+            $P.current = @{ label = $P.message; phase = $P.phase; status = 'ok'; count = $null; ms = 0; item = 0; items = 0 }
+            $P.stepWatch = [System.Diagnostics.Stopwatch]::StartNew()
+            $P.item = 0; $P.items = 0
+        }
+    }
+    if ($Step) { $P.step = [int]$P.step + 1 }
+    if ($PSBoundParameters.ContainsKey('Item')) {
+        $P.item = $Item
+        if ($P.current) {
+            $P.current.item = $Item
+            # The ETA clock starts once the first item is done: setup before the loop and the first
+            # item's warm-up (about 4 s of an 8 s host step in the vcsim lab) would inflate the rate.
+            if ($Item -gt 1 -and -not $P.current.itemWatch) { $P.current.itemWatch = [System.Diagnostics.Stopwatch]::StartNew(); $P.current.itemBase = $Item - 1 }
+        }
+    }
+    if ($PSBoundParameters.ContainsKey('Items')) { $P.items = $Items; if ($P.current) { $P.current.items = $Items } }
+}
+
+function Complete-VsatStep {
+    param([string]$Status = 'ok', [AllowNull()]$Count = $null)
+    $P = $script:VsatProgress
+    if (-not $P -or -not $P.current) { return }
+    $s = $P.current
+    $s.status = $Status
+    if ($null -ne $Count) { $s.count = [int]$Count }
+    $s.ms = $(if ($P.stepWatch) { $P.stepWatch.ElapsedMilliseconds } else { 0 })
+    [void]$P.steps.Add($s)
+    $P.current = $null
+    $P.stepWatch = $null
+    if ($P.mode -ne 'live' -and $P.mode -ne 'plain') { return }
+    $tag = $(if ($Status -eq 'ok') { 'ok' } else { $Status.ToUpperInvariant() })
+    $objects = $(if ($null -ne $s.count) { "$($s.count) objects" } else { '' })
+    # Lines stream before later labels exist, so the column is the fixed cap, not the longest label.
+    $text = '   {0,-6} {1,-48} {2,12} {3,7}' -f $tag, (Format-VsatLabel -Label ($s.label -replace '^Collecting ', '') -Width 48), $objects, (Format-VsatDuration -Span ([TimeSpan]::FromMilliseconds($s.ms)))
+    $color = switch ($Status) { 'ok' { 'Green' } 'denied' { 'Yellow' } 'error' { 'Yellow' } 'failed' { 'Red' } default { 'Gray' } }
+    if (-not $script:VsatQuiet) { Write-VsatConsoleLine -Text $text -Color $color }
+}
+
+function Format-VsatLabel {
+    param([string]$Label, [int]$Width)
+    if ($Label.Length -le $Width) { return $Label }
+    return $Label.Substring(0, $Width - 3) + '...'
+}
+
+function Write-VsatConsoleLine {
+    # Step and log lines are printed here, on the main thread, with Write-Host, so *> and
+    # Start-Transcript capture them. The live line is cleared first; the renderer redraws it.
+    # The clear goes to [Console]::Out, which those captures never see.
+    param([string]$Text, [string]$Color = 'Gray')
+    $P = $script:VsatProgress
+    if (-not $P -or -not $P.renderer) { Write-Host $Text -ForegroundColor $Color; return }
+    $P.gate.Wait()
+    try { [Console]::Out.Write("`r" + [char]27 + '[2K'); [Console]::Out.Flush(); Write-Host $Text -ForegroundColor $Color }
+    finally { [void]$P.gate.Release() }
 }
 
 function Test-VsatCancel {
     return [bool]($script:VsatProgress -and $script:VsatProgress.cancel)
+}
+
+function Get-VsatConsoleMode {
+    # live: one redrawn line (PowerShell 7+ on a real terminal). plain: one line per finished step,
+    # no ESC or CR (redirected, NO_COLOR, TERM=dumb, other hosts, Windows PowerShell 5.1). off: quiet.
+    param(
+        [bool]$Redirected = [Console]::IsOutputRedirected,
+        [string]$HostName = $Host.Name,
+        [string]$NoColor = $env:NO_COLOR,
+        [string]$Term = $env:TERM,
+        [bool]$Quiet = $script:VsatQuiet,
+        [bool]$Vt = ($PSVersionTable.PSVersion.Major -ge 7 -and $PSStyle.OutputRendering -ne 'PlainText')
+    )
+    if ($Quiet) { return 'off' }
+    if ($Redirected -or $HostName -ne 'ConsoleHost' -or $NoColor -or $Term -eq 'dumb' -or -not $Vt) { return 'plain' }
+    return 'live'
+}
+
+function Get-VsatEta {
+    # Item: items finished in Elapsed. No guess before 3 items or 1 s: early rates swing wildly.
+    param([TimeSpan]$Elapsed, [int]$Item, [int]$Items)
+    if ($Items -le 0 -or $Item -le 0 -or ($Item -lt 3 -and $Elapsed.TotalSeconds -lt 1)) { return $null }
+    return [TimeSpan]::FromMilliseconds($Elapsed.TotalMilliseconds / $Item * [Math]::Max(0, $Items - $Item))
+}
+
+function Format-VsatDuration {
+    param([TimeSpan]$Span)
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    if ($Span.TotalSeconds -lt 1) { return ('{0}ms' -f [int]$Span.TotalMilliseconds) }
+    if ($Span.TotalSeconds -lt 60) { return ($Span.TotalSeconds.ToString('0.0', $inv) + 's') }
+    if ($Span.TotalMinutes -lt 60) { return ('{0}m {1:00}s' -f [int][Math]::Floor($Span.TotalMinutes), $Span.Seconds) }
+    return ('{0}h {1:00}m' -f [int][Math]::Floor($Span.TotalHours), $Span.Minutes)
+}
+
+function Format-VsatProgressLine {
+    # One live frame as plain text; the renderer adds color. Labels are already Protect-VsatText'd.
+    # Elapsed: time in this step. ItemElapsed: time on the ETA clock (started once the first item was done).
+    param([hashtable]$Step, [int]$Done, [int]$Total, [TimeSpan]$Elapsed, [TimeSpan]$ItemElapsed = [TimeSpan]::Zero, [int]$Width = 80, [switch]$Ascii, [int]$Frame)
+    $clock = { param($t) '{0}:{1:00}' -f [int][Math]::Floor($t.TotalMinutes), $t.Seconds }
+    $spin = $(if ($Ascii) { '|/-\'[$Frame % 4] } else { [char](0x2800 + @(0x0B, 0x19, 0x39, 0x38, 0x3C, 0x34, 0x26, 0x27, 0x07, 0x0F)[$Frame % 10]) })
+    # Same short label as the finished-step lines; it leaves room for the bar at 80 columns.
+    $head = " $spin $($Step.label -replace '^Collecting ', '')"
+    $bar = ''; $tail = ''
+    $items = [int]$Step.items; $item = [int]$Step.item
+    if ($items -gt 0) {
+        $fill = [Math]::Min(10, [int][Math]::Floor(10 * $item / $items))
+        $full = $(if ($Ascii) { '#' } else { [string][char]0x2588 }); $empty = $(if ($Ascii) { '-' } else { [string][char]0x2591 })
+        $bar = "  [$($full * $fill)$($empty * (10 - $fill))]"
+        $tail = "  $item/$items"
+    }
+    # Callers report item k before working on it, so k-1 items are finished, itemBase of them
+    # before the ETA clock started.
+    $base = [int]$Step.itemBase
+    $eta = Get-VsatEta -Elapsed $ItemElapsed -Item ($item - 1 - $base) -Items ($items - $base)
+    if ($null -ne $eta) { $tail += "  $(& $clock $Elapsed)  ETA $(& $clock $eta)" } else { $tail += "  $(& $clock $Elapsed) elapsed" }
+    if ($Total -gt 0) { $tail += "  step $Done/$Total" }
+    # Too wide: drop the bar first, then shorten the label. Counts, ETA and step stay visible.
+    $max = [Math]::Max(1, $Width - 1)
+    if (($head + $bar + $tail).Length -le $max) { return ($head + $bar + $tail) }
+    if ($head.Length + $tail.Length -gt $max) { $head = $head.Substring(0, [Math]::Max(0, $max - $tail.Length)) }
+    $line = $head + $tail
+    if ($line.Length -gt $max) { $line = $line.Substring(0, $max) }
+    return $line
+}
+
+function Start-VsatProgressRenderer {
+    # Returns the mode in use. Idempotent: a second call keeps the running renderer and the steps.
+    $P = $script:VsatProgress
+    if (-not $P) { return 'off' }
+    if ($P.mode -ne 'off' -or $P.renderer) { return $P.mode }
+    Clear-VsatRunTiming
+    $mode = Get-VsatConsoleMode
+    if ($mode -eq 'live') {
+        $P.ascii = ([Console]::OutputEncoding.CodePage -ne 65001)
+        $P.rendererStop = $false
+        # A new runspace has none of this script's functions: send the frame helpers as text.
+        $code = (@('Get-VsatEta', 'Format-VsatProgressLine') | ForEach-Object { "function $_ {$((Get-Item "function:$_").Definition)}" }) -join "`n"
+        $rs = [runspacefactory]::CreateRunspace()
+        $rs.ApartmentState = 'MTA'
+        $rs.Open()
+        $rs.SessionStateProxy.SetVariable('P', $P)
+        $ps = [powershell]::Create()
+        $ps.Runspace = $rs
+        [void]$ps.AddScript($code + "`n" + $script:VsatProgressScript.ToString())
+        $P.renderer = @{ ps = $ps; rs = $rs; handle = $ps.BeginInvoke() }
+    }
+    $P.mode = $mode
+    return $mode
+}
+
+function Stop-VsatProgressRenderer {
+    # Closes the open step, stops the live line and prints anything still queued. Safe to repeat.
+    $P = $script:VsatProgress
+    if (-not $P) { return }
+    Complete-VsatStep
+    $P.mode = 'off'
+    $r = $P.renderer
+    if ($r) {
+        $P.rendererStop = $true
+        try { if (-not $r.handle.AsyncWaitHandle.WaitOne(2000)) { $r.ps.Stop() }; [void]$r.ps.EndInvoke($r.handle) } catch { }
+        try { $r.ps.Dispose() } catch { }
+        try { $r.rs.Close(); $r.rs.Dispose() } catch { }
+        $P.renderer = $null
+        try { [Console]::Out.Write("`r" + [char]27 + '[2K'); [Console]::Out.Flush() } catch { }
+    }
+}
+
+function Write-VsatTimingTable {
+    $P = $script:VsatProgress
+    if ($script:VsatQuiet -or -not $P -or $P.steps.Count -eq 0) { return }
+    $w = [Math]::Min(48, (@($P.steps | ForEach-Object { $_.label.Length }) + 5 | Measure-Object -Maximum).Maximum)
+    $fmt = "   {0,-$w} {1,12} {2,7}"
+    Write-Host ''
+    Write-Host ' Step timings'
+    foreach ($s in @($P.steps)) {
+        $objects = $(if ($null -ne $s.count) { "$($s.count) objects" } else { '' })
+        Write-Host ($fmt -f (Format-VsatLabel -Label $s.label -Width $w), $objects, (Format-VsatDuration -Span ([TimeSpan]::FromMilliseconds($s.ms))))
+    }
+    Write-Host ($fmt -f 'Total', '', (Format-VsatDuration -Span $P.runWatch.Elapsed))
+}
+
+# Live renderer loop. Runs in its own runspace, reads only $P and draws only the transient live line;
+# step and log lines come from the main thread (Write-VsatConsoleLine).
+$script:VsatProgressScript = {
+    $esc = [char]27
+    $out = [Console]::Out
+    $frame = 0
+    while (-not $P.rendererStop) {
+        try {
+            $cur = $P.current
+            $watch = $P.stepWatch
+            if ($cur) {
+                $w = 80
+                try { $w = [Console]::WindowWidth } catch { }
+                if ($w -le 0) { $w = 80 }
+                $el = $(if ($watch) { $watch.Elapsed } else { [TimeSpan]::Zero })
+                $iel = $(if ($cur.itemWatch) { $cur.itemWatch.Elapsed } else { [TimeSpan]::Zero })
+                $line = Format-VsatProgressLine -Step $cur -Done $P.step -Total $P.totalSteps -Elapsed $el -ItemElapsed $iel -Width $w -Ascii:$P.ascii -Frame $frame
+                # The closing CR parks the cursor at column 0 (a blank), so output we do not control
+                # (a module warning) overwrites the bar instead of being glued after it.
+                $P.gate.Wait()
+                try { $out.Write("`r$esc[2K$esc[36m$line$esc[0m`r"); $out.Flush() } finally { [void]$P.gate.Release() }
+            }
+        }
+        catch { }
+        $frame++
+        [System.Threading.Thread]::Sleep(100)
+    }
 }
 
 #endregion Progress
@@ -1081,8 +1322,12 @@ $script:VsatHostFactNames = @('lockdown', 'advanced', 'services', 'ntp', 'firewa
 
 function Import-VsatPowerCli {
     # Loads the core PowerCLI module process-locally (offline package ./modules first).
-    if (Get-Command -Name Connect-VIServer -ErrorAction SilentlyContinue) { return $true }
+    # Its CEIP notice is a Write-Warning in the module's own (global-parented) scope, raised by the
+    # first load, which Get-Command can trigger. Only the global preference silences it; restored below.
+    $warnPref = $global:WarningPreference
+    $global:WarningPreference = 'SilentlyContinue'
     try {
+        if (Get-Command -Name Connect-VIServer -ErrorAction SilentlyContinue) { return $true }
         Import-Module VMware.VimAutomation.Core -ErrorAction Stop -WarningAction SilentlyContinue 3>$null 6>$null | Out-Null
         # No telemetry: opt out of PowerCLI CEIP for this process only (user settings untouched).
         try { Set-PowerCLIConfiguration -Scope Session -ParticipateInCEIP $false -Confirm:$false -ErrorAction Stop | Out-Null } catch { }
@@ -1092,6 +1337,7 @@ function Import-VsatPowerCli {
         Write-VsatLog -Level error -Source 'doctor' -Message "PowerCLI (VMware.VimAutomation.Core) is not available: $($_.Exception.Message)"
         return $false
     }
+    finally { $global:WarningPreference = $warnPref }
 }
 
 function Connect-VsatVSphere {
@@ -1232,10 +1478,11 @@ function Invoke-VsatVSphereCollection {
     Invoke-VsatCollector -Evidence $Evidence -Name 'vsphere.hosts' -Endpoint $ep -Affects @('ESXI-*') -Script {
         $props = 'Name', 'Parent', 'Runtime', 'Summary.Config.Product', 'Config.LockdownMode', 'Config.AdminDisabled', 'Config.Certificate', 'Config.Network', 'Config.DateTimeInfo', 'Config.Option', 'Config.Service', 'Config.Firewall', 'Config.StorageDevice', 'Config.PciPassthruInfo', 'Capability', 'ConfigManager', 'Datastore', 'Hardware.SystemInfo', 'Hardware.PciDevice'
         $hosts = Get-View -Server $srv -ViewType HostSystem -Property $props
-        $n = 0; $total = 0; $down = 0; $broken = 0
+        $n = 0; $total = 0; $down = 0; $broken = 0; $all = @($hosts).Count
         foreach ($h in $hosts) {
             if (Test-VsatCancel) { break }
             $total++
+            Update-VsatProgress -Item $total -Items $all
             $hid = "${ep}:" + (Get-VsatMoRef $h)
             $prod = $h.Summary.Config.Product
             $a = Add-VsatAsset -Evidence $Evidence -Id $hid -Type 'host' -Name $h.Name -Endpoint $ep -Version $prod.Version -Build $prod.Build -Props ([ordered]@{
@@ -1431,10 +1678,11 @@ function Invoke-VsatVSphereCollection {
     Invoke-VsatCollector -Evidence $Evidence -Name 'vsphere.vms' -Endpoint $ep -Affects @('VM-*') -Script {
         $props = 'Name', 'Runtime.Host', 'Runtime.PowerState', 'Config.Uuid', 'Config.InstanceUuid', 'Config.Template', 'Config.Firmware', 'Config.BootOptions', 'Config.ExtraConfig', 'Config.Hardware.Device', 'Config.Version', 'Config.KeyId', 'Config.GuestFullName', 'Config.Flags', 'Config.MaxMksConnections', 'Guest.ToolsVersionStatus2', 'Guest.ToolsRunningStatus', 'Guest.Net', 'Snapshot', 'Datastore', 'Network', 'ResourceConfig'
         $vms = Get-View -Server $srv -ViewType VirtualMachine -Property $props
-        $n = 0
+        $n = 0; $done = 0; $all = @($vms).Count
         $now = [DateTime]::UtcNow
         foreach ($v in $vms) {
             if (Test-VsatCancel) { break }
+            $done++; Update-VsatProgress -Item $done -Items $all
             $vid = "${ep}:" + (Get-VsatMoRef $v)
             $c = $v.Config
             if ($null -eq $c) {
@@ -1579,10 +1827,23 @@ function Add-VsatHostNetwork {
 # Read-only NSX (NSX-T 3.2 / NSX 4.x / 9.x Policy + Manager API) collection.
 # Every API call goes through Invoke-VsatRest, which enforces the read-only allowlist.
 
+function ConvertTo-VsatNsxUserName {
+    # NSX expects user@domain for directory users. Convert DOMAIN\user only when DOMAIN is this
+    # Windows session's own domain and its DNS name is known; never guess another domain.
+    param([string]$UserName, [string]$UserDomain = $env:USERDOMAIN, [string]$UserDnsDomain = $env:USERDNSDOMAIN)
+    if ($UserDnsDomain -and $UserName -match '^([^\\@]+)\\([^\\@]+)$' -and $Matches[1] -ieq $UserDomain) {
+        return @{ name = "$($Matches[2])@$($UserDnsDomain.ToLowerInvariant())"; converted = $true }
+    }
+    return @{ name = $UserName; converted = $false }
+}
+
 function Connect-VsatNsx {
     param([Parameter(Mandatory)][string]$Address, [Parameter(Mandatory)][pscredential]$Credential)
     $s = New-VsatRestSession -Address $Address -Kind nsx
-    $user = $Credential.UserName
+    $u = ConvertTo-VsatNsxUserName -UserName $Credential.UserName
+    # No account or domain names in the log: -Redact does not pseudonymize them.
+    if ($u.converted) { Write-VsatLog -Source 'nsx' -Message 'NSX login: converted DOMAIN\user to user@domain using this Windows session''s domain' }
+    $user = $u.name
     $pass = $Credential.GetNetworkCredential().Password
     Register-VsatSecret $pass
     try {
@@ -1597,6 +1858,11 @@ function Connect-VsatNsx {
     }
     catch {
         Close-VsatRestSession $s
+        if ($_.Exception.Message -match '^HTTP 403\b') {
+            # NSX answers 403 for a wrong password and for an unknown name; drop the body, it may echo the name.
+            Write-VsatLog -Level debug -Source 'nsx' -Message ($_.Exception.Message -replace ':.*$', '')
+            throw 'NSX rejected the login. Check the password and the user name format: NSX accepts user@domain for directory accounts, for example jdoe@corp.example.com (the domain must match an LDAP or VIDM identity source configured in NSX), or a local NSX user such as audit. The account also needs the Auditor role.'
+        }
         throw
     }
     finally { $pass = $null; $body = $null }
@@ -1765,8 +2031,9 @@ function Invoke-VsatNsxCollection {
 
     Invoke-VsatCollector -Evidence $Evidence -Name 'nsx.groups' -Endpoint $ep -Affects @('NSX-DFW-*', 'NSX-EFF-*') -Script {
         $groups = Get-VsatNsxPaged -Session $Session -Path '/policy/api/v1/infra/domains/default/groups'
-        $n = 0
+        $n = 0; $done = 0; $all = @($groups.items).Count
         foreach ($g in $groups.items) {
+            $done++; Update-VsatProgress -Item $done -Items $all
             $path = [string](Get-VsatProp $g 'path'); $id = "${ep}:$path"
             $a = Add-VsatAsset -Evidence $Evidence -Id $id -Type 'nsx-group' -Name (Get-VsatProp $g 'display_name') -Endpoint $ep -Props (Add-VsatNsxModified $g ([ordered]@{ path = $path; expressionCount = @(Get-VsatProp $g 'expression' @()).Count; tags = @(Get-VsatProp $g 'tags' @() | Where-Object { $null -ne $_ } | ForEach-Object { "$(Get-VsatProp $_ 'scope')=$(Get-VsatProp $_ 'tag')" }) }))
             if (Test-VsatCancel) { break }
@@ -2949,8 +3216,9 @@ function Invoke-VsatRules {
         if (-not $byType.ContainsKey($a.type)) { $byType[$a.type] = [System.Collections.Generic.List[object]]::new() }
         $byType[$a.type].Add($a)
     }
-    $excluded = 0
+    $excluded = 0; $done = 0; $all = @($pack.rules).Count
     foreach ($rule in $pack.rules) {
+        $done++; Update-VsatProgress -Item $done -Items $all
         $profiles = @(Get-VsatProp $rule 'profilesEnabled' @('standard', 'strict'))
         if ($profiles -notcontains $ProfileName) { continue }
         foreach ($t in @($rule.assetType)) {
@@ -7418,7 +7686,7 @@ function Invoke-VsatAnalysisPipeline {
     # Evidence -> findings, coverage, status, analysis. Pure function of evidence + rule pack,
     # which is what makes collect-once/replay possible.
     param([Parameter(Mandatory)]$Evidence, [string]$ProfileName = 'standard', $BaselineEvidence)
-    Update-VsatProgress -Phase 'analyzing' -Message 'Correlating inventory'
+    Update-VsatProgress -Phase 'analyzing' -Message 'Correlating inventory' -Step
     if (-not $script:VsatAssetIndex -or $script:VsatAssetIndex.Count -ne @($Evidence.assets).Count) {
         $script:VsatAssetIndex = @{}; foreach ($a in $Evidence.assets) { $script:VsatAssetIndex[$a.id] = $a }
     }
@@ -7428,22 +7696,22 @@ function Invoke-VsatAnalysisPipeline {
         $Evidence.nsx.correlated = $true
     }
     Set-VsatScopeAnnotations -Evidence $Evidence
-    Update-VsatProgress -Message 'Evaluating rules'
+    Update-VsatProgress -Message 'Evaluating rules' -Step
     $eval = Invoke-VsatRules -Evidence $Evidence -ProfileName $ProfileName
     $findings = $eval.findings
     Set-VsatAiAffectedWorkloads -Findings $findings -Context $eval.context
     Set-VsatExceptions -Evidence $Evidence -Findings $findings
-    Update-VsatProgress -Message 'Building the engagement change timeline'
+    Update-VsatProgress -Message 'Building the engagement change timeline' -Step
     $changes = Get-VsatChangeAnalysis -Evidence $Evidence
     Set-VsatChangedInWindow -Findings $findings -Changes $changes
     $coverage = Get-VsatCoverage -Evidence $Evidence -Findings $findings -Changes $changes
     $status = Get-VsatRunStatus -Evidence $Evidence -Coverage $coverage -Findings $findings
-    Update-VsatProgress -Message 'Modeling attack paths and failure impact'
+    Update-VsatProgress -Message 'Modeling attack paths and failure impact' -Step
     $paths = Get-VsatAttackPaths -Context $eval.context
     $pathTargets = @{}
     foreach ($p in @($paths.attackPaths | Where-Object { $_.decision -eq 'allow' })) { $pathTargets[$p.target] = $true }
     # Always rebuild the graph here, after rule evaluation, so edge and fix-plan findingKeys are filled (P17).
-    Update-VsatProgress -Message 'Building cross-platform security graph'
+    Update-VsatProgress -Message 'Building cross-platform security graph' -Step
     $graph = New-VsatSecurityGraph -Context $eval.context -Findings $findings
     $blast = Get-VsatBlastRadius -Graph $graph -Context $eval.context
     $blast.fixPlan = @(Get-VsatFixPlan -Paths $blast.paths -Graph $graph -Bounds $blast.bounds)
@@ -7457,13 +7725,21 @@ function Invoke-VsatAnalysisPipeline {
     # Control matrix across the framework crosswalk, with the sign-off and exception registers.
     $results.compliance = Get-VsatComplianceResults -Findings $findings -Scope $Evidence.scope
     if ($BaselineEvidence) {
-        Update-VsatProgress -Message 'Comparing with baseline'
+        Update-VsatProgress -Message 'Comparing with baseline' -Step
         $saveIdx = $script:VsatAssetIndex
         $b = Invoke-VsatBaselineResults -Evidence $BaselineEvidence -ProfileName $ProfileName
         $script:VsatAssetIndex = $saveIdx
         $results.analysis.drift = Get-VsatDrift -Current $results -Baseline $b
     }
     return $results
+}
+
+function Get-VsatPostStepCount {
+    # Counted steps after collection: one per Update-VsatProgress -Step in Invoke-VsatAnalysisPipeline
+    # and Complete-VsatRun, or the single package write of -CollectOnly.
+    param([switch]$CollectOnly, [switch]$Baseline)
+    if ($CollectOnly) { return 1 }
+    return 6 + [int][bool]$Baseline
 }
 
 function Get-VsatWorkPackageCatalog {
@@ -7676,6 +7952,7 @@ function Write-VsatCollectOnly {
     # -CollectOnly: evidence package, log and manifest only. No findings, no report, so the
     # easy "run, read, fix, rerun" loop is gone; the auditor replays the package later.
     param([Parameter(Mandatory)]$Evidence, [Parameter(Mandatory)][string]$OutputDir)
+    Update-VsatProgress -Phase 'writing' -Message 'Writing evidence package' -Step
     if (-not (Test-Path -LiteralPath $OutputDir)) { [void](New-Item -ItemType Directory -Path $OutputDir -Force) }
     [void](Protect-VsatDirectory -Path $OutputDir)
     Write-VsatLog -Source 'collect-only' -Message 'Collect-only run: writing the evidence package without findings or report'
@@ -8679,6 +8956,7 @@ function Connect-VsatTarget {
         $msg = Protect-VsatText $_.Exception.Message
         $ep.status = 'failed'
         $ep.errors.Add($msg)
+        Complete-VsatStep -Status failed
         Write-VsatLog -Level error -Source 'session' -Message "Cannot connect to $($Target.type) $($Target.address): $msg"
     }
     return $ep
@@ -8698,17 +8976,18 @@ function Disconnect-VsatAll {
 }
 
 function Invoke-VsatLiveCollection {
-    param([Parameter(Mandatory)]$Evidence, [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Targets)
+    param([Parameter(Mandatory)]$Evidence, [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Targets, [int]$PostSteps = 0)
     $vs = @($Targets | Where-Object { $_.type -in @('vcenter', 'esxi') })
     $nsx = @($Targets | Where-Object { $_.type -eq 'nsx' })
-    $script:VsatProgress.totalSteps = ($vs.Count * 7) + ($nsx.Count * 7)
+    # 7 collectors per endpoint, see 40-CollectVSphere.ps1 / 50-CollectNsx.ps1; PostSteps: Get-VsatPostStepCount
+    $script:VsatProgress.totalSteps = ($vs.Count * 7) + ($nsx.Count * 7) + $PostSteps
     $script:VsatProgress.step = 0
     try {
         foreach ($t in $vs) {
             if (Test-VsatCancel) { break }
             $ep = Connect-VsatTarget -Evidence $Evidence -Target $t
             $s = $script:VsatSessions["$($t.type)|$($t.address)"]
-            if (-not $s -or -not $s.connected) { continue }
+            if (-not $s -or -not $s.connected) { $script:VsatProgress.step += 7; continue }
             Update-VsatProgress -Phase 'collecting'
             Invoke-VsatVSphereCollection -Evidence $Evidence -Endpoint $ep -Connection $s.session
             Set-VsatEndpointStatus -Evidence $Evidence -Endpoint $ep
@@ -8717,7 +8996,7 @@ function Invoke-VsatLiveCollection {
             if (Test-VsatCancel) { break }
             $ep = Connect-VsatTarget -Evidence $Evidence -Target $t
             $s = $script:VsatSessions["$($t.type)|$($t.address)"]
-            if (-not $s -or -not $s.connected) { continue }
+            if (-not $s -or -not $s.connected) { $script:VsatProgress.step += 7; continue }
             Update-VsatProgress -Phase 'collecting'
             Invoke-VsatNsxCollection -Evidence $Evidence -Endpoint $ep -Session $s.session
             Set-VsatEndpointStatus -Evidence $Evidence -Endpoint $ep
@@ -8733,6 +9012,7 @@ function Invoke-VsatLiveCollection {
 function Invoke-VsatPlatformCollection {
     # Hyper-V and KVM: live collection or import of offline collector output.
     param([Parameter(Mandatory)]$Evidence, [Parameter(Mandatory)][hashtable]$A)
+    $script:VsatProgress.totalSteps += @($A.HyperVServer + $A.HyperVEvidence + $A.KvmServer + $A.KvmEvidence | Where-Object { $_ }).Count
     foreach ($s in @($A.HyperVServer | Where-Object { $_ })) {
         $ep = Add-VsatEndpoint -Evidence $Evidence -Type hyperv -Address $s.ToLowerInvariant()
         Update-VsatProgress -Phase 'collecting' -Message "Collecting Hyper-V host $s"
@@ -8809,6 +9089,7 @@ function Write-VsatReceiptLine {
 
 function Write-VsatCollectSummary {
     param([Parameter(Mandatory)]$Evidence, [string]$OutputDir, [string[]]$Files, [string]$Receipt)
+    Stop-VsatProgressRenderer
     Write-Host ''
     Write-Host ("=" * 78)
     Write-Host ' EVIDENCE COLLECTED (collect-only: no findings are shown)' -ForegroundColor Green
@@ -8816,11 +9097,13 @@ function Write-VsatCollectSummary {
     Write-Host ("=" * 78)
     Write-Host ' Send only assessment.vsat.zip to your auditor. It contains sensitive infrastructure data.' -ForegroundColor Cyan
     foreach ($f in @($Files)) { Write-Host ("   {0}" -f (Join-Path $OutputDir $f)) }
+    Write-VsatTimingTable
     Write-VsatReceiptLine $Receipt
 }
 
 function Write-VsatSummary {
     param([Parameter(Mandatory)]$Results, [string]$OutputDir, [string[]]$Files, [string]$Receipt)
+    Stop-VsatProgressRenderer
     $st = $Results.status
     $color = switch ($st.overall) { 'complete' { if ($st.exitCode -eq 0) { 'Green' } else { 'Yellow' } } default { 'Red' } }
     Write-Host ''
@@ -8855,6 +9138,7 @@ function Write-VsatSummary {
         Write-Host ' Output (contains sensitive infrastructure data)' -ForegroundColor Cyan
         foreach ($f in @($Files)) { Write-Host ("   {0}" -f (Join-Path $OutputDir $f)) }
     }
+    Write-VsatTimingTable
     Write-VsatReceiptLine $Receipt
     Write-Host ''
 }
@@ -8864,7 +9148,7 @@ function Complete-VsatRun {
     param($Evidence, [string]$ProfileName, [string]$OutputDir, $BaselineEvidence, [switch]$Redact, $ReceiptCheck, [switch]$AuditPack)
     $results = Invoke-VsatAnalysisPipeline -Evidence $Evidence -ProfileName $ProfileName -BaselineEvidence $BaselineEvidence
     if ($ReceiptCheck) { $results.receiptVerification = $ReceiptCheck }
-    Update-VsatProgress -Phase 'writing' -Message 'Writing report and evidence package'
+    Update-VsatProgress -Phase 'writing' -Message 'Writing report and evidence package' -Step
     $script:VsatLastReceipt = $null
     $files = Write-VsatOutputs -Evidence $Evidence -Results $results -OutputDir $OutputDir -Redact:$Redact
     # The audit pack copies the finished package and repeats its receipt, so it is written last.
@@ -8908,7 +9192,7 @@ function Get-VsatCliTargets {
         $a = Read-Host 'vCenter or ESXi address'
         if ($a) { $srv = @($a.Trim()) }
     }
-    if (@($srv).Count -and -not $Credential) { $Credential = Get-Credential -Message 'vCenter/ESXi credentials (read-only role is sufficient)' }
+    if (@($srv).Count -and -not $Credential) { $Credential = Get-Credential -Message 'vCenter/ESXi credentials (read-only role). User: user@ad.example.com, DOMAIN\user or audit@vsphere.local' }
     foreach ($s in @(@($srv) -split ',' | Where-Object { $_.Trim() } | ForEach-Object { ConvertTo-VsatEndpointAddress $_ } | Select-Object -Unique)) { $targets.Add(@{ type = 'vcenter'; address = $s; credential = $Credential }) }
     $declared = $false
     if ($Interactive -and @($nsx).Count -eq 0 -and -not $script:VsatArgs.NsxDeclaredAbsent -and -not (Get-VsatProp $Scope 'nsxDeclaredAbsent' $false)) {
@@ -8917,14 +9201,22 @@ function Get-VsatCliTargets {
         if ($a -eq 'none') { $declared = $true }
         elseif ($a) { $nsx = @($a.Trim()) }
     }
-    if (@($nsx).Count -and -not $NsxCred) { $NsxCred = Get-Credential -Message 'NSX Manager credentials (Auditor role is sufficient)' }
+    if (@($nsx).Count -and -not $NsxCred) { $NsxCred = Get-Credential -Message 'NSX Manager credentials (Auditor role). User: user@ad.example.com or a local NSX user' }
     foreach ($n in @(@($nsx) -split ',' | Where-Object { $_.Trim() } | ForEach-Object { ConvertTo-VsatEndpointAddress $_ } | Select-Object -Unique)) { $targets.Add(@{ type = 'nsx'; address = $n; credential = $NsxCred }) }
     return @{ targets = @($targets); declaredAbsent = $declared }
 }
 
 function Invoke-VsatMain {
+    # The finally also runs on a fatal error or Ctrl+C, so the live line never outlives the run.
+    param([hashtable]$A)
+    try { Invoke-VsatMainBody -A $A }
+    finally { Stop-VsatProgressRenderer }
+}
+
+function Invoke-VsatMainBody {
     param([hashtable]$A)
     $script:VsatArgs = $A
+    if ($A.Guided) { $A.Cli = $true }
     $script:VsatRoot = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).ProviderPath }
     $modDir = Join-Path $script:VsatRoot 'modules'
     if (Test-Path -LiteralPath $modDir) {
@@ -8977,6 +9269,8 @@ function Invoke-VsatMain {
             }
             Write-VsatLog -Source 'receipt' -Message "Receipt verified: $($receiptCheck.code) matches $($receiptCheck.package)"
         }
+        # A local, so PowerCLI's own Write-Progress stays quiet for this run only.
+        if ((Start-VsatProgressRenderer) -eq 'live') { $ProgressPreference = 'SilentlyContinue' }
         $pkg = Read-VsatPackage -Path $A.Replay
         Write-VsatLog -Source 'replay' -Message "Replaying evidence from $($A.Replay) (integrity: $($pkg.integrity)); no connectivity or credentials used"
         $ev = ConvertTo-VsatLiveEvidence $pkg.evidence
@@ -8994,6 +9288,8 @@ function Invoke-VsatMain {
     if ($A.Demo -and $A.Cli) {
         Write-VsatLog -Source 'demo' -Message 'Running against the built-in synthetic lab (no connectivity)'
         $ev = Get-VsatDemoEvidence
+        if ((Start-VsatProgressRenderer) -eq 'live') { $ProgressPreference = 'SilentlyContinue' }
+        Update-VsatProgress -Phase collecting -Message 'Loaded synthetic lab evidence (no collection)'
         Set-VsatEngagementWindow -Evidence $ev -Engagement $engagement
         if ($A.CollectOnly) {
             $c = Write-VsatCollectOnly -Evidence $ev -OutputDir $outDir
@@ -9008,8 +9304,18 @@ function Invoke-VsatMain {
     if ($A.Cli) {
         $otherPlatforms = @($A.HyperVServer) + @($A.HyperVEvidence) + @($A.KvmServer) + @($A.KvmEvidence) | Where-Object { $_ }
         $interactive = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and -not $otherPlatforms.Count
+        if ($A.Guided) {
+            if ($otherPlatforms.Count) { Write-Host '-Guided supports vCenter and NSX targets. Use -Cli for Hyper-V and KVM.' -ForegroundColor Red; return 3 }
+            # Addresses and certificate approval come before any credential prompt.
+            $guided = Invoke-VsatGuidedPins -A $A -Scope $scope -Interactive:$interactive
+            if ($null -ne $guided) { return $guided }
+            if ($A.NsxDeclaredAbsent) { if (-not $scope) { $scope = [ordered]@{} }; $scope.nsxDeclaredAbsent = $true }
+            $interactive = $false
+        }
         $t = Get-VsatCliTargets -Servers $A.Server -NsxServers $A.NsxServer -Scope $scope -Credential $A.Credential -NsxCred $A.NsxCredential -Interactive:$interactive
         if ($t.declaredAbsent) { if (-not $scope) { $scope = [ordered]@{} }; $scope.nsxDeclaredAbsent = $true }
+        # Start after every prompt: a live line would overwrite Read-Host text.
+        if ((Start-VsatProgressRenderer) -eq 'live') { $ProgressPreference = 'SilentlyContinue' }
         $ev = New-VsatEvidence -Mode live -Scope $scope
         Set-VsatEngagementWindow -Evidence $ev -Engagement $engagement
         $cancelHandler = $null
@@ -9019,7 +9325,7 @@ function Invoke-VsatMain {
             # remote session, launcher) .NET throws "The handle is invalid"; collection still runs.
             try { $ctrlCWas = [Console]::TreatControlCAsInput; [Console]::TreatControlCAsInput = $false }
             catch { $ctrlCWas = $null; Write-VsatLog -Level debug -Source 'console' -Message "Console Ctrl+C mode left unchanged: $($_.Exception.Message)" }
-            Invoke-VsatLiveCollection -Evidence $ev -Targets $t.targets
+            Invoke-VsatLiveCollection -Evidence $ev -Targets $t.targets -PostSteps (Get-VsatPostStepCount -CollectOnly:([bool]$A.CollectOnly) -Baseline:([bool]$baseline))
             Invoke-VsatPlatformCollection -Evidence $ev -A $A
         }
         catch {
@@ -9053,6 +9359,50 @@ function Get-VsatCollectOnlyExitCode {
     if ($Evidence.run.status -eq 'canceled') { return 4 }
     if (@($Evidence.scope.endpoints | Where-Object { $_.status -in @('collected', 'partial') }).Count) { return 0 }
     return 3
+}
+
+function Invoke-VsatGuidedPins {
+    # -Guided: ask for missing addresses (writes them back into $A), show each certificate, and pin
+    # the untrusted ones only after the operator types YES. Returns $null to continue the run,
+    # 3 when certificates cannot be checked, or 4 when the operator stops.
+    param([Parameter(Mandatory)][hashtable]$A, $Scope, [switch]$Interactive)
+    if (-not $Interactive) { Write-Host '-Guided needs an interactive console. Run it in a PowerShell window, or use -Cli with -TrustedThumbprint.' -ForegroundColor Red; return 3 }
+    $inScope = { param([string[]]$Types) @(Get-VsatProp $Scope 'endpoints' @() | Where-Object { $_.type -in $Types } | ForEach-Object { $_.address }) }
+    if (-not @(@($A.Server) + (& $inScope 'vcenter', 'esxi') | Where-Object { $_ }).Count) {
+        $in = Read-Host 'vCenter or ESXi address (host, IP, host:port or https://host)'
+        if ($in) { $A.Server = @($in.Trim()) }
+    }
+    if (-not @(@($A.NsxServer) + (& $inScope 'nsx') | Where-Object { $_ }).Count -and -not $A.NsxDeclaredAbsent -and -not (Get-VsatProp $Scope 'nsxDeclaredAbsent' $false)) {
+        Write-Host 'NSX is a mandatory audit domain.' -ForegroundColor Cyan
+        $in = Read-Host "NSX Manager address (Enter = unknown, 'none' = NSX is not deployed in this scope)"
+        if ($in -eq 'none') { $A.NsxDeclaredAbsent = $true }
+        elseif ($in) { $A.NsxServer = @($in.Trim()) }
+    }
+    $addresses = @(@($A.Server) + @($A.NsxServer) + (& $inScope 'vcenter', 'esxi', 'nsx') -split ',' | Where-Object { $_.Trim() } | ForEach-Object { ConvertTo-VsatEndpointAddress $_ } | Select-Object -Unique)
+    $approve = @()
+    foreach ($e in $addresses) {
+        try { $c = Get-VsatCertificateInfo -HostName $e }
+        catch { Write-Host ("Cannot reach {0}: {1}" -f $e, (Protect-VsatText $_.Exception.Message)) -ForegroundColor Red; return 3 }
+        if (-not $c) { Write-Host 'Cannot check certificate fingerprints on this machine (TLS helper unavailable). Run .\vsat.ps1 -Doctor, or pass -TrustedThumbprint yourself.' -ForegroundColor Red; return 3 }
+        if ($c.trusted) { Write-Host ("{0}: certificate trusted by this machine ({1}, expires {2})" -f $e, (Protect-VsatText $c.subject), $c.notAfter) -ForegroundColor Green; continue }
+        Write-Host ("{0}: certificate NOT trusted by this machine ({1})" -f $e, (Protect-VsatText $c.policyErrors)) -ForegroundColor Yellow
+        Write-Host ("  Subject: {0}" -f (Protect-VsatText $c.subject))
+        Write-Host ("  Issuer:  {0}" -f (Protect-VsatText $c.issuer))
+        Write-Host ("  Expires: {0}" -f $c.notAfter)
+        # Colon-separated upper-case hex is how browsers show the fingerprint.
+        Write-Host ("  SHA-256: {0}" -f ($c.sha256.ToUpperInvariant() -replace '(..)(?!$)', '$1:'))
+        $approve += "$e=$($c.sha256)"
+    }
+    if (-not $approve.Count) { return $null }
+    Write-Host 'Open each address above in a browser, view its certificate and compare the SHA-256 fingerprint.'
+    if ("$(Read-Host 'Type YES if these fingerprints match what the vCenter/NSX web UI shows')".Trim() -cne 'YES') {
+        Write-VsatLog -Level warn -Source 'guided' -Message 'Certificate fingerprints not confirmed; stopped before collection'
+        Write-Host 'Stopped. Nothing was collected.' -ForegroundColor Yellow
+        return 4
+    }
+    Register-VsatPins $approve
+    Write-VsatLog -Source 'guided' -Message "Operator confirmed and pinned: $($approve -join ', ')"
+    return $null
 }
 
 function Invoke-VsatUi {
@@ -9148,6 +9498,7 @@ function Invoke-VsatUi {
                     $state.phase = 'ready'
                 }
                 'run' {
+                    Clear-VsatRunTiming
                     $state.phase = 'running'
                     $state.progress.cancel = $false
                     $state.profile = $cmd.profile
@@ -9158,13 +9509,14 @@ function Invoke-VsatUi {
                             $ev = Get-VsatDemoEvidence
                             $ev.scope.nsxDeclaredAbsent = $sc.nsxDeclaredAbsent
                             Set-VsatEngagementWindow -Evidence $ev -Engagement $engagement
-                            $state.progress.totalSteps = 3
+                            $state.progress.step = 0
+                            $state.progress.totalSteps = 3 + (Get-VsatPostStepCount -CollectOnly:([bool]$state.collectOnly) -Baseline:([bool]$Baseline))
                             foreach ($i in 1..3) { Update-VsatProgress -Phase 'collecting' -Message "Loading synthetic lab ($i/3)" -Step; Start-Sleep -Milliseconds 300 }
                         }
                         else {
                             $ev = New-VsatEvidence -Mode live -Scope $sc
                             Set-VsatEngagementWindow -Evidence $ev -Engagement $engagement
-                            Invoke-VsatLiveCollection -Evidence $ev -Targets @($targets.Values)
+                            Invoke-VsatLiveCollection -Evidence $ev -Targets @($targets.Values) -PostSteps (Get-VsatPostStepCount -CollectOnly:([bool]$state.collectOnly) -Baseline:([bool]$Baseline))
                         }
                         if ($state.collectOnly) {
                             # Collect-only: the browser shows the receipt, never findings or the report.
@@ -9202,6 +9554,7 @@ function Invoke-VsatUi {
 
 function Get-VsatFriendlyError {
     param([string]$Message)
+    if ($Message -like 'NSX rejected the login*') { return $Message }
     if ($Message -match '(?i)incorrect user name or password|Cannot complete login|401|invalid credentials') { return 'The user name or password was rejected.' }
     if ($Message -match '(?i)certificate|SSL|TLS|trust') { return "The server certificate is not trusted by this machine. Import the issuing CA, or approve the exact fingerprint (see -Doctor output). Details: $Message" }
     if ($Message -match '(?i)timed out|timeout|No such host|could not resolve|refused|unreachable') { return "The server could not be reached on port 443. Details: $Message" }
@@ -17874,7 +18227,7 @@ var VsatBlastView = (function () {
     const typeSel = h('select', { id: id + '-type' }, types.map(function (t) { return h('option', { value: t[0] }, t[1]); }));
     const addr = h('input', { type: 'text', id: id + '-addr', autocomplete: 'off', spellcheck: 'false', placeholder: 'vc01.example.local', maxlength: '253', required: true });
     if (defaults && defaults.address) addr.value = defaults.address;
-    const user = h('input', { type: 'text', id: id + '-user', autocomplete: 'off', spellcheck: 'false', placeholder: 'audit@vsphere.local', maxlength: '256', required: true });
+    const user = h('input', { type: 'text', id: id + '-user', autocomplete: 'off', spellcheck: 'false', placeholder: 'user@ad.example.com', maxlength: '256', required: true });
     const pw = h('input', { type: 'password', id: id + '-pw', autocomplete: 'off', maxlength: '512', required: true });
     const thumb = h('input', { type: 'text', id: id + '-thumb', autocomplete: 'off', spellcheck: 'false', placeholder: 'optional', maxlength: '200' });
     const submit = h('button', { type: 'submit', class: 'btn btn-primary' }, submitLabel || 'Add and sign in');
@@ -17882,7 +18235,7 @@ var VsatBlastView = (function () {
       h('div', { class: 'form-grid' },
         types.length > 1 ? h('div', { class: 'field' }, h('label', { for: id + '-type' }, 'Type'), typeSel) : null,
         h('div', { class: 'field' + (types.length > 1 ? '' : ' full') }, h('label', { for: id + '-addr' }, 'Address'), addr, h('span', { class: 'hint' }, 'Host name or IP address.')),
-        h('div', { class: 'field' }, h('label', { for: id + '-user' }, 'User name'), user, h('span', { class: 'hint' }, 'A read-only account is sufficient.')),
+        h('div', { class: 'field' }, h('label', { for: id + '-user' }, 'User name'), user, h('span', { class: 'hint' }, types[0][0] === 'nsx' ? 'Auditor role. Directory users: user@domain (the domain of an NSX identity source), or a local NSX user.' : 'Read-only role. Also accepted: DOMAIN\\user, audit@vsphere.local.')),
         h('div', { class: 'field' }, h('label', { for: id + '-pw' }, 'Password'), pw, h('span', { class: 'hint' }, 'Sent once to the local VSAT process; not stored by this page.')),
         h('div', { class: 'field full' }, h('label', { for: id + '-thumb' }, 'Certificate thumbprint (SHA-256)'), thumb, h('span', { class: 'hint' }, 'Only needed when the server certificate is not trusted by this computer.'))),
       h('div', { class: 'actions' }, submit));
@@ -26903,7 +27256,7 @@ if (-not $LibraryMode) {
         Cli = [bool]$Cli; Doctor = [bool]$Doctor; Replay = $Replay; Baseline = $Baseline; Redact = [bool]$Redact
         TrustedThumbprint = $TrustedThumbprint; Port = $Port; NoBrowser = [bool]$NoBrowser; Demo = [bool]$Demo; Version = [bool]$Version
     }
-    foreach ($vsatOpt in 'HyperVServer', 'HyperVCredential', 'HyperVEvidence', 'ExportCollector', 'KvmServer', 'KvmUser', 'KvmEvidence', 'EngagementStart', 'CollectOnly', 'Receipt', 'AuditPack') {
+    foreach ($vsatOpt in 'HyperVServer', 'HyperVCredential', 'HyperVEvidence', 'ExportCollector', 'KvmServer', 'KvmUser', 'KvmEvidence', 'EngagementStart', 'CollectOnly', 'Receipt', 'AuditPack', 'Guided') {
         $vsatVar = Get-Variable -Name $vsatOpt -Scope Script -ErrorAction SilentlyContinue
         if ($vsatVar) { $vsatArgs[$vsatOpt] = $vsatVar.Value }
     }
