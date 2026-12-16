@@ -104,3 +104,18 @@ Describe '1.x defect: persistent PowerCLI certificate-policy change' {
         $src | Should -Not -Match 'Set-PowerCLIConfiguration[^\r\n]*-Scope\s+(User|AllUsers)'
     }
 }
+
+Describe 'CLI collection abort' {
+    It 'names the supplied endpoints and the cause instead of "No endpoints were supplied"' {
+        $out = Join-Path ([IO.Path]::GetTempPath()) ('vsat-abort-' + [guid]::NewGuid())
+        $cred = [pscredential]::new('u', (ConvertTo-SecureString 'x' -AsPlainText -Force))
+        Mock Invoke-VsatLiveCollection { throw 'The handle is invalid.' }
+        try {
+            $text = Invoke-VsatMain -A @{ Cli = $true; Server = @('vc01.test'); NsxServer = @('nsx01.test'); Credential = $cred; NsxCredential = $cred; OutputPath = $out } 6>&1 | Out-String
+        }
+        finally { Remove-Item -LiteralPath $out -Recurse -Force -ErrorAction SilentlyContinue }
+        $text | Should -Not -Match 'No endpoints were supplied'
+        $text | Should -Match 'vcenter vc01\.test: failed - Collection aborted: The handle is invalid'
+        $text | Should -Match 'nsx nsx01\.test: failed - Collection aborted: The handle is invalid'
+    }
+}
