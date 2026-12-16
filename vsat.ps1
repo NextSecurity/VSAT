@@ -160,7 +160,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:VsatVersion = '2.8.0'
-$script:VsatBuildCommit = 'src-f5239ea2194ef9ea'
+$script:VsatBuildCommit = 'src-d6c54301ba3982c6'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -768,8 +768,8 @@ function ConvertTo-VsatCanonicalJson {
 
 function Get-VsatCanonicalHash {
     param([AllowNull()]$Value)
-    $bytes = [System.Text.Encoding]::UTF8.GetBytes((ConvertTo-VsatCanonicalJson $Value))
-    return [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+    # Get-VsatSha256 hashes the same UTF-8 bytes to the same lowercase hex and also runs on .NET Framework (Windows PowerShell 5.1).
+    return (Get-VsatSha256 -Text (ConvertTo-VsatCanonicalJson $Value))
 }
 #endregion Canonical JSON
 
@@ -2179,7 +2179,7 @@ function Invoke-VsatKvmRemote {
             if (-not $line -or $line.StartsWith('#')) { continue }
             $tmp = [IO.Path]::GetTempFileName()
             try {
-                Set-Content -LiteralPath $tmp -Value $line
+                Set-Content -LiteralPath $tmp -Value $line -Encoding ASCII
                 $fp = (& ssh-keygen -lf $tmp -E sha256 2>$null) -join ' '
                 if ($fp -match 'SHA256:([A-Za-z0-9+/=]+)' -and ('SHA256:' + $Matches[1]) -eq $pin) { $match = $line }
             }
@@ -2187,7 +2187,7 @@ function Invoke-VsatKvmRemote {
         }
         if (-not $match) { throw "SSH host key of $Address does not match the approved fingerprint; refusing to connect." }
         $kh = [IO.Path]::GetTempFileName()
-        Set-Content -LiteralPath $kh -Value $match
+        Set-Content -LiteralPath $kh -Value $match -Encoding ASCII
         $sshArgs += @('-o', "UserKnownHostsFile=$kh", '-o', 'GlobalKnownHostsFile=/dev/null')
     }
     try {
@@ -8564,7 +8564,7 @@ function Invoke-VsatDoctor {
     $add = { param($name, $status, $detail) $checks.Add([ordered]@{ name = $name; status = $status; detail = $detail }) }
 
     $v = $PSVersionTable.PSVersion
-    $isWindowsHost = [bool]$IsWindows
+    $isWindowsHost = Test-VsatIsWindows
     $pwshUpgradeCmd = if ($isWindowsHost) { 'winget install --id Microsoft.PowerShell -e' }
     elseif (Test-Path '/etc/debian_version') { 'sudo apt-get install -y powershell' }
     elseif (Test-Path '/etc/redhat-release') { 'sudo dnf install -y powershell' }
@@ -8572,7 +8572,7 @@ function Invoke-VsatDoctor {
     else { 'see https://aka.ms/install-powershell for your distro command' }
     if ($v.Major -ge 7 -and ($v.Major -gt 7 -or $v.Minor -ge 4)) { & $add 'PowerShell runtime' 'ok' "PowerShell $v ($($PSVersionTable.PSEdition))" }
     elseif ($v.Major -ge 7) { & $add 'PowerShell runtime' 'warn' "PowerShell $v is below the recommended 7.4. Fix: $pwshUpgradeCmd (or use the runtime in the offline package)" }
-    else { & $add 'PowerShell runtime' 'warn' "Windows PowerShell $v is deprecated for PowerCLI. Fix: $pwshUpgradeCmd (or use the PowerShell 7 runtime shipped in the offline package)" }
+    else { & $add 'PowerShell runtime' 'ok' "Windows PowerShell $v is supported. PowerShell 7.4+ is recommended: $pwshUpgradeCmd (or use the PowerShell 7 runtime shipped in the offline package)" }
 
     $lm = $ExecutionContext.SessionState.LanguageMode
     if ($lm -eq 'FullLanguage') { & $add 'Language mode' 'ok' 'FullLanguage' }
