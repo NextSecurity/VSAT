@@ -290,6 +290,7 @@ function Invoke-VsatMain {
 function Invoke-VsatMainBody {
     param([hashtable]$A)
     $script:VsatArgs = $A
+    if ($A.Guided) { $A.Cli = $true }
     $script:VsatRoot = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).ProviderPath }
     $modDir = Join-Path $script:VsatRoot 'modules'
     if (Test-Path -LiteralPath $modDir) {
@@ -377,6 +378,13 @@ function Invoke-VsatMainBody {
     if ($A.Cli) {
         $otherPlatforms = @($A.HyperVServer) + @($A.HyperVEvidence) + @($A.KvmServer) + @($A.KvmEvidence) | Where-Object { $_ }
         $interactive = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and -not $otherPlatforms.Count
+        if ($A.Guided) {
+            # Addresses and certificate approval come before any credential prompt.
+            $guided = Invoke-VsatGuidedPins -A $A -Scope $scope -Interactive:$interactive
+            if ($null -ne $guided) { return $guided }
+            if ($A.NsxDeclaredAbsent) { if (-not $scope) { $scope = [ordered]@{} }; $scope.nsxDeclaredAbsent = $true }
+            $interactive = $false
+        }
         $t = Get-VsatCliTargets -Servers $A.Server -NsxServers $A.NsxServer -Scope $scope -Credential $A.Credential -NsxCred $A.NsxCredential -Interactive:$interactive
         if ($t.declaredAbsent) { if (-not $scope) { $scope = [ordered]@{} }; $scope.nsxDeclaredAbsent = $true }
         # Start after every prompt: a live line would overwrite Read-Host text.
@@ -424,6 +432,50 @@ function Get-VsatCollectOnlyExitCode {
     if ($Evidence.run.status -eq 'canceled') { return 4 }
     if (@($Evidence.scope.endpoints | Where-Object { $_.status -in @('collected', 'partial') }).Count) { return 0 }
     return 3
+}
+
+function Invoke-VsatGuidedPins {
+    # -Guided: ask for missing addresses (writes them back into $A), show each certificate, and pin
+    # the untrusted ones only after the operator types YES. Returns $null to continue the run,
+    # 3 when certificates cannot be checked, or 4 when the operator stops.
+    param([Parameter(Mandatory)][hashtable]$A, $Scope, [switch]$Interactive)
+    if (-not $Interactive) { Write-Host '-Guided needs an interactive console. Run it in a PowerShell window, or use -Cli with -TrustedThumbprint.' -ForegroundColor Red; return 3 }
+    $inScope = { param([string[]]$Types) @(Get-VsatProp $Scope 'endpoints' @() | Where-Object { $_.type -in $Types } | ForEach-Object { $_.address }) }
+    if (-not @(@($A.Server) + (& $inScope 'vcenter', 'esxi') | Where-Object { $_ }).Count) {
+        $in = Read-Host 'vCenter or ESXi address (host, IP, host:port or https://host)'
+        if ($in) { $A.Server = @($in.Trim()) }
+    }
+    if (-not @(@($A.NsxServer) + (& $inScope 'nsx') | Where-Object { $_ }).Count -and -not $A.NsxDeclaredAbsent -and -not (Get-VsatProp $Scope 'nsxDeclaredAbsent' $false)) {
+        Write-Host 'NSX is a mandatory audit domain.' -ForegroundColor Cyan
+        $in = Read-Host "NSX Manager address (Enter = unknown, 'none' = NSX is not deployed in this scope)"
+        if ($in -eq 'none') { $A.NsxDeclaredAbsent = $true }
+        elseif ($in) { $A.NsxServer = @($in.Trim()) }
+    }
+    $addresses = @(@($A.Server) + @($A.NsxServer) + (& $inScope 'vcenter', 'esxi', 'nsx') -split ',' | Where-Object { $_.Trim() } | ForEach-Object { ConvertTo-VsatEndpointAddress $_ } | Select-Object -Unique)
+    $approve = @()
+    foreach ($e in $addresses) {
+        try { $c = Get-VsatCertificateInfo -HostName $e }
+        catch { Write-Host ("Cannot reach {0}: {1}" -f $e, (Protect-VsatText $_.Exception.Message)) -ForegroundColor Red; return 3 }
+        if (-not $c) { Write-Host 'Cannot check certificate fingerprints on this machine (TLS helper unavailable). Run .\vsat.ps1 -Doctor, or pass -TrustedThumbprint yourself.' -ForegroundColor Red; return 3 }
+        if ($c.trusted) { Write-Host ("{0}: certificate trusted by this machine ({1}, expires {2})" -f $e, (Protect-VsatText $c.subject), $c.notAfter) -ForegroundColor Green; continue }
+        Write-Host ("{0}: certificate NOT trusted by this machine ({1})" -f $e, (Protect-VsatText $c.policyErrors)) -ForegroundColor Yellow
+        Write-Host ("  Subject: {0}" -f (Protect-VsatText $c.subject))
+        Write-Host ("  Issuer:  {0}" -f (Protect-VsatText $c.issuer))
+        Write-Host ("  Expires: {0}" -f $c.notAfter)
+        # Colon-separated upper-case hex is how browsers show the fingerprint.
+        Write-Host ("  SHA-256: {0}" -f ($c.sha256.ToUpperInvariant() -replace '(..)(?!$)', '$1:'))
+        $approve += "$e=$($c.sha256)"
+    }
+    if (-not $approve.Count) { return $null }
+    Write-Host 'Open each address above in a browser, view its certificate and compare the SHA-256 fingerprint.'
+    if ("$(Read-Host 'Type YES if these fingerprints match what the vCenter/NSX web UI shows')".Trim() -cne 'YES') {
+        Write-VsatLog -Level warn -Source 'guided' -Message 'Certificate fingerprints not confirmed; stopped before collection'
+        Write-Host 'Stopped. Nothing was collected.' -ForegroundColor Yellow
+        return 4
+    }
+    Register-VsatPins $approve
+    Write-VsatLog -Source 'guided' -Message "Operator confirmed and pinned: $($approve -join ', ')"
+    return $null
 }
 
 function Invoke-VsatUi {
