@@ -252,7 +252,7 @@ Describe 'CLI integration' {
     }
     It 'demo shows the loaded-evidence step' {
         $script:DemoOut | Should -Match 'Loaded synthetic lab evidence \(no collection\)'
-        $script:DemoOut | Should -Match '(?m)^\s+ok\s+Evaluating rules\s+\S+$'
+        $script:DemoOut | Should -Match '(?m)^\s+ok\s+Evaluating rules\s+\S+\r?$' -Because 'Windows child output ends lines with CRLF'
     }
     It 'renderer stops when collection throws' {
         $script:VsatQuiet = $false

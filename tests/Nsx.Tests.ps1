@@ -168,6 +168,8 @@ Describe 'NSX user name formats' {
         }
     }
     It 'logs the conversion without names or the password' {
+        # Windows PowerShell 5.1 does not load System.Net.Http until the transport first runs.
+        Add-Type -AssemblyName System.Net.Http
         Mock ConvertTo-VsatNsxUserName { @{ name = 'jdoe@corp.example.com'; converted = $true } }
         Mock Invoke-VsatRest {
             $script:sentBody = $Body
