@@ -71,6 +71,65 @@ jobs:
             demo-out/report.redacted.html
           retention-days: 7
 
+  test-winps51:
+    name: Test on Windows PowerShell 5.1
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Pester 5.7.1 (Windows ships Pester 3.4.0 inbox)
+        shell: powershell
+        run: |
+          [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+          Install-PackageProvider NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser | Out-Null
+          Set-PSRepository PSGallery -InstallationPolicy Trusted
+          Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
+      - name: Runtime under test
+        shell: powershell
+        run: |
+          $PSVersionTable | Out-String
+          if ($PSVersionTable.PSEdition -ne 'Desktop' -or $PSVersionTable.PSVersion.Major -ne 5) { throw 'Not Windows PowerShell 5.1' }
+          [System.Runtime.InteropServices.RuntimeInformation]::FrameworkDescription
+      - name: Pester
+        shell: powershell
+        run: |
+          Import-Module Pester -RequiredVersion 5.7.1
+          $c = New-PesterConfiguration
+          $c.Run.Path = './tests'
+          $c.Output.Verbosity = 'Detailed'
+          $c.TestResult.Enabled = $true
+          $c.TestResult.OutputPath = 'testResults-winps51.xml'
+          $c.Run.Exit = $true
+          Invoke-Pester -Configuration $c
+      - name: Demo smoke test (offline, synthetic lab)
+        shell: powershell
+        run: |
+          .\vsat.ps1 -Demo -Cli -Redact -OutputPath .\demo-out
+          if ($LASTEXITCODE -ne 1) { throw "Unexpected exit code $LASTEXITCODE (synthetic lab has findings => 1)" }
+          .\vsat.ps1 -Replay .\demo-out\assessment.vsat.zip -Cli -OutputPath .\replay-out
+          if ($LASTEXITCODE -ne 1) { throw "Replay exit code $LASTEXITCODE" }
+          $doc = .\vsat.ps1 -Doctor *>&1 | Out-String
+          $code = $LASTEXITCODE
+          $doc
+          if ($code -notin 0, 3) { throw "Doctor exit code $code" }
+          if ($doc -notmatch 'PowerShell runtime') { throw 'Doctor output lacks the PowerShell runtime check' }
+          exit 0
+      - name: TLS helper availability
+        shell: powershell
+        run: |
+          . .\vsat.ps1 -LibraryMode
+          [void](Initialize-VsatTls)
+          $ok = [bool]('VsatTls' -as [type])
+          "TLS helper available: $ok"
+          if (-not $ok) { $script:VsatLog | Format-List | Out-String; throw 'VsatTls did not compile on Windows PowerShell 5.1; certificate pinning would be disabled' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-winps51
+          path: |
+            testResults-winps51.xml
+            demo-out/report.redacted.html
+          retention-days: 7
+
   integration:
     name: Integration (vcsim API ${{ matrix.api || 'default' }} + mock NSX over pinned TLS)
     runs-on: ubuntu-latest

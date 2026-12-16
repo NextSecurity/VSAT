@@ -1,4 +1,4 @@
-# OT / ICS segmentation lens (virtualization layer only).
+﻿# OT / ICS segmentation lens (virtualization layer only).
 BeforeAll {
     . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
     $script:X = Get-OtEvidence

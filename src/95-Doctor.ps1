@@ -39,7 +39,7 @@ function Invoke-VsatDoctor {
     $add = { param($name, $status, $detail) $checks.Add([ordered]@{ name = $name; status = $status; detail = $detail }) }
 
     $v = $PSVersionTable.PSVersion
-    $isWindowsHost = [bool]$IsWindows
+    $isWindowsHost = Test-VsatIsWindows
     $pwshUpgradeCmd = if ($isWindowsHost) { 'winget install --id Microsoft.PowerShell -e' }
     elseif (Test-Path '/etc/debian_version') { 'sudo apt-get install -y powershell' }
     elseif (Test-Path '/etc/redhat-release') { 'sudo dnf install -y powershell' }
@@ -47,7 +47,7 @@ function Invoke-VsatDoctor {
     else { 'see https://aka.ms/install-powershell for your distro command' }
     if ($v.Major -ge 7 -and ($v.Major -gt 7 -or $v.Minor -ge 4)) { & $add 'PowerShell runtime' 'ok' "PowerShell $v ($($PSVersionTable.PSEdition))" }
     elseif ($v.Major -ge 7) { & $add 'PowerShell runtime' 'warn' "PowerShell $v is below the recommended 7.4. Fix: $pwshUpgradeCmd (or use the runtime in the offline package)" }
-    else { & $add 'PowerShell runtime' 'warn' "Windows PowerShell $v is deprecated for PowerCLI. Fix: $pwshUpgradeCmd (or use the PowerShell 7 runtime shipped in the offline package)" }
+    else { & $add 'PowerShell runtime' 'ok' "Windows PowerShell $v is supported. PowerShell 7.4+ is recommended: $pwshUpgradeCmd (or use the PowerShell 7 runtime shipped in the offline package)" }
 
     $lm = $ExecutionContext.SessionState.LanguageMode
     if ($lm -eq 'FullLanguage') { & $add 'Language mode' 'ok' 'FullLanguage' }

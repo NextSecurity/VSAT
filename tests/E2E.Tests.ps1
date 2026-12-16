@@ -5,13 +5,13 @@ BeforeAll {
     $script:Base = Join-Path ([IO.Path]::GetTempPath()) ('vsat-e2e-' + [guid]::NewGuid().ToString('N'))
     $script:Demo = Join-Path $script:Base 'demo-out'
     $script:Replay = Join-Path $script:Base 'replay-out'
-    & pwsh -NoProfile -File $script:VsatScript -Demo -Cli -AuditPack -NoBrowser -OutputPath $script:Demo *> $null
+    & $script:Shell -NoProfile -File $script:VsatScript -Demo -Cli -AuditPack -NoBrowser -OutputPath $script:Demo *> $null
     $script:DemoExit = $LASTEXITCODE
     $script:Zip = Join-Path $script:Demo 'assessment.vsat.zip'
     $script:Code = (Get-Content -Raw (Join-Path $script:Demo 'manifest.json') | ConvertFrom-Json).receipt
-    & pwsh -NoProfile -File $script:VsatScript -Replay $script:Zip -Receipt $script:Code -Baseline $script:Zip -AuditPack -Cli -NoBrowser -OutputPath $script:Replay *> $null
+    & $script:Shell -NoProfile -File $script:VsatScript -Replay $script:Zip -Receipt $script:Code -Baseline $script:Zip -AuditPack -Cli -NoBrowser -OutputPath $script:Replay *> $null
     $script:ReplayExit = $LASTEXITCODE
-    $script:Results = Get-Content -Raw (Join-Path $script:Replay 'results.json') | ConvertFrom-Json -AsHashtable
+    $script:Results = ConvertFrom-VsatJson ([IO.File]::ReadAllText((Join-Path $script:Replay 'results.json')))
 }
 AfterAll { Remove-Item -Recurse -Force $script:Base -ErrorAction SilentlyContinue }
 

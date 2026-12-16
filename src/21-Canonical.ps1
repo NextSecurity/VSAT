@@ -103,7 +103,7 @@ function ConvertTo-VsatCanonicalJson {
 
 function Get-VsatCanonicalHash {
     param([AllowNull()]$Value)
-    $bytes = [System.Text.Encoding]::UTF8.GetBytes((ConvertTo-VsatCanonicalJson $Value))
-    return [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+    # Get-VsatSha256 hashes the same UTF-8 bytes to the same lowercase hex and also runs on .NET Framework (Windows PowerShell 5.1).
+    return (Get-VsatSha256 -Text (ConvertTo-VsatCanonicalJson $Value))
 }
 #endregion Canonical JSON

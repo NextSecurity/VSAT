@@ -113,7 +113,8 @@ Describe 'Crosswalk integrity gate' {
     }
 }
 
-Describe 'STIG importer' {
+# Maintainer build tool: needs PowerShell 7 (ConvertFrom-Json -AsHashtable), like build/Build-Vsat.ps1.
+Describe 'STIG importer' -Skip:($PSVersionTable.PSEdition -eq 'Desktop') {
     It 'proposes mappings by exact setting-name match and never marks them verified' {
         $out = New-TmpPath '.json'
         & (Join-Path $script:Build 'Import-StigXccdf.ps1') -XccdfPath (Join-Path $PSScriptRoot 'fixtures/stig-sample.xml') -Framework 'disa-stig-esxi-8' -Out $out
@@ -149,7 +150,8 @@ Describe 'STIG importer' {
     }
 }
 
-Describe 'CIS importer (bring your license)' {
+# Maintainer build tool: needs PowerShell 7 (ConvertFrom-Json -AsHashtable), like build/Build-Vsat.ps1.
+Describe 'CIS importer (bring your license)' -Skip:($PSVersionTable.PSEdition -eq 'Desktop') {
     BeforeAll {
         $script:Csv = New-TmpPath '.csv'
         Set-Content $script:Csv "recommendation,ruleId,relation`n1.1.1,ESXI-SVC-SSH,equivalent`n9.9.9,NO-SUCH-RULE,supports"
@@ -304,7 +306,8 @@ Describe 'Audit pack' {
         @($rows.framework | Sort-Object -Unique) | Should -Contain 'iec-62443-3-3'
     }
     It 'the control matrix HTML is standalone and offline, with a strict CSP and no script' {
-        $html = Get-Content -Raw (Join-Path $script:Dir 'control-matrix.html')
+        # ReadAllText decodes UTF-8 on every edition; Get-Content on 5.1 reads BOM-less files as ANSI and breaks the CSS hash.
+        $html = [IO.File]::ReadAllText((Join-Path $script:Dir 'control-matrix.html'))
         $html | Should -Match "default-src 'none'"
         $html | Should -Match "style-src 'sha256-"
         $html | Should -Not -Match '<script'
