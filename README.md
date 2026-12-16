@@ -4,6 +4,8 @@
 
 <h1 align="center">VSAT: Virtualization Security Audit Tool</h1>
 
+<p align="center"><strong>New here?</strong> Follow the <a href="docs/quickstart.md">quick start</a>: install, verify, check readiness, run, send the results.</p>
+
 <p align="center">
   <strong>Read-only security assessment of the virtualization layer: VMware vSphere with NSX, Microsoft Hyper-V and KVM/libvirt.<br>
   For connected networks and air-gapped IT/OT enclaves. One command, no agents, no internet, no changes to the target.<br>
@@ -13,6 +15,7 @@
 <p align="center">
   <a href="https://nextsecurity.github.io/VSAT/">Website</a> ·
   <a href="https://nextsecurity.github.io/VSAT/demo/report.html">Demo report</a> ·
+  <a href="docs/quickstart.md">Quick start</a> ·
   <a href="docs/usage.md">Usage</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="SECURITY.md">Security</a>
@@ -24,6 +27,13 @@
 </p>
 
 ---
+
+## What's new in 2.8
+
+- **Progress you can follow.** Each step prints its status, object count and time. In a terminal, a live line shows items done and an ETA. A step timing table prints before the receipt code, which stays the last line.
+- **`-Guided`.** Asks for the addresses, shows each certificate fingerprint, pins it only after you type `YES`, then asks for the accounts and runs.
+- **Domain accounts.** Login prompts and the UI show the accepted user name formats. A rejected NSX login says what to check. See [accounts](docs/quickstart.md#step-5-pick-the-right-accounts).
+- **Fixes** for URLs and comma lists in `-Server`, the Ctrl+C handle error and TLS 1.2 on Windows PowerShell. Details in the [CHANGELOG](CHANGELOG.md).
 
 ## Who it's for
 
@@ -95,6 +105,7 @@ The guided flow has six steps: **launch → authenticate to vCenter/ESXi → NSX
 
 ```powershell
 .\vsat.ps1 -Server vc01.example.local -NsxServer nsx01.example.local
+.\vsat.ps1 -Guided                          # terminal run that checks certificate fingerprints first
 .\vsat.ps1 -Cli                             # terminal-only, same mandatory domains
 .\vsat.ps1 -Doctor                          # readiness check only
 .\vsat.ps1 -Replay .\assessment.vsat.zip    # reopen/re-evaluate evidence offline, no credentials
@@ -230,6 +241,7 @@ The complete list is in [docs/limitations.md](docs/limitations.md).
 
 | Topic | Link |
 |---|---|
+| Quick start | [docs/quickstart.md](docs/quickstart.md) |
 | Usage and parameters | [docs/usage.md](docs/usage.md) |
 | Security review of `vsat.ps1` | [docs/security-review.md](docs/security-review.md) |
 | Framework mappings | [docs/compliance-mapping.md](docs/compliance-mapping.md) |

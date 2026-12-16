@@ -44,6 +44,10 @@ Use the built-in **Auditor** role (read-only across NSX), assigned to a dedicate
 
 VSAT creates an API session with a POST and destroys it at the end. Every other NSX call is a GET, enforced by the allowlist described in [threat-model.md](threat-model.md).
 
+## Domain accounts
+
+A directory account works when it has the roles above (vCenter Read-only, NSX Auditor). Sign in to NSX as `user@domain` (for example `jdoe@corp.example.com`) or as a local NSX user. vCenter also accepts `DOMAIN\user` and SSO accounts such as `audit@vsphere.local`. vCenter logins through an external identity provider with MFA (AD FS, Entra ID, Okta, Ping) do not work with VSAT; use a local SSO account. Details and sources: [usage.md, Domain accounts](usage.md#domain-accounts).
+
 ## Hyper-V
 
 The collector runs elevated on the host (or through PowerShell remoting with an administrator account) and only calls `Get-*` cmdlets. The AI & GPU reads add `Get-VMHostPartitionableGpu` (or `Get-VMPartitionableGpu` on Windows Server 2019), `Get-VMHostAssignableDevice`, `Get-VMGpuPartitionAdapter`, `Get-VMAssignableDevice`, `Get-SmbShare` and `Get-SmbShareAccess`. Share permission reads need local administrator rights; without them the `smbShares` fact is `denied` and `AI-SHARE-SMB` is `UNKNOWN`.
