@@ -38,13 +38,15 @@ macOS and Linux:
 
 ```bash
 brew install --cask powershell        # macOS
-sudo apt-get install -y powershell    # Debian/Ubuntu, after adding Microsoft's package repository
-sudo dnf install -y powershell        # RHEL/Rocky/Alma, after adding Microsoft's package repository
+sudo apt-get install -y powershell    # Debian/Ubuntu
+sudo dnf install -y powershell        # RHEL/Rocky/Alma
 ```
+
+On Linux, add Microsoft's package repository first, as [Microsoft's Linux install page](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-linux) shows for your distribution.
 
 - **Success:** `pwsh -Version` prints `PowerShell 7.4.0` or higher.
 
-Open a new PowerShell 7 window (`pwsh`) for every step below.
+Do steps 2 to 7 in one PowerShell 7 window (`pwsh`).
 
 ## Step 2: Install PowerCLI
 
@@ -121,7 +123,7 @@ How to read it:
 | vCenter or ESXi | `user@domain`, `DOMAIN\user`, or a vCenter SSO account | `jdoe@corp.example.com`, `CORP\jdoe`, `audit@vsphere.local` |
 | NSX Manager | `user@domain` for directory accounts, or a local NSX user | `jdoe@corp.example.com`, `audit` |
 
-- **vCenter:** VSAT passes the name to vCenter unchanged. vCenter Single Sign-On accepts both `DOMAIN\user` and `user@domain` for a domain in its identity sources ([vSphere Authentication](https://docs.vmware.com/en/VMware-vSphere/8.0/vsphere-authentication/GUID-575991A7-7FF3-4F79-B962-CC5540A9CE18.html)). If one form is rejected, try the other. `administrator@vsphere.local` shows the SSO format only: use a dedicated read-only account such as `audit@vsphere.local`.
+- **vCenter:** VSAT passes the name to vCenter unchanged. A name with a domain is checked against that domain, if it is one of vCenter's identity sources. A name without a domain goes to the default identity source ([vSphere Authentication with vCenter Single Sign-On](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/8-0/vsphere-authentication/vsphere-authentication-with-vcenter-single-sign-on.html)). If one form is rejected, try the other. `administrator@vsphere.local` shows the SSO format only: use a dedicated read-only account such as `audit@vsphere.local`.
 - **NSX:** directory users sign in as `user@domain`, and the domain must match an LDAP or VIDM identity source configured in NSX ([NSX 4.2.2 API guide](https://developer.broadcom.com/xapis/nsx-t-data-center-rest-api/4.2.2/): "If the user is a remote user, append "@domain" to the username").
 - **`DOMAIN\user` for NSX:** VSAT converts it to `user@domain` only when `DOMAIN` is the domain of the Windows session you run VSAT in. Anywhere else (another domain, macOS, Linux), type `user@domain` yourself.
 - **Not supported:** vCenter logins that go through an external identity provider with MFA (AD FS, Entra ID, Okta, Ping). VSAT signs in with a user name and password. Those logins need PowerCLI's token sign-in ([New-VISamlSecurityContext](https://developer.broadcom.com/powercli/latest/vmware.vimautomation.core/commands/new-visamlsecuritycontext)), which VSAT does not use. Ask for a local SSO account such as `audit@vsphere.local`.
@@ -197,11 +199,12 @@ If your auditor asked for a collect-only run, add `-CollectOnly`. The steps are 
 | `Invalid URI: The hostname could not be parsed.` (from PowerCLI) | VSAT before 2.8.0 with a URL such as `https://vc01/` in `-Server` | Download 2.8.0 or later (step 3). It accepts URLs. |
 | `No such host is known` (Windows wording; macOS says `nodename nor servname provided, or not known`) | The runner cannot resolve the name | `.\vsat.ps1 -Guided -Server 10.0.0.10 -NsxServer 10.0.0.20` (use the IP addresses) |
 | `The remote certificate is invalid according to the validation procedure: RemoteCertificateNameMismatch, RemoteCertificateChainErrors` | The certificate is not trusted by this machine, or does not name the address you used (common with IP addresses) | `.\vsat.ps1 -Guided -Server <address>`, or `.\vsat.ps1 -Doctor -Server <address>` and add the printed `-TrustedThumbprint` value |
+| `Collection aborted: <reason>` | Collection stopped early. The summary lists each endpoint with the same reason. | Fix the reason shown, then run again. Details are in `collection.log` in the output folder. |
 | `NSX rejected the login. Check the password and the user name format: ...` | Wrong password, wrong name format, or no NSX role | Sign in as `jdoe@corp.example.com` or a local NSX user, check the password, and ask for the Auditor role |
 | `The file ...\vsat.ps1 is not digitally signed. You cannot run this script on the current system.` (Windows wording) | Windows blocks downloaded scripts | `Unblock-File .\vsat.ps1; Set-ExecutionPolicy -Scope Process Bypass` |
 | `Parameter cannot be processed because the parameter name 'Nsx' is ambiguous.` | `-Nsx` matches several parameters | Type the full name: `-NsxServer nsx01.corp.example.com` |
 | `Invalid -TrustedThumbprint '...'. Expected host=SHA256HEX.` | Missing `=`, or a short or wrong fingerprint | `-TrustedThumbprint "vc01.corp.example.com=<64 hex characters>"`, copied from `-Doctor` |
-| `Cannot find an overload for "Probe" and the argument count: "4".` | An older VSAT ran earlier in the same PowerShell window and its TLS helper is still loaded | Close the window, open a new one, run again |
+| `Cannot find an overload for "Probe" and the argument count: "4".` | An older VSAT ran earlier in the same PowerShell window and its TLS helper is still loaded | Close the window, open a new PowerShell 7 window, run `Set-ExecutionPolicy -Scope Process Bypass` again, then run VSAT |
 | `-Guided needs an interactive console. Run it in a PowerShell window, or use -Cli with -TrustedThumbprint.` | `-Guided` was started from a script, scheduler or redirected input (exit code `3`) | Run it in a PowerShell window, or use the manual command in step 6 |
 | `Cannot check certificate fingerprints on this machine (TLS helper unavailable). Run .\vsat.ps1 -Doctor, or pass -TrustedThumbprint yourself.` | VSAT could not compile its certificate helper, for example because application control blocks `Add-Type` (exit code `3`) | `.\vsat.ps1 -Doctor`, then follow its `TLS helper` line |
 
