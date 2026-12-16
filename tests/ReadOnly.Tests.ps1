@@ -66,6 +66,16 @@ Describe 'REST read-only guard' {
         { Register-VsatPins @('nsx01.example.local=abc') } | Should -Throw
         { Register-VsatPins @(('nsx01.example.local=' + ('ab' * 32))) } | Should -Not -Throw
     }
+    It 'accepts several pins as one comma-joined string (pwsh -File via VSAT.cmd) and stays strict' {
+        # Loads Register-VsatPins from src/ so the test does not depend on a rebuilt vsat.ps1.
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'src/30-Transport.ps1'), [ref]$null, [ref]$null)
+        . ([scriptblock]::Create($ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Register-VsatPins' }, $true).Extent.Text))
+        $script:VsatPins = @{}
+        Register-VsatPins @("vc01.example.local=$('ab' * 32), NSX01.example.local=$('cd' * 32)")
+        $script:VsatPins['vc01.example.local'] | Should -Be ('ab' * 32)
+        $script:VsatPins['nsx01.example.local'] | Should -Be ('cd' * 32)
+        { Register-VsatPins @("vc01.example.local=$('ab' * 32),nsx01.example.local=abc") } | Should -Throw '*Invalid -TrustedThumbprint*'
+    }
 }
 
 Describe 'Change-history reads stay read-only (2.4)' {
