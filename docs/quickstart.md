@@ -9,7 +9,7 @@ Want to try VSAT before touching a real vCenter? Do steps 1 and 3, then run `.\v
 | Item | Requirement |
 |---|---|
 | Runner machine | Windows x64 is the supported runner. macOS and Linux run VSAT with PowerShell 7 too, see [limitations.md](limitations.md#platforms). |
-| PowerShell | 7.4 or later (step 1) |
+| PowerShell | 7.4 or later recommended; Windows PowerShell 5.1 also works (step 1) |
 | PowerCLI | `VCF.PowerCLI` for VMware targets (step 2) |
 | Network | HTTPS (TCP 443) from the runner to vCenter (or ESXi) and to NSX Manager |
 | vCenter account | Read-only role, assigned at the vCenter root with "Propagate to children" ([privileges.md](privileges.md#vcenter)) |
@@ -24,7 +24,7 @@ pwsh -Version
 ```
 
 - **What it does:** prints the PowerShell 7 version, if it is installed. Works in Command Prompt, Windows PowerShell and Terminal.
-- **Success:** `PowerShell 7.4.0` or higher. "pwsh is not recognized" means it is not installed yet. Windows PowerShell 5.1 (`powershell.exe`, built into Windows) is a different program.
+- **Success:** `PowerShell 7.4.0` or higher. "pwsh is not recognized" means it is not installed yet. Windows PowerShell 5.1 (`powershell.exe`, built into Windows) is a different program. VSAT runs on it too, but PowerShell 7.4+ is recommended: it draws the live progress line, and it is what the offline package ships.
 
 To install it on Windows:
 

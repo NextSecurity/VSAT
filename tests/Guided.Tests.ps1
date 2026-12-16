@@ -124,7 +124,7 @@ Describe '-Guided in the generated script' {
     }
     It 'exits 3 with a clear message when input is redirected' {
         $d = Join-Path ([IO.Path]::GetTempPath()) ('vsat-guided-' + [guid]::NewGuid().ToString('N'))
-        $out = '' | & pwsh -NoProfile -File $script:VsatScript -Guided -Server vc01.invalid -NsxDeclaredAbsent -OutputPath $d *>&1
+        $out = '' | & $script:Shell -NoProfile -File $script:VsatScript -Guided -Server vc01.invalid -NsxDeclaredAbsent -OutputPath $d *>&1
         $LASTEXITCODE | Should -Be 3
         ($out -join "`n") | Should -Match '-Guided needs an interactive console'
         Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue

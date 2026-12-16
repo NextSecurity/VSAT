@@ -43,7 +43,7 @@
   "applicationCategory": "SecurityApplication",
   "operatingSystem": "Windows",
   "softwareVersion": "__VSAT_VERSION__",
-  "softwareRequirements": "PowerShell 7.4 or later; VMware PowerCLI for vSphere targets",
+  "softwareRequirements": "PowerShell 7.4 or later (recommended) or Windows PowerShell 5.1; VMware PowerCLI for vSphere targets",
   "license": "https://opensource.org/licenses/MIT",
   "url": "https://nextsecurity.github.io/VSAT/",
   "downloadUrl": "https://github.com/NextSecurity/VSAT/releases",
@@ -370,7 +370,7 @@
 
       <h3 class="run-sub">Quick start on a connected runner</h3>
       <ol class="steps">
-        <li><span>Install PowerShell 7.4+ and PowerCLI: <code>Install-Module VCF.PowerCLI -Scope CurrentUser</code>.</span></li>
+        <li><span>Install PowerShell 7.4+ (recommended; Windows PowerShell 5.1 also works) and PowerCLI: <code>Install-Module VCF.PowerCLI -Scope CurrentUser</code>.</span></li>
         <li><span>Download <code>vsat.ps1</code> and check it against <code>SHA256SUMS.txt</code>. The one-liner at the top of this page does both.</span></li>
         <li><span>Run <code>.\vsat.ps1 -Doctor</code>. It checks PowerShell, PowerCLI, the TLS helper and the output folder on this machine.</span></li>
         <li><span>Run <code>.\vsat.ps1 -Guided</code> and follow the prompts.</span></li>
@@ -388,7 +388,7 @@
 
     <div class="terminal">
       <div class="term-bar">
-        <h3 id="term-title" class="term-title">PowerShell 7.4+ on Windows x64</h3>
+        <h3 id="term-title" class="term-title">PowerShell 7.4+ or Windows PowerShell 5.1 on Windows x64</h3>
         <button class="copy" type="button" data-copy="term-code" aria-label="Copy all commands">Copy</button>
       </div>
 <pre id="term-code" aria-labelledby="term-title"><code><span class="c"># Guided browser UI on 127.0.0.1</span>

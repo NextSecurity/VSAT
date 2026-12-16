@@ -55,7 +55,7 @@ Security professionals who assess infrastructure that cannot be exposed or chang
 
 | Artifact | What it is |
 |---|---|
-| `vsat.ps1` | **The whole tool in one plain PowerShell file:** engine, rules, local UI and report, all readable text. No binaries, no encoded content. It needs PowerShell 7.4+, plus PowerCLI for VMware targets. |
+| `vsat.ps1` | **The whole tool in one plain PowerShell file:** engine, rules, local UI and report, all readable text. No binaries, no encoded content. It needs PowerShell 7.4+ (recommended) or Windows PowerShell 5.1, plus PowerCLI for VMware targets. |
 | `SHA256SUMS.txt` | SHA-256 of every release file. |
 | `VSAT-<version>-offline-builder.zip` | Optional, for networks without PowerShell 7 and PowerCLI: sources, dependency lock, SBOM and a builder that produces a portable Windows package on a connected machine. See [docs/offline-package.md](docs/offline-package.md). |
 
@@ -206,7 +206,7 @@ With `-Redact` you also get `assessment.redacted.vsat.zip` and `report.redacted.
 | Component | Supported |
 |---|---|
 | Runner OS | Windows x64 |
-| PowerShell | 7.4+ (offline package pins 7.6.6 LTS) |
+| PowerShell | 7.4+ recommended (offline package pins 7.6.6 LTS); Windows PowerShell 5.1 supported (certificate pinning needs .NET Framework 4.7.1+) |
 | PowerCLI | `VMware.VimAutomation.Core` + `.Storage` 13.5.1 (from `VCF.PowerCLI` 9.1.1) |
 | vCenter / ESXi | 8.x and 9.x as modern; 7.x as legacy |
 | NSX | Modern NSX (Policy/Manager REST API) |

@@ -9,7 +9,7 @@ Download `vsat.ps1` and verify it against the published `SHA256SUMS.txt` before 
 ## Requirements
 
 - Windows x64 (the first target). Linux and macOS are not supported or validated.
-- PowerShell 7.4 or later.
+- PowerShell 7.4 or later (recommended), or Windows PowerShell 5.1. On 5.1, certificate pinning needs .NET Framework 4.7.1 or later.
 - VMware PowerCLI (`VCF.PowerCLI` or `VMware.PowerCLI`; the core module is `VMware.VimAutomation.Core`). The offline package loads it from `./modules`. When you run `vsat.ps1` on its own, VSAT uses modules that are already available to the session and does not install anything.
 - A read-only account on vCenter (or ESXi) and NSX. See [privileges.md](privileges.md).
 - Network access from the runner to the endpoints on HTTPS (443).

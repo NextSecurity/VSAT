@@ -13,7 +13,8 @@ This page lists what VSAT does not cover. It is updated with every release.
 
 ## Platforms
 
-- **Runner:** Windows x64 with PowerShell 7.4+ (the offline package pins PowerShell 7.6.6 LTS) is the only supported target. CI also runs the test suite on Linux, and development happens on macOS, but neither is a supported assessment runner. Windows PowerShell 5.1 is not supported.
+- **Runner:** Windows x64 with PowerShell 7.4+ (recommended; the offline package pins PowerShell 7.6.6 LTS) or Windows PowerShell 5.1. CI runs the test suite on Windows with both, and on Linux. Development happens on macOS. Neither Linux nor macOS is a supported assessment runner.
+- **Windows PowerShell 5.1:** certificate pinning (`-TrustedThumbprint`, `-Guided`) needs .NET Framework 4.7.1 or later. On an older framework VSAT logs a warning, turns pinning off and still checks certificates against the Windows trust store. Progress prints plain lines only. The CI runner for 5.1 has no PowerCLI, so 5.1 with PowerCLI against a real vCenter is not covered by CI.
 - **vCenter sign-in:** user name and password only. Logins through an external identity provider with MFA (AD FS, Entra ID, Okta, Ping) are not supported; use a local SSO account. NSX directory users must sign in as `user@domain`.
 - **vSphere:** targets 8.x and 9.x as modern, and 7.x as legacy. Older versions and historical ESX are inventoried where possible and marked with legacy or manual coverage.
 - **NSX:** targets modern NSX via the Policy/Manager API. NSX-V and unsupported versions are reported as such and get manual coverage. NSX Federation (Global Manager), projects and VPCs are not currently modeled.

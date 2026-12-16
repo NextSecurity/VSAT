@@ -229,8 +229,6 @@ Describe 'Renderer' {
 
 Describe 'CLI integration' {
     BeforeAll {
-        # Task 4 replaces this with the shell under test (Windows PowerShell 5.1 job).
-        if (-not $script:Shell) { $script:Shell = 'pwsh' }
         $script:Base = Join-Path ([IO.Path]::GetTempPath()) ('vsat-prog-' + [guid]::NewGuid())
         $d = Join-Path $script:Base 'demo'
         $script:DemoOut = & $script:Shell -NoProfile -File $script:VsatScript -Demo -Cli -NoBrowser -OutputPath $d 6>&1 2>&1 | Out-String
