@@ -29,6 +29,11 @@
     Output folder. Defaults to .\vsat-output\<timestamp>.
 .PARAMETER Cli
     Terminal-only workflow; no browser.
+.PARAMETER Guided
+    Interactive terminal run for field use (implies -Cli). Asks for the vCenter and NSX
+    addresses, shows each certificate's SHA-256 fingerprint and trust status, and pins an
+    untrusted certificate only after you compare it with the browser and type YES. Then it
+    asks for credentials and runs the assessment. Needs an interactive console.
 .PARAMETER Doctor
     Readiness check only.
 .PARAMETER Replay
@@ -82,6 +87,8 @@
 .EXAMPLE
     .\vsat.ps1 -Server vc01.example.local -NsxServer nsx01.example.local -Cli
 .EXAMPLE
+    .\vsat.ps1 -Guided
+.EXAMPLE
     .\vsat.ps1 -Replay .\assessment.vsat.zip
 .EXAMPLE
     .\vsat.ps1 -CollectOnly -EngagementStart 2026-09-01
@@ -108,6 +115,7 @@ param(
     [string]$AuditProfile = 'standard',
     [string]$OutputPath,
     [switch]$Cli,
+    [switch]$Guided,
     [switch]$Doctor,
     [string]$Replay,
     [string]$Baseline,
