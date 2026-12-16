@@ -160,7 +160,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:VsatVersion = '2.8.0'
-$script:VsatBuildCommit = 'src-d6c54301ba3982c6'
+$script:VsatBuildCommit = 'src-f3978b45c81ad5c3'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -6098,12 +6098,15 @@ function Invoke-VsatGraphSearch {
     $sd = @{}; $sprev = @{}; $minHops = @{}; $dist = @{}; $hops = @{}
     $done = [System.Collections.Generic.List[string]]::new()
     $blocked = [System.Collections.Generic.List[string]]::new()
-    $pq = [System.Collections.Generic.PriorityQueue[string, long]]::new()
+    # Min-queue as a SortedSet of priorities plus priority -> state key (PriorityQueue is .NET 6+, absent on
+    # Windows PowerShell 5.1). Each queued priority is unique (rank is unique per node, hops and cost are in
+    # separate bit fields, and a re-queued state has a strictly lower cost), so pop order is the same.
+    $pq = [System.Collections.Generic.SortedSet[long]]::new(); $pqKey = @{}
     $rank = $State.rank
     $sd["0|$Start"] = 0
-    $pq.Enqueue("0|$Start", [long]$rank[$Start])
+    $p0 = [long]$rank[$Start]; [void]$pq.Add($p0); $pqKey[$p0] = "0|$Start"
     while ($pq.Count) {
-        $key = $pq.Dequeue()
+        $pmin = $pq.Min; [void]$pq.Remove($pmin); $key = $pqKey[$pmin]; $pqKey.Remove($pmin)
         $bar = $key.IndexOf('|'); $h = [int]$key.Substring(0, $bar); $u = $key.Substring($bar + 1)
         if ($minHops.ContainsKey($u) -and $h -ge $minHops[$u]) { continue }
         $du = $sd[$key]
@@ -6130,7 +6133,9 @@ function Invoke-VsatGraphSearch {
             $nk = "$nh|$t"; $nd = $du + [int]$e.cost
             if ($sd.ContainsKey($nk) -and $nd -ge $sd[$nk]) { continue }
             $sd[$nk] = $nd; $sprev[$nk] = $e
-            $pq.Enqueue($nk, ([long]$nd -shl 40) + ([long]$nh -shl 32) + [long]$rank[$t])
+            $pr = ([long]$nd -shl 40) + ([long]$nh -shl 32) + [long]$rank[$t]
+            if (-not $pq.Add($pr)) { throw "Blast radius search: duplicate queue priority $pr" }
+            $pqKey[$pr] = $nk
         }
     }
     $depthHit = $false
