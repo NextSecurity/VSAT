@@ -46,7 +46,9 @@ function Write-VsatLog {
     }
     if (-not $script:VsatQuiet -and $Level -ne 'debug') {
         $color = switch ($Level) { 'warn' { 'Yellow' } 'error' { 'Red' } default { 'Gray' } }
-        Write-Host ("[{0}] {1}" -f $Source, $safe) -ForegroundColor $color
+        # While the live progress line is drawn, its runspace prints log lines above it.
+        if ($script:VsatProgress -and $script:VsatProgress.mode -eq 'live' -and $script:VsatProgress.renderer) { $script:VsatProgress.queue.Enqueue(@{ text = ("[{0}] {1}" -f $Source, $safe); color = $color }) }
+        else { Write-Host ("[{0}] {1}" -f $Source, $safe) -ForegroundColor $color }
     }
 }
 

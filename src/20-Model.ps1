@@ -222,6 +222,7 @@ function Invoke-VsatCollector {
     if (Test-VsatCancel) {
         $vsatCollRec.status = 'skipped'; $vsatCollRec.error = 'Run canceled'; $vsatCollRec.endedUtc = (Get-VsatUtcNow)
         $VsatCollEvidence.collection.collectors.Add($vsatCollRec)
+        Complete-VsatStep -Status skipped
         return
     }
     try {
@@ -241,6 +242,7 @@ function Invoke-VsatCollector {
     }
     $vsatCollRec.endedUtc = (Get-VsatUtcNow)
     $VsatCollEvidence.collection.collectors.Add($vsatCollRec)
+    Complete-VsatStep -Status $vsatCollRec.status -Count $vsatCollRec.objectCount
 }
 
 #endregion Model
@@ -260,18 +262,213 @@ function Initialize-VsatProgress {
     $script:VsatProgress.counts = @{}
     $script:VsatProgress.cancel = $false
     if (-not $script:VsatProgress.ContainsKey('log')) { $script:VsatProgress.log = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList)) }
+    # Step timing for the console (never persisted). steps: finished step records; current: the open one.
+    $script:VsatProgress.steps = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
+    $script:VsatProgress.current = $null
+    $script:VsatProgress.stepWatch = $null
+    $script:VsatProgress.runWatch = [System.Diagnostics.Stopwatch]::StartNew()
+    $script:VsatProgress.item = 0
+    $script:VsatProgress.items = 0
+    $script:VsatProgress.mode = 'off'
+    $script:VsatProgress.ascii = $false
+    $script:VsatProgress.queue = New-Object 'System.Collections.Concurrent.ConcurrentQueue[object]'
+    $script:VsatProgress.renderer = $null
+    $script:VsatProgress.rendererStop = $false
+}
+
+function Clear-VsatRunTiming {
+    # Drops steps recorded before the run (credential prompts, idle time in the browser).
+    if (-not $script:VsatProgress) { return }
+    $script:VsatProgress.steps.Clear()
+    $script:VsatProgress.current = $null
+    $script:VsatProgress.stepWatch = $null
+    $script:VsatProgress.runWatch = [System.Diagnostics.Stopwatch]::StartNew()
 }
 
 function Update-VsatProgress {
-    param([string]$Phase, [string]$Message, [switch]$Step)
-    if (-not $script:VsatProgress) { return }
-    if ($Phase) { $script:VsatProgress.phase = $Phase }
-    if ($Message) { $script:VsatProgress.message = (Protect-VsatText $Message) }
-    if ($Step) { $script:VsatProgress.step = [int]$script:VsatProgress.step + 1 }
+    param([string]$Phase, [string]$Message, [switch]$Step, [int]$Item, [int]$Items)
+    $P = $script:VsatProgress
+    if (-not $P) { return }
+    if ($Phase) { $P.phase = $Phase }
+    if ($Message) {
+        $P.message = (Protect-VsatText $Message)
+        if (-not $P.current -or $P.current.label -ne $P.message) {
+            Complete-VsatStep
+            $P.current = @{ label = $P.message; phase = $P.phase; status = 'ok'; count = $null; ms = 0; item = 0; items = 0 }
+            $P.stepWatch = [System.Diagnostics.Stopwatch]::StartNew()
+            $P.item = 0; $P.items = 0
+        }
+    }
+    if ($Step) { $P.step = [int]$P.step + 1 }
+    if ($PSBoundParameters.ContainsKey('Item')) { $P.item = $Item; if ($P.current) { $P.current.item = $Item } }
+    if ($PSBoundParameters.ContainsKey('Items')) { $P.items = $Items; if ($P.current) { $P.current.items = $Items } }
+}
+
+function Complete-VsatStep {
+    param([string]$Status = 'ok', [AllowNull()]$Count = $null)
+    $P = $script:VsatProgress
+    if (-not $P -or -not $P.current) { return }
+    $s = $P.current
+    $s.status = $Status
+    if ($null -ne $Count) { $s.count = [int]$Count }
+    $s.ms = $(if ($P.stepWatch) { $P.stepWatch.ElapsedMilliseconds } else { 0 })
+    [void]$P.steps.Add($s)
+    $P.current = $null
+    $P.stepWatch = $null
+    if ($P.mode -ne 'live' -and $P.mode -ne 'plain') { return }
+    $tag = $(if ($Status -eq 'ok') { 'ok' } else { $Status.ToUpperInvariant() })
+    $objects = $(if ($null -ne $s.count) { "$($s.count) objects" } else { '' })
+    $text = '   {0,-6} {1,-40} {2,12} {3,7}' -f $tag, ($s.label -replace '^Collecting ', ''), $objects, (Format-VsatDuration -Span ([TimeSpan]::FromMilliseconds($s.ms)))
+    $color = switch ($Status) { 'ok' { 'Green' } 'denied' { 'Yellow' } 'error' { 'Yellow' } 'failed' { 'Red' } default { 'Gray' } }
+    if ($P.mode -eq 'live') { $P.queue.Enqueue(@{ text = $text; color = $color }) }
+    elseif (-not $script:VsatQuiet) { Write-Host $text -ForegroundColor $color }
 }
 
 function Test-VsatCancel {
     return [bool]($script:VsatProgress -and $script:VsatProgress.cancel)
+}
+
+function Get-VsatConsoleMode {
+    # live: one redrawn line (PowerShell 7+ on a real terminal). plain: one line per finished step,
+    # no ESC or CR (redirected, NO_COLOR, TERM=dumb, other hosts, Windows PowerShell 5.1). off: quiet.
+    param(
+        [bool]$Redirected = [Console]::IsOutputRedirected,
+        [string]$HostName = $Host.Name,
+        [string]$NoColor = $env:NO_COLOR,
+        [string]$Term = $env:TERM,
+        [bool]$Quiet = $script:VsatQuiet,
+        [bool]$Vt = ($PSVersionTable.PSVersion.Major -ge 7 -and $PSStyle.OutputRendering -ne 'PlainText')
+    )
+    if ($Quiet) { return 'off' }
+    if ($Redirected -or $HostName -ne 'ConsoleHost' -or $NoColor -or $Term -eq 'dumb' -or -not $Vt) { return 'plain' }
+    return 'live'
+}
+
+function Get-VsatEta {
+    param([TimeSpan]$Elapsed, [int]$Item, [int]$Items)
+    if ($Items -le 0 -or $Item -le 0 -or $Elapsed.TotalSeconds -lt 1) { return $null }
+    return [TimeSpan]::FromMilliseconds($Elapsed.TotalMilliseconds / $Item * [Math]::Max(0, $Items - $Item))
+}
+
+function Format-VsatDuration {
+    param([TimeSpan]$Span)
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    if ($Span.TotalSeconds -lt 1) { return ('{0}ms' -f [int]$Span.TotalMilliseconds) }
+    if ($Span.TotalSeconds -lt 60) { return ($Span.TotalSeconds.ToString('0.0', $inv) + 's') }
+    if ($Span.TotalMinutes -lt 60) { return ('{0}m {1:00}s' -f [int][Math]::Floor($Span.TotalMinutes), $Span.Seconds) }
+    return ('{0}h {1:00}m' -f [int][Math]::Floor($Span.TotalHours), $Span.Minutes)
+}
+
+function Format-VsatProgressLine {
+    # One live frame as plain text; the renderer adds color. Labels are already Protect-VsatText'd.
+    param([hashtable]$Step, [int]$Done, [int]$Total, [TimeSpan]$Elapsed, [int]$Width = 80, [switch]$Ascii, [int]$Frame)
+    $clock = { param($t) '{0}:{1:00}' -f [int][Math]::Floor($t.TotalMinutes), $t.Seconds }
+    $spin = $(if ($Ascii) { '|/-\'[$Frame % 4] } else { [char](0x2800 + @(0x0B, 0x19, 0x39, 0x38, 0x3C, 0x34, 0x26, 0x27, 0x07, 0x0F)[$Frame % 10]) })
+    $line = " $spin $($Step.label)"
+    $items = [int]$Step.items; $item = [int]$Step.item
+    if ($items -gt 0) {
+        $fill = [Math]::Min(18, [int][Math]::Floor(18 * $item / $items))
+        $full = $(if ($Ascii) { '#' } else { [string][char]0x2588 }); $empty = $(if ($Ascii) { '-' } else { [string][char]0x2591 })
+        $line += "  [$($full * $fill)$($empty * (18 - $fill))]  $item/$items"
+    }
+    $line += "  $(& $clock $Elapsed) elapsed"
+    $eta = Get-VsatEta -Elapsed $Elapsed -Item $item -Items $items
+    if ($null -ne $eta) { $line += "  ETA $(& $clock $eta)" }
+    if ($Total -gt 0) { $line += "   step $Done/$Total" }
+    $max = [Math]::Max(1, $Width - 1)
+    if ($line.Length -gt $max) { $line = $line.Substring(0, $max) }
+    return $line
+}
+
+function Start-VsatProgressRenderer {
+    # Returns the mode in use. Idempotent: a second call keeps the running renderer and the steps.
+    $P = $script:VsatProgress
+    if (-not $P) { return 'off' }
+    if ($P.mode -ne 'off' -or $P.renderer) { return $P.mode }
+    Clear-VsatRunTiming
+    $mode = Get-VsatConsoleMode
+    if ($mode -eq 'live') {
+        $P.ascii = ([Console]::OutputEncoding.CodePage -ne 65001)
+        $P.rendererStop = $false
+        # A new runspace has none of this script's functions: send the frame helpers as text.
+        $code = (@('Get-VsatEta', 'Format-VsatProgressLine') | ForEach-Object { "function $_ {$((Get-Item "function:$_").Definition)}" }) -join "`n"
+        $rs = [runspacefactory]::CreateRunspace()
+        $rs.ApartmentState = 'MTA'
+        $rs.Open()
+        $rs.SessionStateProxy.SetVariable('P', $P)
+        $ps = [powershell]::Create()
+        $ps.Runspace = $rs
+        [void]$ps.AddScript($code + "`n" + $script:VsatProgressScript.ToString())
+        $P.renderer = @{ ps = $ps; rs = $rs; handle = $ps.BeginInvoke() }
+    }
+    $P.mode = $mode
+    return $mode
+}
+
+function Stop-VsatProgressRenderer {
+    # Closes the open step, stops the live line and prints anything still queued. Safe to repeat.
+    $P = $script:VsatProgress
+    if (-not $P) { return }
+    Complete-VsatStep
+    $P.mode = 'off'
+    $r = $P.renderer
+    if ($r) {
+        $P.rendererStop = $true
+        try { if (-not $r.handle.AsyncWaitHandle.WaitOne(2000)) { $r.ps.Stop() }; [void]$r.ps.EndInvoke($r.handle) } catch { }
+        try { $r.ps.Dispose() } catch { }
+        try { $r.rs.Close(); $r.rs.Dispose() } catch { }
+        $P.renderer = $null
+        try { [Console]::Out.Write("`r" + [char]27 + '[2K'); [Console]::Out.Flush() } catch { }
+    }
+    $e = $null
+    while ($P.queue.TryDequeue([ref]$e)) { if (-not $script:VsatQuiet) { Write-Host $e.text -ForegroundColor $e.color } }
+}
+
+function Write-VsatTimingTable {
+    $P = $script:VsatProgress
+    if ($script:VsatQuiet -or -not $P -or $P.steps.Count -eq 0) { return }
+    Write-Host ''
+    Write-Host ' Step timings'
+    foreach ($s in @($P.steps)) {
+        $objects = $(if ($null -ne $s.count) { "$($s.count) objects" } else { '' })
+        Write-Host ('   {0,-44} {1,12} {2,7}' -f $s.label, $objects, (Format-VsatDuration -Span ([TimeSpan]::FromMilliseconds($s.ms))))
+    }
+    Write-Host ('   {0,-44} {1,12} {2,7}' -f 'Total', '', (Format-VsatDuration -Span $P.runWatch.Elapsed))
+}
+
+# Live renderer loop. Runs in its own runspace, reads only $P and is the only console writer while it runs.
+$script:VsatProgressScript = {
+    $esc = [char]27
+    $ansi = @{ Green = '32'; Yellow = '33'; Red = '31'; Gray = '90' }
+    $out = [Console]::Out
+    $frame = 0
+    while ($true) {
+        try {
+            $e = $null
+            while ($P.queue.TryDequeue([ref]$e)) {
+                $c = $ansi[[string]$e.color]
+                $text = $(if ($c) { "$esc[${c}m$($e.text)$esc[0m" } else { $e.text })
+                $out.Write("`r$esc[2K$text`n")
+            }
+            if ($P.rendererStop) { break }
+            $cur = $P.current
+            $watch = $P.stepWatch
+            if ($cur) {
+                $w = 80
+                try { $w = [Console]::WindowWidth } catch { }
+                if ($w -le 0) { $w = 80 }
+                $el = $(if ($watch) { $watch.Elapsed } else { [TimeSpan]::Zero })
+                $line = Format-VsatProgressLine -Step $cur -Done $P.step -Total $P.totalSteps -Elapsed $el -Width $w -Ascii:$P.ascii -Frame $frame
+                $out.Write("`r$esc[2K$esc[36m$line$esc[0m")
+            }
+            $out.Flush()
+        }
+        catch { }
+        $frame++
+        [System.Threading.Thread]::Sleep(100)
+    }
+    $out.Write("`r$esc[2K")
+    $out.Flush()
 }
 
 #endregion Progress
