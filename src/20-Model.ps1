@@ -226,8 +226,12 @@ function Invoke-VsatCollector {
         return
     }
     try {
-        $vsatCollCount = & $VsatCollScript
-        if ($vsatCollCount -is [array]) { $vsatCollCount = $vsatCollCount[-1] }
+        # Collector warnings go through the log: a raw warning would land on the live progress line.
+        $vsatCollOut = @(& $VsatCollScript 3>&1 | Where-Object {
+                if ($_ -isnot [System.Management.Automation.WarningRecord]) { return $true }
+                Write-VsatLog -Level warn -Source $VsatCollName -Message $_.Message
+            })
+        $vsatCollCount = $(if ($vsatCollOut.Count) { $vsatCollOut[-1] })
         if ($vsatCollCount -is [int]) { $vsatCollRec.objectCount = $vsatCollCount }
         elseif ($vsatCollCount -is [System.Collections.IDictionary]) {
             $vsatCollRec.objectCount = [int](Get-VsatProp $vsatCollCount 'count' 0)
@@ -271,7 +275,8 @@ function Initialize-VsatProgress {
     $script:VsatProgress.items = 0
     $script:VsatProgress.mode = 'off'
     $script:VsatProgress.ascii = $false
-    $script:VsatProgress.queue = New-Object 'System.Collections.Concurrent.ConcurrentQueue[object]'
+    # Held while a frame or a console line is written, so the renderer never draws mid-line.
+    $script:VsatProgress.gate = [System.Threading.SemaphoreSlim]::new(1, 1)
     $script:VsatProgress.renderer = $null
     $script:VsatProgress.rendererStop = $false
 }
@@ -300,7 +305,15 @@ function Update-VsatProgress {
         }
     }
     if ($Step) { $P.step = [int]$P.step + 1 }
-    if ($PSBoundParameters.ContainsKey('Item')) { $P.item = $Item; if ($P.current) { $P.current.item = $Item } }
+    if ($PSBoundParameters.ContainsKey('Item')) {
+        $P.item = $Item
+        if ($P.current) {
+            $P.current.item = $Item
+            # The ETA clock starts once the first item is done: setup before the loop and the first
+            # item's warm-up (about 4 s of an 8 s host step in the vcsim lab) would inflate the rate.
+            if ($Item -gt 1 -and -not $P.current.itemWatch) { $P.current.itemWatch = [System.Diagnostics.Stopwatch]::StartNew(); $P.current.itemBase = $Item - 1 }
+        }
+    }
     if ($PSBoundParameters.ContainsKey('Items')) { $P.items = $Items; if ($P.current) { $P.current.items = $Items } }
 }
 
@@ -318,10 +331,28 @@ function Complete-VsatStep {
     if ($P.mode -ne 'live' -and $P.mode -ne 'plain') { return }
     $tag = $(if ($Status -eq 'ok') { 'ok' } else { $Status.ToUpperInvariant() })
     $objects = $(if ($null -ne $s.count) { "$($s.count) objects" } else { '' })
-    $text = '   {0,-6} {1,-40} {2,12} {3,7}' -f $tag, ($s.label -replace '^Collecting ', ''), $objects, (Format-VsatDuration -Span ([TimeSpan]::FromMilliseconds($s.ms)))
+    # Lines stream before later labels exist, so the column is the fixed cap, not the longest label.
+    $text = '   {0,-6} {1,-48} {2,12} {3,7}' -f $tag, (Format-VsatLabel -Label ($s.label -replace '^Collecting ', '') -Width 48), $objects, (Format-VsatDuration -Span ([TimeSpan]::FromMilliseconds($s.ms)))
     $color = switch ($Status) { 'ok' { 'Green' } 'denied' { 'Yellow' } 'error' { 'Yellow' } 'failed' { 'Red' } default { 'Gray' } }
-    if ($P.mode -eq 'live') { $P.queue.Enqueue(@{ text = $text; color = $color }) }
-    elseif (-not $script:VsatQuiet) { Write-Host $text -ForegroundColor $color }
+    if (-not $script:VsatQuiet) { Write-VsatConsoleLine -Text $text -Color $color }
+}
+
+function Format-VsatLabel {
+    param([string]$Label, [int]$Width)
+    if ($Label.Length -le $Width) { return $Label }
+    return $Label.Substring(0, $Width - 3) + '...'
+}
+
+function Write-VsatConsoleLine {
+    # Step and log lines are printed here, on the main thread, with Write-Host, so *> and
+    # Start-Transcript capture them. The live line is cleared first; the renderer redraws it.
+    # The clear goes to [Console]::Out, which those captures never see.
+    param([string]$Text, [string]$Color = 'Gray')
+    $P = $script:VsatProgress
+    if (-not $P -or -not $P.renderer) { Write-Host $Text -ForegroundColor $Color; return }
+    $P.gate.Wait()
+    try { [Console]::Out.Write("`r" + [char]27 + '[2K'); [Console]::Out.Flush(); Write-Host $Text -ForegroundColor $Color }
+    finally { [void]$P.gate.Release() }
 }
 
 function Test-VsatCancel {
@@ -345,8 +376,9 @@ function Get-VsatConsoleMode {
 }
 
 function Get-VsatEta {
+    # Item: items finished in Elapsed. No guess before 3 items or 1 s: early rates swing wildly.
     param([TimeSpan]$Elapsed, [int]$Item, [int]$Items)
-    if ($Items -le 0 -or $Item -le 0 -or $Elapsed.TotalSeconds -lt 1) { return $null }
+    if ($Items -le 0 -or $Item -le 0 -or ($Item -lt 3 -and $Elapsed.TotalSeconds -lt 1)) { return $null }
     return [TimeSpan]::FromMilliseconds($Elapsed.TotalMilliseconds / $Item * [Math]::Max(0, $Items - $Item))
 }
 
@@ -361,22 +393,26 @@ function Format-VsatDuration {
 
 function Format-VsatProgressLine {
     # One live frame as plain text; the renderer adds color. Labels are already Protect-VsatText'd.
-    param([hashtable]$Step, [int]$Done, [int]$Total, [TimeSpan]$Elapsed, [int]$Width = 80, [switch]$Ascii, [int]$Frame)
+    # Elapsed: time in this step. ItemElapsed: time on the ETA clock (started once the first item was done).
+    param([hashtable]$Step, [int]$Done, [int]$Total, [TimeSpan]$Elapsed, [TimeSpan]$ItemElapsed = [TimeSpan]::Zero, [int]$Width = 80, [switch]$Ascii, [int]$Frame)
     $clock = { param($t) '{0}:{1:00}' -f [int][Math]::Floor($t.TotalMinutes), $t.Seconds }
     $spin = $(if ($Ascii) { '|/-\'[$Frame % 4] } else { [char](0x2800 + @(0x0B, 0x19, 0x39, 0x38, 0x3C, 0x34, 0x26, 0x27, 0x07, 0x0F)[$Frame % 10]) })
-    $head = " $spin $($Step.label)"
+    # Same short label as the finished-step lines; it leaves room for the bar at 80 columns.
+    $head = " $spin $($Step.label -replace '^Collecting ', '')"
     $bar = ''; $tail = ''
     $items = [int]$Step.items; $item = [int]$Step.item
     if ($items -gt 0) {
-        $fill = [Math]::Min(18, [int][Math]::Floor(18 * $item / $items))
+        $fill = [Math]::Min(10, [int][Math]::Floor(10 * $item / $items))
         $full = $(if ($Ascii) { '#' } else { [string][char]0x2588 }); $empty = $(if ($Ascii) { '-' } else { [string][char]0x2591 })
-        $bar = "  [$($full * $fill)$($empty * (18 - $fill))]"
+        $bar = "  [$($full * $fill)$($empty * (10 - $fill))]"
         $tail = "  $item/$items"
     }
-    $tail += "  $(& $clock $Elapsed) elapsed"
-    $eta = Get-VsatEta -Elapsed $Elapsed -Item $item -Items $items
-    if ($null -ne $eta) { $tail += "  ETA $(& $clock $eta)" }
-    if ($Total -gt 0) { $tail += "   step $Done/$Total" }
+    # Callers report item k before working on it, so k-1 items are finished, itemBase of them
+    # before the ETA clock started.
+    $base = [int]$Step.itemBase
+    $eta = Get-VsatEta -Elapsed $ItemElapsed -Item ($item - 1 - $base) -Items ($items - $base)
+    if ($null -ne $eta) { $tail += "  $(& $clock $Elapsed)  ETA $(& $clock $eta)" } else { $tail += "  $(& $clock $Elapsed) elapsed" }
+    if ($Total -gt 0) { $tail += "  step $Done/$Total" }
     # Too wide: drop the bar first, then shorten the label. Counts, ETA and step stay visible.
     $max = [Math]::Max(1, $Width - 1)
     if (($head + $bar + $tail).Length -le $max) { return ($head + $bar + $tail) }
@@ -426,37 +462,30 @@ function Stop-VsatProgressRenderer {
         $P.renderer = $null
         try { [Console]::Out.Write("`r" + [char]27 + '[2K'); [Console]::Out.Flush() } catch { }
     }
-    $e = $null
-    while ($P.queue.TryDequeue([ref]$e)) { if (-not $script:VsatQuiet) { Write-Host $e.text -ForegroundColor $e.color } }
 }
 
 function Write-VsatTimingTable {
     $P = $script:VsatProgress
     if ($script:VsatQuiet -or -not $P -or $P.steps.Count -eq 0) { return }
+    $w = [Math]::Min(48, (@($P.steps | ForEach-Object { $_.label.Length }) + 5 | Measure-Object -Maximum).Maximum)
+    $fmt = "   {0,-$w} {1,12} {2,7}"
     Write-Host ''
     Write-Host ' Step timings'
     foreach ($s in @($P.steps)) {
         $objects = $(if ($null -ne $s.count) { "$($s.count) objects" } else { '' })
-        Write-Host ('   {0,-44} {1,12} {2,7}' -f $s.label, $objects, (Format-VsatDuration -Span ([TimeSpan]::FromMilliseconds($s.ms))))
+        Write-Host ($fmt -f (Format-VsatLabel -Label $s.label -Width $w), $objects, (Format-VsatDuration -Span ([TimeSpan]::FromMilliseconds($s.ms))))
     }
-    Write-Host ('   {0,-44} {1,12} {2,7}' -f 'Total', '', (Format-VsatDuration -Span $P.runWatch.Elapsed))
+    Write-Host ($fmt -f 'Total', '', (Format-VsatDuration -Span $P.runWatch.Elapsed))
 }
 
-# Live renderer loop. Runs in its own runspace, reads only $P and is the only console writer while it runs.
+# Live renderer loop. Runs in its own runspace, reads only $P and draws only the transient live line;
+# step and log lines come from the main thread (Write-VsatConsoleLine).
 $script:VsatProgressScript = {
     $esc = [char]27
-    $ansi = @{ Green = '32'; Yellow = '33'; Red = '31'; Gray = '90' }
     $out = [Console]::Out
     $frame = 0
-    while ($true) {
+    while (-not $P.rendererStop) {
         try {
-            $e = $null
-            while ($P.queue.TryDequeue([ref]$e)) {
-                $c = $ansi[[string]$e.color]
-                $text = $(if ($c) { "$esc[${c}m$($e.text)$esc[0m" } else { $e.text })
-                $out.Write("`r$esc[2K$text`n")
-            }
-            if ($P.rendererStop) { break }
             $cur = $P.current
             $watch = $P.stepWatch
             if ($cur) {
@@ -464,17 +493,18 @@ $script:VsatProgressScript = {
                 try { $w = [Console]::WindowWidth } catch { }
                 if ($w -le 0) { $w = 80 }
                 $el = $(if ($watch) { $watch.Elapsed } else { [TimeSpan]::Zero })
-                $line = Format-VsatProgressLine -Step $cur -Done $P.step -Total $P.totalSteps -Elapsed $el -Width $w -Ascii:$P.ascii -Frame $frame
-                $out.Write("`r$esc[2K$esc[36m$line$esc[0m")
+                $iel = $(if ($cur.itemWatch) { $cur.itemWatch.Elapsed } else { [TimeSpan]::Zero })
+                $line = Format-VsatProgressLine -Step $cur -Done $P.step -Total $P.totalSteps -Elapsed $el -ItemElapsed $iel -Width $w -Ascii:$P.ascii -Frame $frame
+                # The closing CR parks the cursor at column 0 (a blank), so output we do not control
+                # (a module warning) overwrites the bar instead of being glued after it.
+                $P.gate.Wait()
+                try { $out.Write("`r$esc[2K$esc[36m$line$esc[0m`r"); $out.Flush() } finally { [void]$P.gate.Release() }
             }
-            $out.Flush()
         }
         catch { }
         $frame++
         [System.Threading.Thread]::Sleep(100)
     }
-    $out.Write("`r$esc[2K")
-    $out.Flush()
 }
 
 #endregion Progress

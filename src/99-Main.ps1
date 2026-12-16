@@ -380,7 +380,6 @@ function Invoke-VsatMainBody {
         $t = Get-VsatCliTargets -Servers $A.Server -NsxServers $A.NsxServer -Scope $scope -Credential $A.Credential -NsxCred $A.NsxCredential -Interactive:$interactive
         if ($t.declaredAbsent) { if (-not $scope) { $scope = [ordered]@{} }; $scope.nsxDeclaredAbsent = $true }
         # Start after every prompt: a live line would overwrite Read-Host text.
-        # shortcut: *> or Start-Transcript from a console still renders live, so step and log lines reach only the screen (collection.log keeps them); $env:NO_COLOR = '1' forces plain. Upgrade if users capture runs this way.
         if ((Start-VsatProgressRenderer) -eq 'live') { $ProgressPreference = 'SilentlyContinue' }
         $ev = New-VsatEvidence -Mode live -Scope $scope
         Set-VsatEngagementWindow -Evidence $ev -Engagement $engagement

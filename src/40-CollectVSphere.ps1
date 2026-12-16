@@ -17,8 +17,12 @@ $script:VsatHostFactNames = @('lockdown', 'advanced', 'services', 'ntp', 'firewa
 
 function Import-VsatPowerCli {
     # Loads the core PowerCLI module process-locally (offline package ./modules first).
-    if (Get-Command -Name Connect-VIServer -ErrorAction SilentlyContinue) { return $true }
+    # Its CEIP notice is a Write-Warning in the module's own (global-parented) scope, raised by the
+    # first load, which Get-Command can trigger. Only the global preference silences it; restored below.
+    $warnPref = $global:WarningPreference
+    $global:WarningPreference = 'SilentlyContinue'
     try {
+        if (Get-Command -Name Connect-VIServer -ErrorAction SilentlyContinue) { return $true }
         Import-Module VMware.VimAutomation.Core -ErrorAction Stop -WarningAction SilentlyContinue 3>$null 6>$null | Out-Null
         # No telemetry: opt out of PowerCLI CEIP for this process only (user settings untouched).
         try { Set-PowerCLIConfiguration -Scope Session -ParticipateInCEIP $false -Confirm:$false -ErrorAction Stop | Out-Null } catch { }
@@ -28,6 +32,7 @@ function Import-VsatPowerCli {
         Write-VsatLog -Level error -Source 'doctor' -Message "PowerCLI (VMware.VimAutomation.Core) is not available: $($_.Exception.Message)"
         return $false
     }
+    finally { $global:WarningPreference = $warnPref }
 }
 
 function Connect-VsatVSphere {

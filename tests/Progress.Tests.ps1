@@ -14,7 +14,11 @@ Describe 'ETA and durations' {
     It 'Get-VsatEta returns null without an item total' {
         Get-VsatEta -Elapsed ([TimeSpan]::FromSeconds(10)) -Item 3 -Items 0 | Should -BeNullOrEmpty
         Get-VsatEta -Elapsed ([TimeSpan]::FromSeconds(10)) -Item 0 -Items 10 | Should -BeNullOrEmpty
-        Get-VsatEta -Elapsed ([TimeSpan]::FromMilliseconds(500)) -Item 5 -Items 10 | Should -BeNullOrEmpty
+    }
+    It 'Get-VsatEta waits for 3 items or 1 s before guessing' {
+        Get-VsatEta -Elapsed ([TimeSpan]::FromMilliseconds(500)) -Item 2 -Items 10 | Should -BeNullOrEmpty
+        Get-VsatEta -Elapsed ([TimeSpan]::FromMilliseconds(600)) -Item 3 -Items 10 | Should -Be ([TimeSpan]::FromMilliseconds(1400))
+        Get-VsatEta -Elapsed ([TimeSpan]::FromSeconds(2)) -Item 1 -Items 10 | Should -Be ([TimeSpan]::FromSeconds(18))
     }
     It 'Get-VsatEta extrapolates from items done' {
         Get-VsatEta -Elapsed ([TimeSpan]'00:00:10') -Item 5 -Items 20 | Should -Be ([TimeSpan]'00:00:30')
@@ -41,15 +45,47 @@ Describe 'Step model' {
         $line | Should -Not -Match 'step'
     }
     It 'Format-VsatProgressLine shows bar, items, ETA and step counter' {
-        $line = Format-VsatProgressLine -Step @{ label = 'Collecting vsphere.vms (ep-vc01)'; item = 14; items = 22 } -Done 7 -Total 14 -Elapsed ([TimeSpan]::FromSeconds(7)) -Width 200 -Ascii
-        $line | Should -Match '\[#+-+\]  14/22  0:07 elapsed  ETA 0:04   step 7/14$'
+        # Item 15 is in progress, so 14 items took the 7 s since the first count.
+        $line = Format-VsatProgressLine -Step @{ label = 'Collecting vsphere.vms (ep-vc01)'; item = 15; items = 22 } -Done 7 -Total 14 -Elapsed ([TimeSpan]::FromSeconds(9)) -ItemElapsed ([TimeSpan]::FromSeconds(7)) -Width 200 -Ascii
+        $line | Should -Match '^ . vsphere\.vms \(ep-vc01\)  \[#+-+\]  15/22  0:09  ETA 0:04  step 7/14$'
     }
-    It 'Format-VsatProgressLine keeps ETA and step counter at 80 columns' {
-        $line = Format-VsatProgressLine -Step @{ label = 'Collecting vsphere.hosts (ep-vc01)'; item = 14; items = 22 } -Done 7 -Total 14 -Elapsed ([TimeSpan]::FromSeconds(7)) -Width 80
-        $line.Length | Should -BeLessOrEqual 79
-        $line | Should -Match 'ETA 0:04   step 7/14$'
-        $long = Format-VsatProgressLine -Step @{ label = ('a' * 200); item = 14; items = 22 } -Done 7 -Total 14 -Elapsed ([TimeSpan]::FromSeconds(7)) -Width 80
-        $long | Should -Match 'step 7/14$'
+    It 'Format-VsatProgressLine says elapsed when there is no ETA yet' {
+        $line = Format-VsatProgressLine -Step @{ label = 'Collecting vsphere.vms (ep-vc01)'; item = 2; items = 22 } -Done 7 -Total 14 -Elapsed ([TimeSpan]::FromSeconds(3)) -ItemElapsed ([TimeSpan]::FromMilliseconds(200)) -Width 200 -Ascii
+        $line | Should -Match '  2/22  0:03 elapsed  step 7/14$'
+    }
+    It 'Format-VsatProgressLine keeps the bar at <Width> columns: <Label>' -ForEach @(
+        foreach ($w in 80, 100) { foreach ($l in 'Collecting vsphere.hosts (ep-vc01)', 'Collecting vsphere.vms (ep-vc01)', 'Collecting nsx.groups (ep-nsx01)', 'Evaluating rules') { @{ Width = $w; Label = $l } } }
+    ) {
+        $line = Format-VsatProgressLine -Step @{ label = $Label; item = 120; items = 201 } -Done 14 -Total 14 -Elapsed ([TimeSpan]'00:10:05') -ItemElapsed ([TimeSpan]'00:10:00') -Width $Width -Ascii
+        $line.Length | Should -BeLessOrEqual ($Width - 1)
+        $line | Should -Match '\[[#-]+\]  120/201  10:05  ETA \d+:\d\d  step 14/14$'
+    }
+    It 'Format-VsatProgressLine drops the bar, then the label, never the counts' {
+        $long = Format-VsatProgressLine -Step @{ label = ('a' * 200); item = 14; items = 22 } -Done 7 -Total 14 -Elapsed ([TimeSpan]::FromSeconds(7)) -ItemElapsed ([TimeSpan]::FromSeconds(7)) -Width 80 -Ascii
+        $long.Length | Should -BeLessOrEqual 79
+        $long | Should -Not -Match '\['
+        $long | Should -Match '  14/22  0:07  ETA 0:04  step 7/14$'
+    }
+    It 'the ETA clock starts when the first item is done, not at the step start' {
+        Update-VsatProgress -Message 'Collecting vsphere.hosts (ep-vc01)'
+        Start-Sleep -Milliseconds 300
+        Update-VsatProgress -Item 1 -Items 10
+        $script:VsatProgress.current.itemWatch | Should -BeNullOrEmpty -Because 'item 1 carries warm-up time'
+        Update-VsatProgress -Item 2 -Items 10
+        $w = $script:VsatProgress.current.itemWatch
+        $w.ElapsedMilliseconds | Should -BeLessThan 300
+        $script:VsatProgress.current.itemBase | Should -Be 1
+        Update-VsatProgress -Item 3 -Items 10
+        $script:VsatProgress.current.itemWatch | Should -Be $w
+    }
+    It 'Format-VsatProgressLine counts items from the ETA clock start' {
+        # Clock started at item 2 (1 done); item 5 in progress, so 3 items took 3 s; 6 remain.
+        $line = Format-VsatProgressLine -Step @{ label = 'h'; item = 5; items = 10; itemBase = 1 } -Done 1 -Total 2 -Elapsed ([TimeSpan]::FromSeconds(8)) -ItemElapsed ([TimeSpan]::FromSeconds(3)) -Width 200 -Ascii
+        $line | Should -Match '  5/10  0:08  ETA 0:06  step 1/2$'
+    }
+    It 'Format-VsatLabel truncates long labels with ...' {
+        Format-VsatLabel -Label 'short' -Width 10 | Should -BeExactly 'short'
+        Format-VsatLabel -Label ('a' * 12) -Width 10 | Should -BeExactly 'aaaaaaa...'
     }
     It 'a new message closes the previous step' {
         Update-VsatProgress -Message 'one'
@@ -103,15 +139,19 @@ Describe 'Step model' {
 Describe 'Renderer' {
     BeforeEach { Initialize-VsatProgress; $script:OldQuiet = $script:VsatQuiet; $script:VsatQuiet = $false }
     AfterEach { Stop-VsatProgressRenderer; $script:VsatQuiet = $script:OldQuiet }
-    It 'queued log lines are drained before the next frame' {
+    It 'log and step lines print from the main thread while live' {
+        # Write-Host on the main thread is what *> and Start-Transcript capture.
         Mock Get-VsatConsoleMode { 'live' }
         Mock Write-Host { }
         Start-VsatProgressRenderer | Should -Be 'live'
         $script:VsatProgress.renderer | Should -Not -BeNullOrEmpty
         Write-VsatLog -Message 'x'
-        Should -Invoke Write-Host -Exactly -Times 0 -ParameterFilter { "$Object" -like '*x*' }
+        Should -Invoke Write-Host -Exactly -Times 1 -ParameterFilter { "$Object" -eq '[vsat] x' }
+        Update-VsatProgress -Message 'Collecting vsphere.vms (ep-vc01)'
+        Complete-VsatStep -Count 2
+        Should -Invoke Write-Host -Exactly -Times 1 -ParameterFilter { "$Object" -match 'vsphere\.vms \(ep-vc01\)\s+2 objects' }
+        $script:VsatProgress.gate.CurrentCount | Should -Be 1
         Stop-VsatProgressRenderer
-        $script:VsatProgress.queue.Count | Should -Be 0
         $script:VsatProgress.renderer | Should -BeNullOrEmpty
         $script:VsatProgress.mode | Should -Be 'off'
         { Stop-VsatProgressRenderer } | Should -Not -Throw
@@ -129,6 +169,47 @@ Describe 'Renderer' {
         $out[0] | Should -Match '^\s+ok\s+vsphere\.vms \(ep-vc01\)\s+22 objects\s+\S+$'
         $out[1] | Should -Match '^\s+DENIED\s+nsx\.gfw \(ep-nsx01\)\s+\S+$'
         ($out -join '') | Should -Not -Match "[\x1b\r]"
+    }
+    It 'step lines keep their columns for labels over 40 characters' {
+        Mock Get-VsatConsoleMode { 'plain' }
+        Start-VsatProgressRenderer | Should -Be 'plain'
+        $out = @(& {
+            Update-VsatProgress -Message 'Loaded synthetic lab evidence (no collection)'; Complete-VsatStep -Count 5
+            Update-VsatProgress -Message 'Evaluating rules'; Complete-VsatStep -Count 5
+            Update-VsatProgress -Message ('x' * 80); Complete-VsatStep -Count 5
+        } 6>&1 | ForEach-Object { "$_" })
+        $cols = @($out | ForEach-Object { $_.IndexOf('5 objects') })
+        $cols | Select-Object -Unique | Should -HaveCount 1
+        $out[2] | Should -Match 'x\.\.\. '
+        $out | ForEach-Object { $_.Length | Should -BeLessOrEqual 79 }
+    }
+    It 'Write-VsatTimingTable sizes the label column to the longest label' {
+        Update-VsatProgress -Message 'Loaded synthetic lab evidence (no collection)'; Complete-VsatStep -Count 5
+        Update-VsatProgress -Message 'Evaluating rules'; Complete-VsatStep -Count 5
+        $lines = @(Write-VsatTimingTable 6>&1 | ForEach-Object { "$_" } | Where-Object { $_ -match 'objects' })
+        @($lines | ForEach-Object { $_.IndexOf('5 objects') } | Select-Object -Unique) | Should -HaveCount 1
+        $lines[0] | Should -Match '^   Loaded synthetic lab evidence \(no collection\) +5 objects'
+    }
+    It 'Import-VsatPowerCli silences module-load warnings and restores the preference' {
+        $before = $global:WarningPreference
+        Mock Get-Command { $null } -ParameterFilter { $Name -eq 'Connect-VIServer' }
+        Mock Import-Module { $global:SeenPref = $global:WarningPreference }
+        Import-VsatPowerCli | Should -BeTrue
+        $global:SeenPref | Should -Be 'SilentlyContinue'
+        $global:WarningPreference | Should -Be $before
+        Mock Import-Module { throw 'not installed' }
+        Mock Write-VsatLog { }
+        Import-VsatPowerCli | Should -BeFalse
+        $global:WarningPreference | Should -Be $before
+    }
+    It 'collector warnings go to the log, not the console' {
+        $ev = Get-TestEvidence
+        $script:VsatQuiet = $true
+        $w = @(Invoke-VsatCollector -Evidence $ev -Name 'vsphere.hosts' -Endpoint 'ep-vc01' -Script { Write-Warning 'slow host'; 3 } 3>&1)
+        $w | Should -HaveCount 0
+        $script:VsatProgress.steps[-1].count | Should -Be 3
+        $script:VsatLog[-1].message | Should -Be 'slow host'
+        $script:VsatLog[-1].level | Should -Be 'warn'
     }
     It 'Write-VsatTimingTable prints Total last' {
         Update-VsatProgress -Message 'Connecting to vc01.example.local'
