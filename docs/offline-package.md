@@ -45,7 +45,7 @@ flowchart LR
 VSAT-2.0.0-win-x64-offline/
 ├── VSAT.cmd                 # launcher: starts the bundled pwsh with vsat.ps1
 ├── vsat.ps1                 # the single application file (same as the release asset)
-├── runtime/pwsh/            # portable PowerShell 7.x (x64)
+├── runtime/                 # portable PowerShell 7.x (x64), pwsh.exe at its top level
 ├── modules/                 # pinned PowerCLI modules (Save-Module layout)
 ├── package-manifest.json    # component versions, sources, SHA-256 of every file
 ├── THIRD-PARTY-NOTICES.txt  # licenses/notices of bundled components
@@ -55,7 +55,7 @@ VSAT-2.0.0-win-x64-offline/
 
 ## How the package runs
 
-- `VSAT.cmd` starts `runtime\pwsh\pwsh.exe` with `vsat.ps1`. It does **not** load user or machine profile scripts.
+- `VSAT.cmd` starts `runtime\pwsh.exe` with `vsat.ps1`. It does **not** load user or machine profile scripts.
 - VSAT prepends the package's `./modules` folder to `PSModulePath` **for its own process only** and imports modules explicitly. VSAT performs no `Install-Module` and no global or user-scope installation, and it makes no registry or profile changes.
 - **Execution policy and application control are respected.** VSAT does not use `-ExecutionPolicy Bypass` to get around organizational policy. If your policy blocks unsigned scripts, VSAT reports this during the readiness check. Follow your organization's approval process, for example allow-listing by hash.
 - VSAT never changes PowerCLI's persisted configuration, including `InvalidCertificateAction`. Pin untrusted endpoint certificates per endpoint with `-TrustedThumbprint "host=SHA256"`.
