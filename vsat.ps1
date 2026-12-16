@@ -1,6 +1,6 @@
 ﻿<#PSScriptInfo
 
-.VERSION 2.7.0
+.VERSION 2.8.0
 
 .GUID 228b4d14-2c3e-4ace-b07f-9151849e54c6
 
@@ -159,8 +159,8 @@ $ErrorActionPreference = 'Stop'
 # Build: pwsh ./build/Build-Vsat.ps1
 # ---------------------------------------------------------------------------
 
-$script:VsatVersion = '2.7.0'
-$script:VsatBuildCommit = 'src-2a3a1f093ecf8d85'
+$script:VsatVersion = '2.8.0'
+$script:VsatBuildCommit = 'src-f5239ea2194ef9ea'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -795,6 +795,8 @@ $script:VsatRestOperations = [System.Collections.Generic.List[string]]::new()
 
 function Initialize-VsatTls {
     if ($script:VsatPinTypeLoaded) { return $true }
+    # Windows PowerShell 5.1 (Desktop) can default to TLS 1.0; PS 7 keeps the OS default. NSX and vCenter require TLS 1.2. Additive: no protocol is removed.
+    if ($PSVersionTable.PSEdition -eq 'Desktop') { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 }
     try {
         if ($PSVersionTable.PSVersion.Major -lt 6) { Add-Type -AssemblyName System.Net.Http }
         if (-not ('VsatTls' -as [type])) {
@@ -804,6 +806,7 @@ using System;
 using System.Net.Http;
 using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 public static class VsatTls {
@@ -831,7 +834,8 @@ public static class VsatTls {
         return h;
     }
     // Reads the presented certificate without sending any application data or credentials.
-    public static string[] Probe(string host, int port, int timeoutMs) {
+    // tls12: pin TLS 1.2 (Windows PowerShell 5.1, where the OS default may be TLS 1.0); otherwise use the OS default.
+    public static string[] Probe(string host, int port, int timeoutMs, bool tls12) {
         using (var client = new TcpClient()) {
             var ar = client.BeginConnect(host, port, null, null);
             if (!ar.AsyncWaitHandle.WaitOne(timeoutMs)) throw new TimeoutException("TCP connect timeout");
@@ -839,7 +843,7 @@ public static class VsatTls {
             X509Certificate seen = null; SslPolicyErrors seenErrors = SslPolicyErrors.None;
             using (var ssl = new SslStream(client.GetStream(), false, (s, c, ch, e) => { seen = c; seenErrors = e; return true; })) {
                 ssl.ReadTimeout = timeoutMs; ssl.WriteTimeout = timeoutMs;
-                ssl.AuthenticateAsClient(host);
+                if (tls12) ssl.AuthenticateAsClient(host, null, SslProtocols.Tls12, false); else ssl.AuthenticateAsClient(host);
                 var c2 = new X509Certificate2(seen);
                 return new string[] { Sha256(seen), c2.Subject, c2.Issuer, c2.NotAfter.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"), seenErrors.ToString() };
             }
@@ -860,14 +864,24 @@ public static class VsatTls {
 
 function Register-VsatPins {
     param([string[]]$Pins)
-    foreach ($p in @($Pins)) {
+    # pwsh -File (VSAT.cmd) delivers "a=HEX","b=HEX" as one string "a=HEX,b=HEX"; pins never contain commas.
+    foreach ($p in @($Pins | ForEach-Object { "$_" -split ',' } | ForEach-Object { $_.Trim() })) {
         if (-not $p) { continue }
         if ($p -match '^\s*([^=\s]+)\s*=\s*(SHA256:[A-Za-z0-9+/]{43}=?)\s*$') { $script:VsatSshPins[$Matches[1].ToLowerInvariant()] = $Matches[2].TrimEnd('='); continue }
         if ($p -notmatch '^\s*([^=\s]+)\s*=\s*([0-9A-Fa-f:]{64,95})\s*$') { throw "Invalid -TrustedThumbprint '$p'. Expected host=SHA256HEX." }
         $hex = ($Matches[2] -replace ':', '').ToLowerInvariant()
         if ($hex.Length -ne 64) { throw "Invalid SHA-256 fingerprint for $($Matches[1])." }
-        $script:VsatPins[$Matches[1].ToLowerInvariant()] = $hex
+        $script:VsatPins[(ConvertTo-VsatEndpointAddress $Matches[1])] = $hex
     }
+}
+
+function ConvertTo-VsatEndpointAddress {
+    # Operators paste "https://host:port/" from a browser; every connect path needs "host" or "host:port".
+    param([Parameter(Mandatory)][string]$Address)
+    $a = $Address.Trim() -replace '^[A-Za-z][A-Za-z0-9+.-]*://', '' -replace '[/?#].*$', ''
+    if (-not $a) { throw "Invalid endpoint address '$Address'. Expected host or host:port." }
+    if ($Address.Trim() -match '^http://') { Write-VsatLog -Level warn -Source 'session' -Message "$Address uses http://; VSAT connects to $a over https." }
+    return $a.ToLowerInvariant()
 }
 
 function Split-VsatAddress {
@@ -904,7 +918,7 @@ function Get-VsatCertificateInfo {
     if (-not (Initialize-VsatTls)) { return $null }
     $a = Split-VsatAddress $HostName
     if ($Port -eq 0) { $Port = $a.port }
-    $r = [VsatTls]::Probe($a.host, $Port, 8000)
+    $r = [VsatTls]::Probe($a.host, $Port, 8000, ($PSVersionTable.PSEdition -eq 'Desktop'))
     return [ordered]@{ sha256 = $r[0]; subject = $r[1]; issuer = $r[2]; notAfter = $r[3]; policyErrors = $r[4]; trusted = ($r[4] -eq 'None') }
 }
 
@@ -1090,6 +1104,7 @@ function Connect-VsatVSphere {
             Write-VsatLog -Source 'tls' -Message "Using operator-approved certificate pin for $Address (session scope only)."
         }
         $hp = Split-VsatAddress $Address
+        [void](Initialize-VsatTls)   # Windows PowerShell 5.1: enable TLS 1.2 before PowerCLI connects, even without a pin.
         $conn = Connect-VIServer -Server $hp.host -Port $hp.port -Credential $Credential -Protocol https -NotDefault -ErrorAction Stop -WarningAction SilentlyContinue
     }
     finally {
@@ -8882,7 +8897,7 @@ function Get-VsatCliTargets {
         if ($a) { $srv = @($a.Trim()) }
     }
     if (@($srv).Count -and -not $Credential) { $Credential = Get-Credential -Message 'vCenter/ESXi credentials (read-only role is sufficient)' }
-    foreach ($s in @($srv)) { $targets.Add(@{ type = 'vcenter'; address = $s.ToLowerInvariant(); credential = $Credential }) }
+    foreach ($s in @(@($srv) -split ',' | Where-Object { $_.Trim() } | ForEach-Object { ConvertTo-VsatEndpointAddress $_ } | Select-Object -Unique)) { $targets.Add(@{ type = 'vcenter'; address = $s; credential = $Credential }) }
     $declared = $false
     if ($Interactive -and @($nsx).Count -eq 0 -and -not $script:VsatArgs.NsxDeclaredAbsent -and -not (Get-VsatProp $Scope 'nsxDeclaredAbsent' $false)) {
         Write-Host 'NSX is a mandatory audit domain.' -ForegroundColor Cyan
@@ -8891,7 +8906,7 @@ function Get-VsatCliTargets {
         elseif ($a) { $nsx = @($a.Trim()) }
     }
     if (@($nsx).Count -and -not $NsxCred) { $NsxCred = Get-Credential -Message 'NSX Manager credentials (Auditor role is sufficient)' }
-    foreach ($n in @($nsx)) { $targets.Add(@{ type = 'nsx'; address = $n.ToLowerInvariant(); credential = $NsxCred }) }
+    foreach ($n in @(@($nsx) -split ',' | Where-Object { $_.Trim() } | ForEach-Object { ConvertTo-VsatEndpointAddress $_ } | Select-Object -Unique)) { $targets.Add(@{ type = 'nsx'; address = $n; credential = $NsxCred }) }
     return @{ targets = @($targets); declaredAbsent = $declared }
 }
 
@@ -8912,7 +8927,7 @@ function Invoke-VsatMain {
     if ($A.NsxDeclaredAbsent) { if (-not $scope) { $scope = [ordered]@{} }; $scope.nsxDeclaredAbsent = $true }
 
     if ($A.Doctor) {
-        $checks = Invoke-VsatDoctor -Endpoints (@($A.Server) + @($A.NsxServer)) -OutputDir (Resolve-VsatOutputDir $A.OutputPath)
+        $checks = Invoke-VsatDoctor -Endpoints ((@($A.Server) + @($A.NsxServer)) -split ',' | Where-Object { $_.Trim() } | ForEach-Object { ConvertTo-VsatEndpointAddress $_ }) -OutputDir (Resolve-VsatOutputDir $A.OutputPath)
         Write-VsatDoctorReport $checks
         if (@($checks | Where-Object { $_.status -eq 'fail' }).Count) { return 3 }
         return 0
@@ -8986,12 +9001,26 @@ function Invoke-VsatMain {
         $ev = New-VsatEvidence -Mode live -Scope $scope
         Set-VsatEngagementWindow -Evidence $ev -Engagement $engagement
         $cancelHandler = $null
+        $ctrlCWas = $null
         try {
-            [Console]::TreatControlCAsInput = $false
+            # Ctrl+C must interrupt the run. With no console input handle (redirected stdin, ISE,
+            # remote session, launcher) .NET throws "The handle is invalid"; collection still runs.
+            try { $ctrlCWas = [Console]::TreatControlCAsInput; [Console]::TreatControlCAsInput = $false }
+            catch { $ctrlCWas = $null; Write-VsatLog -Level debug -Source 'console' -Message "Console Ctrl+C mode left unchanged: $($_.Exception.Message)" }
             Invoke-VsatLiveCollection -Evidence $ev -Targets $t.targets
             Invoke-VsatPlatformCollection -Evidence $ev -A $A
         }
-        catch { Write-VsatLog -Level error -Message "Collection aborted: $($_.Exception.Message)" }
+        catch {
+            $abort = "Collection aborted: $($_.Exception.Message)"
+            Write-VsatLog -Level error -Message $abort
+            # Endpoints are only registered while connecting, so name the targets that were never reached
+            # and the cause; otherwise the summary says "No endpoints were supplied".
+            foreach ($tg in $t.targets) {
+                $ep = Add-VsatEndpoint -Evidence $ev -Type $tg.type -Address $tg.address
+                if ($ep.status -eq 'not-attempted') { $ep.status = 'failed'; $ep.errors.Add((Protect-VsatText $abort)) }
+            }
+        }
+        finally { if ($ctrlCWas) { try { [Console]::TreatControlCAsInput = $true } catch { } } }
         if ($A.CollectOnly) {
             $c = Write-VsatCollectOnly -Evidence $ev -OutputDir $outDir
             Write-VsatCollectSummary -Evidence $ev -OutputDir $outDir -Files $c.files -Receipt $c.receipt
@@ -9039,8 +9068,8 @@ function Invoke-VsatUi {
     $rcss = Get-VsatEmbeddedText 'assets/report/report.css'; $rjs = Get-VsatEmbeddedText 'assets/report/report.js'
     $state.reportCsp = "default-src 'none'; script-src 'sha256-$(Get-VsatSha256Base64 $rjs)'; style-src 'sha256-$(Get-VsatSha256Base64 $rcss)'; img-src data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     $targets = [ordered]@{}
-    foreach ($s in @($A.Server)) { if ($s) { [void]$state.endpoints.Add(@{ id = "pending-$($state.endpoints.Count)"; type = 'vcenter'; address = $s; authenticated = $false; status = 'needs credentials'; error = $null }) } }
-    foreach ($s in @($A.NsxServer)) { if ($s) { [void]$state.endpoints.Add(@{ id = "pending-$($state.endpoints.Count)"; type = 'nsx'; address = $s; authenticated = $false; status = 'needs credentials'; error = $null }) } }
+    foreach ($s in @(@($A.Server) -split ',')) { if ($s.Trim()) { [void]$state.endpoints.Add(@{ id = "pending-$($state.endpoints.Count)"; type = 'vcenter'; address = (ConvertTo-VsatEndpointAddress $s); authenticated = $false; status = 'needs credentials'; error = $null }) } }
+    foreach ($s in @(@($A.NsxServer) -split ',')) { if ($s.Trim()) { [void]$state.endpoints.Add(@{ id = "pending-$($state.endpoints.Count)"; type = 'nsx'; address = (ConvertTo-VsatEndpointAddress $s); authenticated = $false; status = 'needs credentials'; error = $null }) } }
     $server = Start-VsatServer -State $state -Port $A.Port
     $url = "http://127.0.0.1:$($state.port)/#token=$($state.token)"
     Write-Host ''

@@ -127,6 +127,7 @@ Describe 'Endpoint address forms (Invalid URI: hostname could not be parsed)' {
     It 'passes <In> to the connect path as <Out>' -TestCases @(
         @{ In = 'vc01.lab.local'; Out = 'vc01.lab.local'; HostName = 'vc01.lab.local'; Port = 443 }
         @{ In = 'vc01.lab.local:8443'; Out = 'vc01.lab.local:8443'; HostName = 'vc01.lab.local'; Port = 8443 }
+        @{ In = '10.0.0.5'; Out = '10.0.0.5'; HostName = '10.0.0.5'; Port = 443 }
         @{ In = 'https://VC01.lab.local'; Out = 'vc01.lab.local'; HostName = 'vc01.lab.local'; Port = 443 }
         @{ In = 'https://vc01.lab.local:8443'; Out = 'vc01.lab.local:8443'; HostName = 'vc01.lab.local'; Port = 8443 }
         @{ In = 'https://vc01.lab.local/'; Out = 'vc01.lab.local'; HostName = 'vc01.lab.local'; Port = 443 }

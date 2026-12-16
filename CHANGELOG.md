@@ -8,12 +8,16 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [2.8.0] - 2026-12-16
 
-Fixes a crash when no console input handle is available and a misleading summary after an aborted run. The supported runner is still PowerShell 7.4+.
+Fixes a crash when no console input handle is available, a misleading summary after an aborted run, server addresses pasted as URLs, and TLS 1.2 on Windows PowerShell. The supported runner is still PowerShell 7.4+.
+
+If you ran an older VSAT in the same PowerShell window, open a new window before running 2.8 (the TLS helper type is cached per session).
 
 ### Fixed
 
 - `-Cli` live collection no longer aborts with `Exception setting "TreatControlCAsInput": "The handle is invalid."` when there is no console input handle (redirected input, ISE, remote session, some launchers). VSAT now logs the condition at debug level, keeps collecting, and puts the Ctrl+C mode back as it found it.
 - When a live run aborts, the summary now lists each endpoint you supplied with the abort reason. Before, it said `No endpoints were supplied`, because endpoints were only registered while connecting.
+- `-Server` and `-NsxServer` now accept `https://host[:port][/]` and comma lists passed through VSAT.cmd; pin keys use the same normalized form.
+- On Windows PowerShell 5.1, VSAT adds TLS 1.2 for NSX and vCenter connections and for the certificate probe (`-Doctor`, pin check). Nothing is removed and certificate validation is unchanged; PowerShell 7 keeps the OS default. `-TrustedThumbprint` accepts several `host=SHA256HEX` pins as one comma list, as VSAT.cmd passes them.
 
 ## [2.7.0] - 2026-09-27
 
