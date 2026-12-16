@@ -142,7 +142,7 @@ Describe 'Collect-only, receipt and replay (-CollectOnly, -Replay -Receipt)' {
     }
     It 'prints the receipt as the last CLI line of a normal run' {
         $d = Join-Path $script:Base 'normal'
-        $out = & pwsh -NoProfile -File $script:VsatScript -Demo -Cli -NoBrowser -OutputPath $d 6>&1 2>&1 | Out-String
+        $out = & $script:Shell -NoProfile -File $script:VsatScript -Demo -Cli -NoBrowser -OutputPath $d 6>&1 2>&1 | Out-String
         $m = Get-Content -Raw (Join-Path $d 'manifest.json') | ConvertFrom-Json
         $m.receipt | Should -Be (Get-VsatReceipt -Path (Join-Path $d 'assessment.vsat.zip'))
         (@($out.TrimEnd() -split "`r?`n") | Where-Object { $_.Trim() })[-1] | Should -Match ([regex]::Escape($m.receipt))

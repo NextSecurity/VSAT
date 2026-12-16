@@ -5,6 +5,8 @@ $script:VsatScript = Join-Path $script:RepoRoot 'vsat.ps1'
 . $script:VsatScript -LibraryMode
 Initialize-VsatProgress
 $script:VsatQuiet = $true
+# Child runs of vsat.ps1 use the edition under test: Windows PowerShell 5.1 (Desktop) or PowerShell 7.
+$script:Shell = if ($PSVersionTable.PSEdition -eq 'Desktop') { 'powershell' } else { 'pwsh' }
 
 function Get-TestEvidence {
     # Fresh, mutable copy of the synthetic lab.

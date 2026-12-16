@@ -1,4 +1,4 @@
-# Ransomware readiness: tagged rules, backupSystems scope key, RW-* rules, one-account reach.
+﻿# Ransomware readiness: tagged rules, backupSystems scope key, RW-* rules, one-account reach.
 BeforeAll {
     . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
     $script:SpecTags = @('ESXI-PATCH-ADV', 'VC-PATCH-ADV', 'ESXI-EXEC-INSTALLED-ONLY', 'ESXI-ACCEPTANCE', 'ESXI-AD-ADMINS-GROUP', 'ESXI-AD-ADMINS-AUTOADD', 'ESXI-LOCKDOWN', 'ESXI-SVC-SSH', 'ESXI-SVC-SHELL', 'ESXI-SVC-SLP', 'ESXI-SYSLOG-REMOTE', 'VC-ADMIN-USERS', 'NSX-MGR-BACKUP', 'ST-RECOVERY-EVIDENCE', 'HV-OS-PATCH-AGE', 'HV-ADMINS', 'KVM-OS-PATCH-AGE', 'KVM-SSH-ROOT', 'KVM-SSH-PASSWORD', 'KVM-LIBVIRT-GROUP')

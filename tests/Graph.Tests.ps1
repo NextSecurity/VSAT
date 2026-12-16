@@ -1,4 +1,4 @@
-# Cross-platform security graph tests (VSAT 2.3 "Blast Radius").
+﻿# Cross-platform security graph tests (VSAT 2.3 "Blast Radius").
 BeforeAll { . (Join-Path $PSScriptRoot 'TestHelpers.ps1') }
 
 Describe 'Principal identity keys' {

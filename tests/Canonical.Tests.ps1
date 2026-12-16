@@ -1,4 +1,4 @@
-BeforeAll { . (Join-Path $PSScriptRoot 'TestHelpers.ps1') }
+﻿BeforeAll { . (Join-Path $PSScriptRoot 'TestHelpers.ps1') }
 
 Describe 'Canonical JSON' {
     It 'sorts keys ordinally and removes whitespace' {
