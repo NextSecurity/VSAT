@@ -25,6 +25,8 @@ function Initialize-VsatTls {
         if ($PSVersionTable.PSVersion.Major -lt 6) { Add-Type -AssemblyName System.Net.Http }
         if (-not ('VsatTls' -as [type])) {
             $refs = @('System.Net.Http', 'System.Net.Primitives', 'System.Net.Security', 'System.Net.Sockets', 'System.Security.Cryptography.X509Certificates', 'System.Security.Cryptography', 'System.Runtime', 'System.Collections')
+            # .NET Framework has no such facade assemblies: the same types live in System.dll, System.Net.Http.dll and mscorlib.
+            if ($PSVersionTable.PSEdition -eq 'Desktop') { $refs = @('System.Net.Http', 'System') }
             $src = @'
 using System;
 using System.Net.Http;
@@ -81,6 +83,11 @@ public static class VsatTls {
         return $true
     }
     catch {
+        if ($_.Exception.Message -match 'ServerCertificateCustomValidationCallback') {
+            $fw = if ('System.Runtime.InteropServices.RuntimeInformation' -as [type]) { [System.Runtime.InteropServices.RuntimeInformation]::FrameworkDescription } else { 'a .NET Framework older than 4.7.1' }
+            Write-VsatLog -Level warn -Source 'tls' -Message "Certificate pinning needs .NET Framework 4.7.1 or later on Windows PowerShell 5.1 (this machine has $fw). Install it, or use PowerShell 7.4+. Certificate pinning disabled; OS trust store is still enforced."
+            return $false
+        }
         Write-VsatLog -Level warn -Source 'tls' -Message "TLS helper unavailable (Add-Type blocked?): $($_.Exception.Message). Certificate pinning disabled; OS trust store is still enforced."
         return $false
     }

@@ -176,6 +176,15 @@ Describe 'Windows PowerShell 5.1: TLS 1.2 for NSX/vCenter connections' {
         $src | Should -Match '\[VsatTls\]::Probe\(\$a\.host, \$Port, 8000, \(\$PSVersionTable\.PSEdition -eq ''Desktop''\)\)'
         $src | Should -Not -Match 'Tls13'
     }
+    It 'names the .NET Framework 4.7.1 requirement when the pinning callback does not compile' {
+        # Fresh child process: the VsatTls type is not loaded there yet. The Add-Type function shadows the cmdlet.
+        $code = ". '$($script:VsatScript)' -LibraryMode; function Add-Type { throw 'error CS1061: ''HttpClientHandler'' does not contain a definition for ''ServerCertificateCustomValidationCallback''' }; " +
+            '"ok=$(Initialize-VsatTls)"; $script:VsatLog | ForEach-Object { $_.message }'
+        $out = (& $script:Shell -NoProfile -Command $code 6>$null) -join "`n"
+        $out | Should -Match 'ok=False'
+        $out | Should -Match 'Certificate pinning needs \.NET Framework 4\.7\.1 or later on Windows PowerShell 5\.1 \(this machine has .+\)\. Install it, or use PowerShell 7\.4\+\.'
+        $out | Should -Match 'OS trust store is still enforced'
+    }
     It 'vCenter (PowerCLI) runs Initialize-VsatTls before Connect-VIServer, with or without a pin' {
         $src = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'src/40-CollectVSphere.ps1'))
         $src | Should -Match '\[void\]\(Initialize-VsatTls\)[^\n]*\n\s*\$conn = Connect-VIServer'
