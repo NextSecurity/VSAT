@@ -97,7 +97,7 @@ $v='2.8.0';$u="https://github.com/NextSecurity/VSAT/releases/download/v$v";iwr "
 v=2.8.0; u=https://github.com/NextSecurity/VSAT/releases/download/v$v; curl -fsSLO $u/vsat.ps1 -O $u/SHA256SUMS.txt && grep ' vsat.ps1$' SHA256SUMS.txt | (sha256sum -c - 2>/dev/null || shasum -a 256 -c -) && pwsh ./vsat.ps1 -Demo
 ```
 
-VSAT is also published on the PowerShell Gallery as the script `VSAT`: `Install-PSResource VSAT -Repository PSGallery; vsat.ps1 -Demo`. The checksum one-liner above stays the documented default because it works without Gallery access.
+VSAT is not on the PowerShell Gallery yet. Use the checksum one-liner above or the release assets.
 
 ### More ways to start
 
