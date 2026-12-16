@@ -34,6 +34,10 @@ When you connect directly to a host, use a local account with the **Read-only** 
 
 Use the built-in **Auditor** role (read-only across NSX), assigned to a dedicated local or LDAP/vIDM user.
 
+## Domain accounts
+
+A directory account works when it has the role above. Sign in to NSX as `user@domain` (for example `jdoe@corp.example.com`) or as a local NSX user. vCenter also accepts `DOMAIN\user` and SSO accounts such as `audit@vsphere.local`. vCenter logins through an external identity provider with MFA (AD FS, Entra ID, Okta, Ping) do not work with VSAT; use a local SSO account. Details and sources: [usage.md, Domain accounts](usage.md#domain-accounts).
+
 | Area | With Auditor |
 |---|---|
 | Manager/cluster status, fabric, transport nodes and zones | Yes |

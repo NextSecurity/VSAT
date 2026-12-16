@@ -8,9 +8,21 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [2.8.0] - 2026-12-16
 
-Fixes a crash when no console input handle is available, a misleading summary after an aborted run, server addresses pasted as URLs, and TLS 1.2 on Windows PowerShell. The supported runner is still PowerShell 7.4+.
+Adds progress with step timings, a guided start and NSX user name guidance. Fixes a crash when no console input handle is available, a misleading summary after an aborted run, server addresses pasted as URLs, and TLS 1.2 on Windows PowerShell. The supported runner is still PowerShell 7.4+.
 
 If you ran an older VSAT in the same PowerShell window, open a new window before running 2.8 (the TLS helper type is cached per session).
+
+### Added
+
+- Progress on every CLI run (`-Cli`, `-Guided`, `-Demo -Cli`, `-Replay`). Each finished step prints one line with its status, object count and duration. On PowerShell 7 in a terminal, a live line shows the running step, items done, elapsed time, an ETA once items are counted, and the step number. A `Step timings` table with a `Total` prints before the receipt code, which stays the last line. Redirected process output, `NO_COLOR`, `TERM=dumb`, hosts other than the PowerShell console and Windows PowerShell 5.1 get plain lines with no escape codes. Set `NO_COLOR=1` before capturing a console run with `*>` or `Start-Transcript`. Timings are shown only, never stored in the evidence or results.
+- `-Guided` (implies `-Cli`): asks for the vCenter and NSX addresses, shows each certificate's trust status and SHA-256 fingerprint, and pins untrusted certificates only after you type `YES`. Then it asks for credentials and runs. Exit code `4` when you do not confirm, `3` when certificates cannot be checked or an address cannot be reached, or when there is no interactive console.
+- NSX login: `DOMAIN\user` is converted to `user@domain` only when `DOMAIN` is the current Windows session's domain (`USERDOMAIN`) and its DNS name (`USERDNSDOMAIN`) is known. The log records that a conversion happened, without names. An HTTP 403 on login now reads `NSX rejected the login. Check the password and the user name format: ...` and names the accepted formats and the Auditor role.
+- `docs/quickstart.md`: a step-by-step field guide from installing PowerShell to sending the package to the auditor, with a troubleshooting table.
+- `tests/integration/Invoke-IntegrationTest.ps1 -LabOnly` starts the simulated lab (govmomi vcsim and a mock NSX Manager) for demos, sized with `-LabClusters`, `-LabHosts` and `-LabVms`, and prints a ready-to-run VSAT command.
+
+### Changed
+
+- The vCenter and NSX credential prompts and the UI user name hints show the accepted user name formats.
 
 ### Fixed
 

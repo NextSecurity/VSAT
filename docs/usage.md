@@ -30,6 +30,8 @@ Point VSAT at vCenter. One vCenter connection covers the vCenter itself, its clu
 
 ## Starting an assessment
 
+New to VSAT? The [quick start](quickstart.md) walks through every step with copy-paste commands.
+
 ### Guided browser UI (default)
 
 ```powershell
@@ -60,7 +62,7 @@ $nsx = Get-Credential -Message 'NSX Auditor account'
 .\vsat.ps1 -Cli -Server vc01.example.local -Credential $vc -NsxServer nsx01.example.local -NsxCredential $nsx
 ```
 
-Passwords are never accepted as plain command-line strings.
+Passwords are never accepted as plain command-line strings. For the user name formats, see [Domain accounts](#domain-accounts).
 
 ### Terminal only
 
@@ -69,6 +71,69 @@ Passwords are never accepted as plain command-line strings.
 ```
 
 Terminal mode has the same mandatory domains, statuses and findings, and does not need a browser.
+
+### `-Guided`
+
+```powershell
+.\vsat.ps1 -Guided
+.\vsat.ps1 -Guided -Server vc01.example.local -NsxServer nsx01.example.local
+```
+
+`-Guided` is a terminal run (it implies `-Cli`) for operators in the field. In order, it:
+
+1. asks for the vCenter or ESXi address and the NSX Manager address, unless you passed them (`none` at the NSX prompt declares NSX not deployed, as `-NsxDeclaredAbsent` does),
+2. connects to each address on TLS, without credentials, and prints its certificate: `trusted by this machine`, or `NOT trusted` with subject, issuer, expiry and the SHA-256 fingerprint in the colon form browsers show,
+3. if any certificate is not trusted, asks you to compare the fingerprints with the browser and type `YES`, then pins those certificates for this run,
+4. asks for the vCenter and NSX credentials and runs the assessment.
+
+| Situation | Message | Exit code |
+|---|---|---|
+| No interactive console (script, scheduler, redirected input, or Hyper-V/KVM targets in the same run) | `-Guided needs an interactive console. Run it in a PowerShell window, or use -Cli with -TrustedThumbprint.` | `3` |
+| The certificate helper cannot be loaded | `Cannot check certificate fingerprints on this machine (TLS helper unavailable). Run .\vsat.ps1 -Doctor, or pass -TrustedThumbprint yourself.` | `3` |
+| An address does not answer | `Cannot reach <address>: <reason>` | `3` |
+| You type anything other than `YES` | `Stopped. Nothing was collected.` | `4` |
+
+`YES` is case-sensitive. A pin made by `-Guided` lasts for that run only. To repeat the run unattended, pass the same fingerprints with `-TrustedThumbprint`.
+
+### Progress output
+
+Every terminal run (`-Cli`, `-Guided`, `-Demo -Cli`, `-Replay`) prints one line per finished step:
+
+```text
+   ok     Loaded synthetic lab evidence (no collection)                 54ms
+   ok     Correlating inventory                                   704ms
+   ok     Evaluating rules                                        11.1s
+```
+
+The columns are the status (`ok`, or `DENIED`, `ERROR`, `FAILED`, `SKIPPED`, `UNSUPPORTED`), the step, the object count for collectors, and the duration. Before the receipt code, a `Step timings` table lists every step and a `Total`. The total starts after the last prompt, so time spent typing credentials is left out. The receipt code stays the last line.
+
+**Live mode.** On PowerShell 7 in a terminal, one extra line at the bottom is redrawn while a step runs: the step, a bar and `done/total` when VSAT knows the item count (hosts, VMs, NSX groups, rules), elapsed time, an ETA estimated from the items done so far, and `step N/T`. Steps without an item count show elapsed time only, never an ETA. Log lines print above the live line.
+
+**Plain mode.** VSAT prints only the finished lines, with no escape codes or carriage returns, when the process output is redirected (`pwsh -File .\vsat.ps1 ... > run.txt`, CI logs), when `NO_COLOR` is set, when `TERM` is `dumb`, in hosts other than the PowerShell console (ISE, VS Code), and on Windows PowerShell 5.1. To force it in a terminal, for example for screen sharing:
+
+```powershell
+$env:NO_COLOR = '1'
+.\vsat.ps1 -Guided
+```
+
+Set `NO_COLOR` the same way before capturing a run with `*>` or `Start-Transcript` inside a console window. Otherwise VSAT still draws the live line, and the step lines reach only the screen (`collection.log` keeps the log lines either way).
+
+Timings appear on the console only. They are not written to `evidence.json`, `results.json` or `manifest.json`.
+
+The browser UI shows its own progress and does not draw the live line.
+
+### Domain accounts
+
+| System | Accepted user names | Examples |
+|---|---|---|
+| vCenter or ESXi | `user@domain`, `DOMAIN\user`, or a vCenter SSO account | `jdoe@corp.example.com`, `CORP\jdoe`, `audit@vsphere.local` |
+| NSX Manager | `user@domain` for directory users, or a local NSX user | `jdoe@corp.example.com`, `audit` |
+
+- **vCenter:** VSAT passes the user name to `Connect-VIServer` unchanged. vCenter Single Sign-On accepts `DOMAIN\user` and `user@domain` for a domain in its identity sources ([vSphere Authentication](https://docs.vmware.com/en/VMware-vSphere/8.0/vsphere-authentication/GUID-575991A7-7FF3-4F79-B962-CC5540A9CE18.html)). If one form is rejected, try the other.
+- **NSX:** NSX expects `user@domain` for remote users, and the domain must match an LDAP or VIDM identity source configured in NSX ([NSX 4.2.2 API guide](https://developer.broadcom.com/xapis/nsx-t-data-center-rest-api/4.2.2/): "If the user is a remote user, append "@domain" to the username").
+- **`DOMAIN\user` for NSX:** VSAT converts it to `user@domain` only when `DOMAIN` matches the current Windows session's domain (`USERDOMAIN`, case-insensitive) and that domain's DNS name (`USERDNSDOMAIN`) is set. Then `CORP\jdoe` becomes `jdoe@corp.example.com`. VSAT never guesses another domain, so on macOS, Linux or a machine in a different domain, enter `user@domain` yourself. The log notes that a conversion happened, without the user or domain name.
+- **Rejected NSX login:** NSX answers HTTP 403 for a wrong password as well as for an unknown name, so VSAT reports both as: `NSX rejected the login. Check the password and the user name format: NSX accepts user@domain for directory accounts, for example jdoe@corp.example.com (the domain must match an LDAP or VIDM identity source configured in NSX), or a local NSX user such as audit. The account also needs the Auditor role.`
+- **Federated vCenter logins with MFA** (AD FS, Entra ID, Okta, Ping) do not work with VSAT. VSAT signs in with a user name and password; those logins need PowerCLI's token sign-in ([New-VISamlSecurityContext](https://developer.broadcom.com/powercli/latest/vmware.vimautomation.core/commands/new-visamlsecuritycontext)). Use a local SSO account such as `audit@vsphere.local`.
 
 ### Demo and replay
 
@@ -126,6 +191,7 @@ Sources, all read-only: vCenter and ESXi events (`Get-VIEvent`, window start, at
 | `-Redact` | Also write a redacted sharing copy with consistent pseudonyms |
 | `-TrustedThumbprint "host=SHA256"` | Pin an endpoint certificate. It applies only to that endpoint. For several endpoints, pass one comma-separated list: `-TrustedThumbprint "vc01=SHA256","nsx01=SHA256"`. The host must match the `-Server`/`-NsxServer` value exactly. `-Doctor` prints the value to use. |
 | `-Cli` | Terminal-only workflow |
+| `-Guided` | Interactive terminal run (implies `-Cli`): addresses, certificate fingerprints, `YES` to pin, then credentials. See [`-Guided`](#-guided). |
 | `-Doctor` | Readiness check only |
 | `-Replay <path>` | Reopen an evidence package offline |
 | `-Demo` | Use the built-in synthetic lab |
