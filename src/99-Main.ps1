@@ -364,12 +364,26 @@ function Invoke-VsatMain {
         $ev = New-VsatEvidence -Mode live -Scope $scope
         Set-VsatEngagementWindow -Evidence $ev -Engagement $engagement
         $cancelHandler = $null
+        $ctrlCWas = $null
         try {
-            [Console]::TreatControlCAsInput = $false
+            # Ctrl+C must interrupt the run. With no console input handle (redirected stdin, ISE,
+            # remote session, launcher) .NET throws "The handle is invalid"; collection still runs.
+            try { $ctrlCWas = [Console]::TreatControlCAsInput; [Console]::TreatControlCAsInput = $false }
+            catch { $ctrlCWas = $null; Write-VsatLog -Level debug -Source 'console' -Message "Console Ctrl+C mode left unchanged: $($_.Exception.Message)" }
             Invoke-VsatLiveCollection -Evidence $ev -Targets $t.targets
             Invoke-VsatPlatformCollection -Evidence $ev -A $A
         }
-        catch { Write-VsatLog -Level error -Message "Collection aborted: $($_.Exception.Message)" }
+        catch {
+            $abort = "Collection aborted: $($_.Exception.Message)"
+            Write-VsatLog -Level error -Message $abort
+            # Endpoints are only registered while connecting, so name the targets that were never reached
+            # and the cause; otherwise the summary says "No endpoints were supplied".
+            foreach ($tg in $t.targets) {
+                $ep = Add-VsatEndpoint -Evidence $ev -Type $tg.type -Address $tg.address
+                if ($ep.status -eq 'not-attempted') { $ep.status = 'failed'; $ep.errors.Add((Protect-VsatText $abort)) }
+            }
+        }
+        finally { if ($ctrlCWas) { try { [Console]::TreatControlCAsInput = $true } catch { } } }
         if ($A.CollectOnly) {
             $c = Write-VsatCollectOnly -Evidence $ev -OutputDir $outDir
             Write-VsatCollectSummary -Evidence $ev -OutputDir $outDir -Files $c.files -Receipt $c.receipt
