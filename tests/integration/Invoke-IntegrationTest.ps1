@@ -8,6 +8,13 @@
     cannot: property paths, pagination, session handling, redirect refusal, error
     classification, read-only behavior and secret hygiene. A simulator is not a real lab;
     passing this test does not establish product support for any vSphere/NSX version.
+
+    -LabOnly starts the same simulated vCenter and mock NSX Manager, prints a ready-to-run
+    VSAT command, runs no assertions and keeps both running until Enter. -LabClusters,
+    -LabHosts (per cluster) and -LabVms (per resource pool) size the vcsim inventory, so
+    the real collectors have enough objects for progress and ETA to show. Simulated data only.
+.EXAMPLE
+    ./tests/integration/Invoke-IntegrationTest.ps1 -VcsimPath ./vcsim -ModulesPath ./pcli -LabOnly -LabClusters 2 -LabHosts 6 -LabVms 10
 #>
 [CmdletBinding()]
 param(
@@ -16,9 +23,15 @@ param(
     # vSphere API version the simulator reports (vcsim -api-version), e.g. 8.0.3.0 or 9.0.0.0.
     [string]$ApiVersion,
     [switch]$KeepWorkDir,
+    [switch]$LabOnly,
+    [ValidateRange(1, 64)][int]$LabClusters = 2,
+    [ValidateRange(1, 64)][int]$LabHosts = 2,
+    [ValidateRange(1, 500)][int]$LabVms = 2,
     [string]$WorkDir = (Join-Path ([IO.Path]::GetTempPath()) ('vsat-it-' + [guid]::NewGuid().ToString('N')))
 )
 $ErrorActionPreference = 'Stop'
+# The test asserts the default size (5 hosts), so sizing applies to the lab only.
+if (-not $LabOnly -and @($PSBoundParameters.Keys) -match '^Lab') { throw '-LabClusters, -LabHosts and -LabVms need -LabOnly.' }
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
 $failures = [System.Collections.Generic.List[string]]::new()
@@ -28,11 +41,17 @@ $vc = $null; $mock = $null
 try {
     Copy-Item (Join-Path $PSScriptRoot 'nsx_mock.py') $WorkDir
     & openssl req -x509 -newkey rsa:2048 -nodes -keyout (Join-Path $WorkDir 'key.pem') -out (Join-Path $WorkDir 'cert.pem') -days 2 -subj '/CN=127.0.0.1' -addext 'subjectAltName=IP:127.0.0.1' 2>$null
-    $vcArgs = @('-l', '127.0.0.1:18989', '-dc', '1', '-cluster', '2', '-host', '2', '-vm', '2', '-standalone-host', '1', '-pod', '0', '-ds', '2', '-pg', '2')
+    $vcArgs = @('-l', '127.0.0.1:18989', '-dc', '1', '-cluster', $LabClusters, '-host', $LabHosts, '-vm', $LabVms, '-standalone-host', '1', '-pod', '0', '-ds', '2', '-pg', '2')
     if ($ApiVersion) { $vcArgs += @('-api-version', $ApiVersion) }
     $vc = Start-Process -FilePath $VcsimPath -ArgumentList $vcArgs -PassThru -RedirectStandardOutput (Join-Path $WorkDir 'vcsim.log') -RedirectStandardError (Join-Path $WorkDir 'vcsim.err')
     $mock = Start-Process -FilePath python3 -ArgumentList 'nsx_mock.py', '18443' -WorkingDirectory $WorkDir -PassThru -RedirectStandardOutput (Join-Path $WorkDir 'mock.out') -RedirectStandardError (Join-Path $WorkDir 'mock.err')
-    Start-Sleep -Seconds 3
+    # A larger -LabOnly inventory takes vcsim longer to build than a fixed sleep allows.
+    foreach ($port in 18989, 18443) {
+        for ($i = 0; $i -lt 120; $i++) {
+            $tcp = [Net.Sockets.TcpClient]::new()
+            try { $tcp.Connect('127.0.0.1', $port); break } catch { Start-Sleep -Milliseconds 500 } finally { $tcp.Dispose() }
+        }
+    }
 
     $app = Join-Path $WorkDir 'app'
     New-Item -ItemType Directory -Force $app | Out-Null
@@ -44,12 +63,24 @@ try {
     $fpNsx = (Get-VsatCertificateInfo -HostName '127.0.0.1:18443').sha256
     $out = Join-Path $WorkDir 'out'
     $script = @"
+$(if ($LabOnly) { "Write-Host 'Simulated lab (govmomi vcsim + mock NSX Manager). No real infrastructure.' -ForegroundColor Yellow" })
 `$c = New-Object System.Management.Automation.PSCredential('user', (ConvertTo-SecureString 'pass' -AsPlainText -Force))
 `$n = New-Object System.Management.Automation.PSCredential('auditor', (ConvertTo-SecureString 'S3cret!pw' -AsPlainText -Force))
-& '$app/vsat.ps1' -Cli -Server 127.0.0.1:18989 -NsxServer 127.0.0.1:18443 -Credential `$c -NsxCredential `$n -TrustedThumbprint '127.0.0.1:18989=$fpVc','127.0.0.1:18443=$fpNsx' -Redact -OutputPath '$out'
+& '$app/vsat.ps1' -Cli -Server 127.0.0.1:18989 -NsxServer 127.0.0.1:18443 -Credential `$c -NsxCredential `$n -TrustedThumbprint '127.0.0.1:18989=$fpVc','127.0.0.1:18443=$fpNsx' $(if (-not $LabOnly) { '-Redact' }) -OutputPath '$out'
 exit `$LASTEXITCODE
 "@
     Set-Content -Path (Join-Path $WorkDir 'run.ps1') -Value $script
+    if ($LabOnly) {
+        Write-Host "Simulated lab (govmomi vcsim + mock NSX Manager). No real infrastructure." -ForegroundColor Yellow
+        Write-Host "vcsim: $LabClusters cluster(s) x $LabHosts host(s), $LabVms VM(s) per resource pool, plus 1 standalone host"
+        Write-Host "Pins: 127.0.0.1:18989=$fpVc"
+        Write-Host "      127.0.0.1:18443=$fpNsx"
+        Write-Host "Run VSAT against the lab from another terminal (output goes to $out):"
+        Write-Host "  pwsh -NoProfile -File '$(Join-Path $WorkDir 'run.ps1')'"
+        Read-Host 'Press Enter to stop the lab' | Out-Null
+        Write-Host "Lab stopped. Work dir kept: $WorkDir"
+        return
+    }
     & pwsh -NoProfile -File (Join-Path $WorkDir 'run.ps1') *> (Join-Path $WorkDir 'vsat.out')
     $exit = $LASTEXITCODE
     Write-Host "VSAT exit code: $exit"
