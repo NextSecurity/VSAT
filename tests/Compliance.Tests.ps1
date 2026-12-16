@@ -306,7 +306,8 @@ Describe 'Audit pack' {
         @($rows.framework | Sort-Object -Unique) | Should -Contain 'iec-62443-3-3'
     }
     It 'the control matrix HTML is standalone and offline, with a strict CSP and no script' {
-        $html = Get-Content -Raw (Join-Path $script:Dir 'control-matrix.html')
+        # ReadAllText decodes UTF-8 on every edition; Get-Content on 5.1 reads BOM-less files as ANSI and breaks the CSS hash.
+        $html = [IO.File]::ReadAllText((Join-Path $script:Dir 'control-matrix.html'))
         $html | Should -Match "default-src 'none'"
         $html | Should -Match "style-src 'sha256-"
         $html | Should -Not -Match '<script'
