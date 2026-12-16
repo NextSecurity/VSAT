@@ -38,7 +38,7 @@ Check it against `SHA256SUMS.txt` from the release page. The one-line installer 
 
 ### Does it work on Linux or macOS?
 
-The assessment runner is Windows x64 with PowerShell 7.4+. The test suite also runs on Linux.
+The assessment runner is Windows x64. Windows PowerShell 5.1 is supported and tested in CI (plain progress output); PowerShell 7.4+ is recommended. Certificate pinning on 5.1 needs .NET Framework 4.7.1 or later. The test suite also runs on Linux.
 
 ### Which vSphere and NSX versions are supported?
 

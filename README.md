@@ -67,10 +67,12 @@ Get releases from the [Releases page](https://github.com/NextSecurity/VSAT/relea
 
 VSAT is a credential-bearing security tool, so these lines never download and run in a single piped step. Each one downloads `vsat.ps1`, verifies it against the published SHA-256 checksum, then runs it, in that order. Re-running the same line later fetches and verifies whatever is newest.
 
+Windows PowerShell 5.1 is supported and tested in CI (plain progress output); PowerShell 7.4+ is recommended. Certificate pinning on 5.1 needs .NET Framework 4.7.1 or later.
+
 Downloads VSAT, checks it wasn't tampered with, then runs the safe built-in demo (no connectivity needed):
 
 ```powershell
-# Windows / any PowerShell 7.4+
+# Windows / any PowerShell 7.4+ (recommended)
 $u="https://github.com/NextSecurity/VSAT/releases/latest/download";iwr "$u/vsat.ps1" -OutFile vsat.ps1;iwr "$u/SHA256SUMS.txt" -OutFile SHA256SUMS.txt;$h=((gc SHA256SUMS.txt|?{$_ -match '\svsat\.ps1$'}) -split '\s+')[0];if((Get-FileHash vsat.ps1).Hash -ne $h){throw 'checksum mismatch - do not run'};Unblock-File vsat.ps1 -EA 0;./vsat.ps1 -Demo
 ```
 
@@ -103,7 +105,7 @@ VSAT is also published on the PowerShell Gallery as the script `VSAT`: `Install-
 # Offline package (Windows): extract, then
 .\VSAT.cmd
 
-# Or, with a compatible PowerShell 7.4+ and PowerCLI already present
+# Or, with PowerShell 7.4+ (recommended) or Windows PowerShell 5.1, and PowerCLI already present
 .\vsat.ps1                                  # guided browser UI on 127.0.0.1
 .\vsat.ps1 -Demo                            # try it with the built-in synthetic lab, no connectivity needed
 ```

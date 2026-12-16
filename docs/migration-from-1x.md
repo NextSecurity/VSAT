@@ -6,7 +6,7 @@ VSAT 2.0 is a rewrite. The 1.x script is preserved unchanged at [`legacy/vsat-1.
 
 | Topic | 1.x | 2.0 |
 |---|---|---|
-| Runtime | PowerShell with PowerCLI installed via `Install-Module` | PowerShell 7.4+. The offline package loads PowerCLI process-locally from `./modules`. |
+| Runtime | PowerShell with PowerCLI installed via `Install-Module` | PowerShell 7.4+ (from 2.8.0, Windows PowerShell 5.1 is also supported). The offline package loads PowerCLI process-locally from `./modules`. |
 | Start | `.\vsat.ps1`, console prompts | `.\VSAT.cmd` or `.\vsat.ps1` (guided browser UI), or `-Cli` |
 | Scope | Single connection | Multiple vCenter/ESXi endpoints, **mandatory NSX step**, credential-free scope file |
 | Output | Colored console text and `vsat.log` next to the script | `report.html`, JSON, CSV, `collection.log`, `manifest.json`, evidence package |
