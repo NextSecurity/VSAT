@@ -583,6 +583,7 @@ function Invoke-VsatUi {
                             $ev = Get-VsatDemoEvidence
                             $ev.scope.nsxDeclaredAbsent = $sc.nsxDeclaredAbsent
                             Set-VsatEngagementWindow -Evidence $ev -Engagement $engagement
+                            $state.progress.step = 0
                             $state.progress.totalSteps = 3 + (Get-VsatPostStepCount -CollectOnly:([bool]$state.collectOnly) -Baseline:([bool]$Baseline))
                             foreach ($i in 1..3) { Update-VsatProgress -Phase 'collecting' -Message "Loading synthetic lab ($i/3)" -Step; Start-Sleep -Milliseconds 300 }
                         }
