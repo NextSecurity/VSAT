@@ -19,6 +19,8 @@ $script:VsatRestOperations = [System.Collections.Generic.List[string]]::new()
 
 function Initialize-VsatTls {
     if ($script:VsatPinTypeLoaded) { return $true }
+    # Windows PowerShell 5.1 can default to TLS 1.0; NSX and vCenter require TLS 1.2. Additive: no protocol is removed.
+    if ($PSVersionTable.PSVersion.Major -lt 6) { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 }
     try {
         if ($PSVersionTable.PSVersion.Major -lt 6) { Add-Type -AssemblyName System.Net.Http }
         if (-not ('VsatTls' -as [type])) {

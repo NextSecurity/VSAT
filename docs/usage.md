@@ -124,7 +124,7 @@ Sources, all read-only: vCenter and ESXi events (`Get-VIEvent`, window start, at
 | `-OutputPath <path>` | Output folder. Default: a new timestamped folder |
 | `-Baseline <path>` | A previous `.vsat.zip` to compare against (drift) |
 | `-Redact` | Also write a redacted sharing copy with consistent pseudonyms |
-| `-TrustedThumbprint "host=SHA256"` | Pin an endpoint certificate. Repeatable. It applies only to that endpoint. |
+| `-TrustedThumbprint "host=SHA256"` | Pin an endpoint certificate. It applies only to that endpoint. For several endpoints, pass one comma-separated list: `-TrustedThumbprint "vc01=SHA256","nsx01=SHA256"`. The host must match the `-Server`/`-NsxServer` value exactly. `-Doctor` prints the value to use. |
 | `-Cli` | Terminal-only workflow |
 | `-Doctor` | Readiness check only |
 | `-Replay <path>` | Reopen an evidence package offline |

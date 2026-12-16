@@ -104,3 +104,12 @@ Describe '1.x defect: persistent PowerCLI certificate-policy change' {
         $src | Should -Not -Match 'Set-PowerCLIConfiguration[^\r\n]*-Scope\s+(User|AllUsers)'
     }
 }
+
+Describe 'Windows PowerShell 5.1: TLS 1.2 for NSX/vCenter connections' {
+    It 'Initialize-VsatTls adds TLS 1.2 on PS<6 without removing protocols or disabling validation' {
+        $src = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'src/30-Transport.ps1'))
+        $fn = [regex]::Match($src, '(?s)function Initialize-VsatTls \{.*?\n\}').Value
+        $fn | Should -Match 'PSVersion\.Major -lt 6\) \{ \[Net\.ServicePointManager\]::SecurityProtocol = \[Net\.ServicePointManager\]::SecurityProtocol -bor \[Net\.SecurityProtocolType\]::Tls12 \}'
+        $src | Should -Not -Match 'ServerCertificateValidationCallback'
+    }
+}
