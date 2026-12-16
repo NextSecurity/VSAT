@@ -19,6 +19,8 @@ $script:VsatRestOperations = [System.Collections.Generic.List[string]]::new()
 
 function Initialize-VsatTls {
     if ($script:VsatPinTypeLoaded) { return $true }
+    # Windows PowerShell 5.1 (Desktop) can default to TLS 1.0; PS 7 keeps the OS default. NSX and vCenter require TLS 1.2. Additive: no protocol is removed.
+    if ($PSVersionTable.PSEdition -eq 'Desktop') { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 }
     try {
         if ($PSVersionTable.PSVersion.Major -lt 6) { Add-Type -AssemblyName System.Net.Http }
         if (-not ('VsatTls' -as [type])) {
@@ -28,6 +30,7 @@ using System;
 using System.Net.Http;
 using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 public static class VsatTls {
@@ -55,7 +58,8 @@ public static class VsatTls {
         return h;
     }
     // Reads the presented certificate without sending any application data or credentials.
-    public static string[] Probe(string host, int port, int timeoutMs) {
+    // tls12: pin TLS 1.2 (Windows PowerShell 5.1, where the OS default may be TLS 1.0); otherwise use the OS default.
+    public static string[] Probe(string host, int port, int timeoutMs, bool tls12) {
         using (var client = new TcpClient()) {
             var ar = client.BeginConnect(host, port, null, null);
             if (!ar.AsyncWaitHandle.WaitOne(timeoutMs)) throw new TimeoutException("TCP connect timeout");
@@ -63,7 +67,7 @@ public static class VsatTls {
             X509Certificate seen = null; SslPolicyErrors seenErrors = SslPolicyErrors.None;
             using (var ssl = new SslStream(client.GetStream(), false, (s, c, ch, e) => { seen = c; seenErrors = e; return true; })) {
                 ssl.ReadTimeout = timeoutMs; ssl.WriteTimeout = timeoutMs;
-                ssl.AuthenticateAsClient(host);
+                if (tls12) ssl.AuthenticateAsClient(host, null, SslProtocols.Tls12, false); else ssl.AuthenticateAsClient(host);
                 var c2 = new X509Certificate2(seen);
                 return new string[] { Sha256(seen), c2.Subject, c2.Issuer, c2.NotAfter.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"), seenErrors.ToString() };
             }
@@ -84,7 +88,8 @@ public static class VsatTls {
 
 function Register-VsatPins {
     param([string[]]$Pins)
-    foreach ($p in @($Pins)) {
+    # pwsh -File (VSAT.cmd) delivers "a=HEX","b=HEX" as one string "a=HEX,b=HEX"; pins never contain commas.
+    foreach ($p in @($Pins | ForEach-Object { "$_" -split ',' } | ForEach-Object { $_.Trim() })) {
         if (-not $p) { continue }
         if ($p -match '^\s*([^=\s]+)\s*=\s*(SHA256:[A-Za-z0-9+/]{43}=?)\s*$') { $script:VsatSshPins[$Matches[1].ToLowerInvariant()] = $Matches[2].TrimEnd('='); continue }
         if ($p -notmatch '^\s*([^=\s]+)\s*=\s*([0-9A-Fa-f:]{64,95})\s*$') { throw "Invalid -TrustedThumbprint '$p'. Expected host=SHA256HEX." }
@@ -137,7 +142,7 @@ function Get-VsatCertificateInfo {
     if (-not (Initialize-VsatTls)) { return $null }
     $a = Split-VsatAddress $HostName
     if ($Port -eq 0) { $Port = $a.port }
-    $r = [VsatTls]::Probe($a.host, $Port, 8000)
+    $r = [VsatTls]::Probe($a.host, $Port, 8000, ($PSVersionTable.PSEdition -eq 'Desktop'))
     return [ordered]@{ sha256 = $r[0]; subject = $r[1]; issuer = $r[2]; notAfter = $r[3]; policyErrors = $r[4]; trusted = ($r[4] -eq 'None') }
 }
 

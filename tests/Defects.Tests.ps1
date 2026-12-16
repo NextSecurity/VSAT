@@ -161,3 +161,22 @@ Describe 'Endpoint address forms (Invalid URI: hostname could not be parsed)' {
         $script:VsatPins[$a3.ToLowerInvariant()] | Should -Be $hex
     }
 }
+
+Describe 'Windows PowerShell 5.1: TLS 1.2 for NSX/vCenter connections' {
+    It 'Initialize-VsatTls adds TLS 1.2 on Windows PowerShell (Desktop) only, without removing protocols or disabling validation' {
+        $src = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'src/30-Transport.ps1'))
+        $fn = [regex]::Match($src, '(?s)function Initialize-VsatTls \{.*?\n\}').Value
+        $fn | Should -Match 'PSEdition -eq ''Desktop''\) \{ \[Net\.ServicePointManager\]::SecurityProtocol = \[Net\.ServicePointManager\]::SecurityProtocol -bor \[Net\.SecurityProtocolType\]::Tls12 \}'
+        $src | Should -Not -Match 'ServerCertificateValidationCallback'
+    }
+    It 'the certificate probe (-Doctor, pin check) pins TLS 1.2 only on Windows PowerShell (Desktop) and never names Tls13' {
+        $src = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'src/30-Transport.ps1'))
+        $src | Should -Match 'if \(tls12\) ssl\.AuthenticateAsClient\(host, null, SslProtocols\.Tls12, false\); else ssl\.AuthenticateAsClient\(host\);'
+        $src | Should -Match '\[VsatTls\]::Probe\(\$a\.host, \$Port, 8000, \(\$PSVersionTable\.PSEdition -eq ''Desktop''\)\)'
+        $src | Should -Not -Match 'Tls13'
+    }
+    It 'vCenter (PowerCLI) runs Initialize-VsatTls before Connect-VIServer, with or without a pin' {
+        $src = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'src/40-CollectVSphere.ps1'))
+        $src | Should -Match '\[void\]\(Initialize-VsatTls\)[^\n]*\n\s*\$conn = Connect-VIServer'
+    }
+}
