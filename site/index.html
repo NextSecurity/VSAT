@@ -435,7 +435,7 @@
       <dl class="sec-list watch-list">
         <div><dt>Progress you can follow</dt><dd>On a terminal, one line redraws in place: the current collector, a bar and count for hosts, VMs, NSX groups and rules, elapsed time, an ETA once items are counted, and step N of T. Piped output, CI logs, <code>NO_COLOR</code> and <code>TERM=dumb</code> get one plain line per finished step, with no escape codes.</dd></div>
         <div><dt>Step timings</dt><dd>Every terminal run ends with a table of steps, object counts and durations, then the total. It prints before the receipt, so the receipt stays the last line.</dd></div>
-        <div><dt>Certificates first with <code>-Guided</code></dt><dd>Asks for the vCenter and NSX addresses and shows each certificate's subject, issuer, expiry and SHA-256 fingerprint. An untrusted certificate is pinned only after you compare it with the browser and type YES. Then it asks for credentials and runs. Any other answer stops before collection, with exit code 4.</dd></div>
+        <div><dt>Certificates first with <code>-Guided</code></dt><dd>Asks for the vCenter and NSX addresses and says whether this machine trusts each certificate. For an untrusted one it shows the subject, issuer, expiry and SHA-256 fingerprint, and pins it only after you compare it with the browser and type YES. Then it asks for credentials and runs. Any other answer stops before collection, with exit code 4.</dd></div>
         <div><dt>Domain accounts</dt><dd>vCenter takes <code>user@ad.example.com</code>, <code>DOMAIN\user</code> or <code>audit@vsphere.local</code>. NSX takes <code>user@domain</code> or a local NSX user. VSAT rewrites <code>DOMAIN\user</code> for NSX only when DOMAIN is your own Windows session's domain and Windows knows its DNS name. A rejected NSX login names the accepted formats and the Auditor role.</dd></div>
       </dl>
       <p class="fine">Also fixed in 2.8.0: a crash when no console input handle exists, the summary after an aborted run, server addresses pasted as <code>https://</code> URLs, and TLS 1.2 on Windows PowerShell. <a href="https://github.com/NextSecurity/VSAT/blob/master/CHANGELOG.md">Read the changelog</a>.</p>
@@ -453,12 +453,12 @@ NSX Manager address (Enter = unknown, 'none' = NSX is not deployed in this scope
   Subject: O=Acme Co
   Issuer:  O=Acme Co
   Expires: 2084-01-29T16:00:00Z
-  SHA-256: 4C:3D:58:C2:80:EA:08:A0:67:53:79:A8:D5:3B:7C:77:6A:8A:40:EE:D1:80:4E:17:26:39:5B:D7:07:23:D4:D8
+  SHA-256: 4C:<wbr>3D:<wbr>58:<wbr>C2:<wbr>80:<wbr>EA:<wbr>08:<wbr>A0:<wbr>67:<wbr>53:<wbr>79:<wbr>A8:<wbr>D5:<wbr>3B:<wbr>7C:<wbr>77:<wbr>6A:<wbr>8A:<wbr>40:<wbr>EE:<wbr>D1:<wbr>80:<wbr>4E:<wbr>17:<wbr>26:<wbr>39:<wbr>5B:<wbr>D7:<wbr>07:<wbr>23:<wbr>D4:<wbr>D8
 127.0.0.1:18443: certificate NOT trusted by this machine (RemoteCertificateNameMismatch, RemoteCertificateChainErrors)
   Subject: CN=127.0.0.1
   Issuer:  CN=127.0.0.1
   Expires: 2026-12-18T13:20:10Z
-  SHA-256: AC:06:55:F1:22:3C:00:75:BA:61:B7:8C:AA:E6:1B:5B:78:EA:1A:39:CF:45:39:F9:B6:94:4E:95:E3:DB:7F:9B
+  SHA-256: AC:<wbr>06:<wbr>55:<wbr>F1:<wbr>22:<wbr>3C:<wbr>00:<wbr>75:<wbr>BA:<wbr>61:<wbr>B7:<wbr>8C:<wbr>AA:<wbr>E6:<wbr>1B:<wbr>5B:<wbr>78:<wbr>EA:<wbr>1A:<wbr>39:<wbr>CF:<wbr>45:<wbr>39:<wbr>F9:<wbr>B6:<wbr>94:<wbr>4E:<wbr>95:<wbr>E3:<wbr>DB:<wbr>7F:<wbr>9B
 Open each address above in a browser, view its certificate and compare the SHA-256 fingerprint.
 Type YES if these fingerprints match what the vCenter/NSX web UI shows: YES
 <span class="c">[credential prompts cut]</span>
