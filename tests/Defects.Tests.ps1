@@ -104,3 +104,41 @@ Describe '1.x defect: persistent PowerCLI certificate-policy change' {
         $src | Should -Not -Match 'Set-PowerCLIConfiguration[^\r\n]*-Scope\s+(User|AllUsers)'
     }
 }
+
+Describe 'Endpoint address forms (Invalid URI: hostname could not be parsed)' {
+    BeforeAll {
+        $script:Cred = [pscredential]::new('u', (ConvertTo-SecureString 'p' -AsPlainText -Force))
+    }
+    It 'passes <In> to the connect path as <Out>' -TestCases @(
+        @{ In = 'vc01.lab.local'; Out = 'vc01.lab.local'; HostName = 'vc01.lab.local'; Port = 443 }
+        @{ In = 'vc01.lab.local:8443'; Out = 'vc01.lab.local:8443'; HostName = 'vc01.lab.local'; Port = 8443 }
+        @{ In = 'https://VC01.lab.local'; Out = 'vc01.lab.local'; HostName = 'vc01.lab.local'; Port = 443 }
+        @{ In = 'https://vc01.lab.local:8443'; Out = 'vc01.lab.local:8443'; HostName = 'vc01.lab.local'; Port = 8443 }
+        @{ In = 'https://vc01.lab.local/'; Out = 'vc01.lab.local'; HostName = 'vc01.lab.local'; Port = 443 }
+        @{ In = 'https://vc01.lab.local/ui/?x=1'; Out = 'vc01.lab.local'; HostName = 'vc01.lab.local'; Port = 443 }
+        @{ In = 'http://vc01.lab.local'; Out = 'vc01.lab.local'; HostName = 'vc01.lab.local'; Port = 443 }
+        @{ In = 'https://[fd00::1]:8443/'; Out = '[fd00::1]:8443'; HostName = 'fd00::1'; Port = 8443 }
+    ) {
+        $t = (Get-VsatCliTargets -Servers @($In) -NsxServers @($In) -Credential $script:Cred -NsxCred $script:Cred).targets
+        @($t | ForEach-Object { $_.address }) | Should -Be @($Out, $Out)
+        $hp = Split-VsatAddress $t[0].address
+        $hp.host | Should -Be $HostName
+        $hp.port | Should -Be $Port
+        { [UriBuilder]::new('https', $hp.host, $hp.port).Uri } | Should -Not -Throw
+    }
+    It 'rejects an address with no host' {
+        { ConvertTo-VsatEndpointAddress 'https://' } | Should -Throw '*Expected host*'
+    }
+    It 'builds one target when the same host is given in two forms' {
+        $t = (Get-VsatCliTargets -Servers @('https://VC01.lab.local/', 'vc01.lab.local') -Credential $script:Cred).targets
+        @($t).Count | Should -Be 1
+    }
+    It 'matches a pin whether the pin or the server carries the scheme' {
+        $hex = 'ab' * 32
+        Register-VsatPins @("https://vc02.lab.local=$hex", "vc03.lab.local:8443=$hex")
+        $a2 = ConvertTo-VsatEndpointAddress 'vc02.lab.local'
+        $a3 = ConvertTo-VsatEndpointAddress 'https://VC03.lab.local:8443/'
+        $script:VsatPins[$a2.ToLowerInvariant()] | Should -Be $hex
+        $script:VsatPins[$a3.ToLowerInvariant()] | Should -Be $hex
+    }
+}

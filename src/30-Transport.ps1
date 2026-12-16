@@ -90,8 +90,17 @@ function Register-VsatPins {
         if ($p -notmatch '^\s*([^=\s]+)\s*=\s*([0-9A-Fa-f:]{64,95})\s*$') { throw "Invalid -TrustedThumbprint '$p'. Expected host=SHA256HEX." }
         $hex = ($Matches[2] -replace ':', '').ToLowerInvariant()
         if ($hex.Length -ne 64) { throw "Invalid SHA-256 fingerprint for $($Matches[1])." }
-        $script:VsatPins[$Matches[1].ToLowerInvariant()] = $hex
+        $script:VsatPins[(ConvertTo-VsatEndpointAddress $Matches[1])] = $hex
     }
+}
+
+function ConvertTo-VsatEndpointAddress {
+    # Operators paste "https://host:port/" from a browser; every connect path needs "host" or "host:port".
+    param([Parameter(Mandatory)][string]$Address)
+    $a = $Address.Trim() -replace '^[A-Za-z][A-Za-z0-9+.-]*://', '' -replace '[/?#].*$', ''
+    if (-not $a) { throw "Invalid endpoint address '$Address'. Expected host or host:port." }
+    if ($Address.Trim() -match '^http://') { Write-VsatLog -Level warn -Source 'session' -Message "$Address uses http://; VSAT connects to $a over https." }
+    return $a.ToLowerInvariant()
 }
 
 function Split-VsatAddress {

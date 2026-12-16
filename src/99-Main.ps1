@@ -260,7 +260,7 @@ function Get-VsatCliTargets {
         if ($a) { $srv = @($a.Trim()) }
     }
     if (@($srv).Count -and -not $Credential) { $Credential = Get-Credential -Message 'vCenter/ESXi credentials (read-only role is sufficient)' }
-    foreach ($s in @($srv)) { $targets.Add(@{ type = 'vcenter'; address = $s.ToLowerInvariant(); credential = $Credential }) }
+    foreach ($s in @(@($srv) | ForEach-Object { ConvertTo-VsatEndpointAddress $_ } | Select-Object -Unique)) { $targets.Add(@{ type = 'vcenter'; address = $s; credential = $Credential }) }
     $declared = $false
     if ($Interactive -and @($nsx).Count -eq 0 -and -not $script:VsatArgs.NsxDeclaredAbsent -and -not (Get-VsatProp $Scope 'nsxDeclaredAbsent' $false)) {
         Write-Host 'NSX is a mandatory audit domain.' -ForegroundColor Cyan
@@ -269,7 +269,7 @@ function Get-VsatCliTargets {
         elseif ($a) { $nsx = @($a.Trim()) }
     }
     if (@($nsx).Count -and -not $NsxCred) { $NsxCred = Get-Credential -Message 'NSX Manager credentials (Auditor role is sufficient)' }
-    foreach ($n in @($nsx)) { $targets.Add(@{ type = 'nsx'; address = $n.ToLowerInvariant(); credential = $NsxCred }) }
+    foreach ($n in @(@($nsx) | ForEach-Object { ConvertTo-VsatEndpointAddress $_ } | Select-Object -Unique)) { $targets.Add(@{ type = 'nsx'; address = $n; credential = $NsxCred }) }
     return @{ targets = @($targets); declaredAbsent = $declared }
 }
 
@@ -290,7 +290,7 @@ function Invoke-VsatMain {
     if ($A.NsxDeclaredAbsent) { if (-not $scope) { $scope = [ordered]@{} }; $scope.nsxDeclaredAbsent = $true }
 
     if ($A.Doctor) {
-        $checks = Invoke-VsatDoctor -Endpoints (@($A.Server) + @($A.NsxServer)) -OutputDir (Resolve-VsatOutputDir $A.OutputPath)
+        $checks = Invoke-VsatDoctor -Endpoints (@($A.Server) + @($A.NsxServer) | Where-Object { $_ } | ForEach-Object { ConvertTo-VsatEndpointAddress $_ }) -OutputDir (Resolve-VsatOutputDir $A.OutputPath)
         Write-VsatDoctorReport $checks
         if (@($checks | Where-Object { $_.status -eq 'fail' }).Count) { return 3 }
         return 0
@@ -417,8 +417,8 @@ function Invoke-VsatUi {
     $rcss = Get-VsatEmbeddedText 'assets/report/report.css'; $rjs = Get-VsatEmbeddedText 'assets/report/report.js'
     $state.reportCsp = "default-src 'none'; script-src 'sha256-$(Get-VsatSha256Base64 $rjs)'; style-src 'sha256-$(Get-VsatSha256Base64 $rcss)'; img-src data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     $targets = [ordered]@{}
-    foreach ($s in @($A.Server)) { if ($s) { [void]$state.endpoints.Add(@{ id = "pending-$($state.endpoints.Count)"; type = 'vcenter'; address = $s; authenticated = $false; status = 'needs credentials'; error = $null }) } }
-    foreach ($s in @($A.NsxServer)) { if ($s) { [void]$state.endpoints.Add(@{ id = "pending-$($state.endpoints.Count)"; type = 'nsx'; address = $s; authenticated = $false; status = 'needs credentials'; error = $null }) } }
+    foreach ($s in @($A.Server)) { if ($s) { [void]$state.endpoints.Add(@{ id = "pending-$($state.endpoints.Count)"; type = 'vcenter'; address = (ConvertTo-VsatEndpointAddress $s); authenticated = $false; status = 'needs credentials'; error = $null }) } }
+    foreach ($s in @($A.NsxServer)) { if ($s) { [void]$state.endpoints.Add(@{ id = "pending-$($state.endpoints.Count)"; type = 'nsx'; address = (ConvertTo-VsatEndpointAddress $s); authenticated = $false; status = 'needs credentials'; error = $null }) } }
     $server = Start-VsatServer -State $state -Port $A.Port
     $url = "http://127.0.0.1:$($state.port)/#token=$($state.token)"
     Write-Host ''
