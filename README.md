@@ -35,6 +35,13 @@
 - **Domain accounts.** Login prompts and the UI show the accepted user name formats. A rejected NSX login says what to check. See [accounts](docs/quickstart.md#step-5-pick-the-right-accounts).
 - **Fixes** for URLs and comma lists in `-Server`, the Ctrl+C handle error and TLS 1.2 on Windows PowerShell. Details in the [CHANGELOG](CHANGELOG.md).
 
+### What a run looks like
+
+<p align="center">
+  <img src="site/assets/vsat-run.gif" alt="Terminal recording of VSAT collecting from a simulated vCenter and NSX lab: live progress per collector, then step timings and the receipt code" width="900">
+  <br><sub>Simulated lab data: govmomi vcsim and a mock NSX Manager on 127.0.0.1, no real infrastructure. The simulator has no esxcli or full NSX scope, so the run ends INCOMPLETE by design.</sub>
+</p>
+
 ## Who it's for
 
 Security professionals who assess infrastructure that cannot be exposed or changed:
