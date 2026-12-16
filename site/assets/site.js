@@ -59,6 +59,41 @@
       });
     });
 
+    // Run recording: the text capture is the default. The GIF loads once the figure is near the
+    // viewport and plays only on request. If it is missing, the button never appears.
+    document.querySelectorAll('[data-rec]').forEach(function (fig) {
+      var btn = fig.querySelector('[data-rec-toggle]');
+      var text = fig.querySelector('[data-rec-text]');
+      var media = fig.querySelector('[data-rec-media]');
+      var note = fig.querySelector('[data-rec-note]');
+      if (!btn || !text || !media) { return; }
+      var label = btn.textContent;
+      var img = new Image();
+      img.alt = fig.getAttribute('data-alt') || '';
+      img.onload = function () {
+        img.width = img.naturalWidth;
+        img.height = img.naturalHeight;
+        btn.hidden = false;
+        if (note) { note.hidden = false; }
+      };
+      var load = function () { if (!img.getAttribute('src')) { img.src = fig.getAttribute('data-rec'); } };
+      if ('IntersectionObserver' in window) {
+        var io = new IntersectionObserver(function (entries) {
+          if (entries.some(function (e) { return e.isIntersecting; })) { io.disconnect(); load(); }
+        }, { rootMargin: '600px 0px' });
+        io.observe(fig);
+      } else {
+        load();
+      }
+      btn.addEventListener('click', function () {
+        var play = media.hidden;
+        if (play) { media.appendChild(img); } else { media.removeChild(img); }
+        media.hidden = !play;
+        text.hidden = play;
+        btn.textContent = play ? 'Show text' : label;
+      });
+    });
+
     // Report viewer tabs (WAI-ARIA tabs pattern, automatic activation).
     document.querySelectorAll('[data-tabs]').forEach(function (root) {
       var tabs = Array.prototype.slice.call(root.querySelectorAll('[role="tab"]'));
