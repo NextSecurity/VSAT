@@ -364,18 +364,24 @@ function Format-VsatProgressLine {
     param([hashtable]$Step, [int]$Done, [int]$Total, [TimeSpan]$Elapsed, [int]$Width = 80, [switch]$Ascii, [int]$Frame)
     $clock = { param($t) '{0}:{1:00}' -f [int][Math]::Floor($t.TotalMinutes), $t.Seconds }
     $spin = $(if ($Ascii) { '|/-\'[$Frame % 4] } else { [char](0x2800 + @(0x0B, 0x19, 0x39, 0x38, 0x3C, 0x34, 0x26, 0x27, 0x07, 0x0F)[$Frame % 10]) })
-    $line = " $spin $($Step.label)"
+    $head = " $spin $($Step.label)"
+    $bar = ''; $tail = ''
     $items = [int]$Step.items; $item = [int]$Step.item
     if ($items -gt 0) {
         $fill = [Math]::Min(18, [int][Math]::Floor(18 * $item / $items))
         $full = $(if ($Ascii) { '#' } else { [string][char]0x2588 }); $empty = $(if ($Ascii) { '-' } else { [string][char]0x2591 })
-        $line += "  [$($full * $fill)$($empty * (18 - $fill))]  $item/$items"
+        $bar = "  [$($full * $fill)$($empty * (18 - $fill))]"
+        $tail = "  $item/$items"
     }
-    $line += "  $(& $clock $Elapsed) elapsed"
+    $tail += "  $(& $clock $Elapsed) elapsed"
     $eta = Get-VsatEta -Elapsed $Elapsed -Item $item -Items $items
-    if ($null -ne $eta) { $line += "  ETA $(& $clock $eta)" }
-    if ($Total -gt 0) { $line += "   step $Done/$Total" }
+    if ($null -ne $eta) { $tail += "  ETA $(& $clock $eta)" }
+    if ($Total -gt 0) { $tail += "   step $Done/$Total" }
+    # Too wide: drop the bar first, then shorten the label. Counts, ETA and step stay visible.
     $max = [Math]::Max(1, $Width - 1)
+    if (($head + $bar + $tail).Length -le $max) { return ($head + $bar + $tail) }
+    if ($head.Length + $tail.Length -gt $max) { $head = $head.Substring(0, [Math]::Max(0, $max - $tail.Length)) }
+    $line = $head + $tail
     if ($line.Length -gt $max) { $line = $line.Substring(0, $max) }
     return $line
 }

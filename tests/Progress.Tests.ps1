@@ -44,6 +44,13 @@ Describe 'Step model' {
         $line = Format-VsatProgressLine -Step @{ label = 'Collecting vsphere.vms (ep-vc01)'; item = 14; items = 22 } -Done 7 -Total 14 -Elapsed ([TimeSpan]::FromSeconds(7)) -Width 200 -Ascii
         $line | Should -Match '\[#+-+\]  14/22  0:07 elapsed  ETA 0:04   step 7/14$'
     }
+    It 'Format-VsatProgressLine keeps ETA and step counter at 80 columns' {
+        $line = Format-VsatProgressLine -Step @{ label = 'Collecting vsphere.hosts (ep-vc01)'; item = 14; items = 22 } -Done 7 -Total 14 -Elapsed ([TimeSpan]::FromSeconds(7)) -Width 80
+        $line.Length | Should -BeLessOrEqual 79
+        $line | Should -Match 'ETA 0:04   step 7/14$'
+        $long = Format-VsatProgressLine -Step @{ label = ('a' * 200); item = 14; items = 22 } -Done 7 -Total 14 -Elapsed ([TimeSpan]::FromSeconds(7)) -Width 80
+        $long | Should -Match 'step 7/14$'
+    }
     It 'a new message closes the previous step' {
         Update-VsatProgress -Message 'one'
         Update-VsatProgress -Message 'two'
