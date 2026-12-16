@@ -129,6 +129,10 @@ Describe 'Endpoint address forms (Invalid URI: hostname could not be parsed)' {
     It 'rejects an address with no host' {
         { ConvertTo-VsatEndpointAddress 'https://' } | Should -Throw '*Expected host*'
     }
+    It 'splits a comma list that pwsh -File passes as one string' {
+        $t = (Get-VsatCliTargets -Servers @('https://vc01.lab.local, vc02.lab.local:8443,') -Credential $script:Cred).targets
+        @($t | ForEach-Object { $_.address }) | Should -Be @('vc01.lab.local', 'vc02.lab.local:8443')
+    }
     It 'builds one target when the same host is given in two forms' {
         $t = (Get-VsatCliTargets -Servers @('https://VC01.lab.local/', 'vc01.lab.local') -Credential $script:Cred).targets
         @($t).Count | Should -Be 1
