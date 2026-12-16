@@ -262,6 +262,7 @@ function Write-VsatCollectOnly {
     # -CollectOnly: evidence package, log and manifest only. No findings, no report, so the
     # easy "run, read, fix, rerun" loop is gone; the auditor replays the package later.
     param([Parameter(Mandatory)]$Evidence, [Parameter(Mandatory)][string]$OutputDir)
+    Update-VsatProgress -Phase 'writing' -Message 'Writing evidence package'
     if (-not (Test-Path -LiteralPath $OutputDir)) { [void](New-Item -ItemType Directory -Path $OutputDir -Force) }
     [void](Protect-VsatDirectory -Path $OutputDir)
     Write-VsatLog -Source 'collect-only' -Message 'Collect-only run: writing the evidence package without findings or report'

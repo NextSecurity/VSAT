@@ -197,6 +197,13 @@ Describe 'CLI integration' {
         Should -Invoke Get-VsatConsoleMode -Times 1
         $script:VsatProgress.renderer | Should -BeNullOrEmpty
     }
+    It 'collect-only times the package writing as its own step' {
+        $ev = Get-TestEvidence
+        Update-VsatProgress -Message 'Collecting vsphere.vms (ep-vc01)'
+        [void](Write-VsatCollectOnly -Evidence $ev -OutputDir (Join-Path $script:Base 'co'))
+        $script:VsatProgress.steps[-1].label | Should -Be 'Collecting vsphere.vms (ep-vc01)'
+        $script:VsatProgress.current.label | Should -Be 'Writing evidence package'
+    }
     It 'a failed connect is recorded as failed' {
         Mock Connect-VsatVSphere { throw 'No such host is known' }
         $cred = [pscredential]::new('u', (ConvertTo-SecureString 'x' -AsPlainText -Force))
