@@ -266,7 +266,7 @@ function Get-VsatCliTargets {
         $a = Read-Host 'vCenter or ESXi address'
         if ($a) { $srv = @($a.Trim()) }
     }
-    if (@($srv).Count -and -not $Credential) { $Credential = Get-Credential -Message 'vCenter/ESXi credentials (read-only role is sufficient)' }
+    if (@($srv).Count -and -not $Credential) { $Credential = Get-Credential -Message 'vCenter/ESXi credentials (read-only role). User: user@ad.example.com, DOMAIN\user or audit@vsphere.local' }
     foreach ($s in @(@($srv) -split ',' | Where-Object { $_.Trim() } | ForEach-Object { ConvertTo-VsatEndpointAddress $_ } | Select-Object -Unique)) { $targets.Add(@{ type = 'vcenter'; address = $s; credential = $Credential }) }
     $declared = $false
     if ($Interactive -and @($nsx).Count -eq 0 -and -not $script:VsatArgs.NsxDeclaredAbsent -and -not (Get-VsatProp $Scope 'nsxDeclaredAbsent' $false)) {
@@ -275,7 +275,7 @@ function Get-VsatCliTargets {
         if ($a -eq 'none') { $declared = $true }
         elseif ($a) { $nsx = @($a.Trim()) }
     }
-    if (@($nsx).Count -and -not $NsxCred) { $NsxCred = Get-Credential -Message 'NSX Manager credentials (Auditor role is sufficient)' }
+    if (@($nsx).Count -and -not $NsxCred) { $NsxCred = Get-Credential -Message 'NSX Manager credentials (Auditor role). User: user@ad.example.com or a local NSX user' }
     foreach ($n in @(@($nsx) -split ',' | Where-Object { $_.Trim() } | ForEach-Object { ConvertTo-VsatEndpointAddress $_ } | Select-Object -Unique)) { $targets.Add(@{ type = 'nsx'; address = $n; credential = $NsxCred }) }
     return @{ targets = @($targets); declaredAbsent = $declared }
 }
@@ -574,6 +574,7 @@ function Invoke-VsatUi {
 
 function Get-VsatFriendlyError {
     param([string]$Message)
+    if ($Message -like 'NSX rejected the login*') { return $Message }
     if ($Message -match '(?i)incorrect user name or password|Cannot complete login|401|invalid credentials') { return 'The user name or password was rejected.' }
     if ($Message -match '(?i)certificate|SSL|TLS|trust') { return "The server certificate is not trusted by this machine. Import the issuing CA, or approve the exact fingerprint (see -Doctor output). Details: $Message" }
     if ($Message -match '(?i)timed out|timeout|No such host|could not resolve|refused|unreachable') { return "The server could not be reached on port 443. Details: $Message" }

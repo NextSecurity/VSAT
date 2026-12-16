@@ -136,3 +136,75 @@ Describe 'NSX compute-manager collection' {
         @($ev.relationships | Where-Object { $_.type -eq 'manages' -and $_.target -eq 'vcenter:vc01.example.local' }).Count | Should -Be 1
     }
 }
+
+Describe 'NSX user name formats' {
+    BeforeEach {
+        $script:VsatLog.Clear()
+        Mock New-VsatRestSession { @{ address = $Address; kind = 'nsx'; headers = @{} } }
+        Mock Close-VsatRestSession { }
+        $script:cred = { param($u) [pscredential]::new($u, (ConvertTo-SecureString 'S3cret!pw' -AsPlainText -Force)) }
+        $script:deny = 'HTTP 403 Forbidden on /api/session/create: x'
+    }
+    It 'converts NETBIOS\user only on an exact USERDOMAIN match' {
+        $r = ConvertTo-VsatNsxUserName -UserName 'CORP\jdoe' -UserDomain 'corp' -UserDnsDomain 'CORP.EXAMPLE.COM'
+        $r.name | Should -Be 'jdoe@corp.example.com'
+        $r.converted | Should -BeTrue
+    }
+    It 'does not guess without USERDNSDOMAIN' {
+        $r = ConvertTo-VsatNsxUserName -UserName 'CORP\jdoe' -UserDomain 'CORP' -UserDnsDomain ''
+        $r.name | Should -Be 'CORP\jdoe'
+        $r.converted | Should -BeFalse
+    }
+    It 'does not convert another NETBIOS domain' {
+        $r = ConvertTo-VsatNsxUserName -UserName 'OTHER\jdoe' -UserDomain 'CORP' -UserDnsDomain 'corp.example.com'
+        $r.name | Should -Be 'OTHER\jdoe'
+        $r.converted | Should -BeFalse
+    }
+    It 'leaves user@domain and bare names alone' {
+        foreach ($n in 'jdoe@corp.example.com', 'audit') {
+            $r = ConvertTo-VsatNsxUserName -UserName $n -UserDomain 'CORP' -UserDnsDomain 'corp.example.com'
+            $r.name | Should -Be $n
+            $r.converted | Should -BeFalse
+        }
+    }
+    It 'logs the conversion without names or the password' {
+        Mock ConvertTo-VsatNsxUserName { @{ name = 'jdoe@corp.example.com'; converted = $true } }
+        Mock Invoke-VsatRest {
+            $script:sentBody = $Body
+            $m = [System.Net.Http.HttpResponseMessage]::new()
+            [void]$m.Headers.TryAddWithoutValidation('X-XSRF-TOKEN', 'tok-123456')
+            @{ status = 200; headers = $m.Headers; body = '' }
+        }
+        Connect-VsatNsx -Address 'nsx01.example.local' -Credential (& $script:cred 'CORP\jdoe') | Out-Null
+        $script:sentBody | Should -Match 'j_username=jdoe%40corp\.example\.com&'
+        @($script:VsatLog | Where-Object { $_.message -match 'converted DOMAIN\\user to user@domain' }).Count | Should -Be 1
+        foreach ($e in $script:VsatLog) { $e.message | Should -Not -Match 'jdoe|corp\.example\.com|S3cret!pw' }
+    }
+    It 'a 403 on session create names the format, without the account name' {
+        Mock Invoke-VsatRest { throw $script:deny }
+        { Connect-VsatNsx -Address 'nsx01.example.local' -Credential (& $script:cred 'CORP\jdoe') } | Should -Throw 'NSX rejected the login. Check the password and the user name format*user@domain*'
+        { Connect-VsatNsx -Address 'nsx01.example.local' -Credential (& $script:cred 'jdoe@corp.example.com') } | Should -Throw 'NSX rejected the login.*'
+    }
+    It 'a 403 leaves no account name in the log or the endpoint errors' {
+        Mock Invoke-VsatRest { throw $script:deny }
+        $ev = New-VsatEvidence -Mode live
+        $ep = Connect-VsatTarget -Evidence $ev -Target @{ type = 'nsx'; address = 'nsx01.example.local'; credential = (& $script:cred 'ACME\pat.lee') }
+        $ep.status | Should -Be 'failed'
+        $ep.errors[0] | Should -BeLike 'NSX rejected the login*'
+        foreach ($t in @($ep.errors) + @($script:VsatLog | ForEach-Object { $_.message })) { $t | Should -Not -Match 'ACME|pat\.lee|S3cret' }
+    }
+    It 'makes exactly one login attempt' {
+        Mock ConvertTo-VsatNsxUserName { @{ name = 'jdoe@corp.example.com'; converted = $true } }
+        Mock Invoke-VsatRest { throw $script:deny }
+        { Connect-VsatNsx -Address 'nsx01.example.local' -Credential (& $script:cred 'CORP\jdoe') } | Should -Throw
+        Should -Invoke Invoke-VsatRest -Times 1 -Exactly -ParameterFilter { $Path -eq '/api/session/create' }
+    }
+    It 'other errors pass through unchanged' {
+        Mock Invoke-VsatRest { throw 'HTTP 500 Internal Server Error on /api/session/create: y' }
+        { Connect-VsatNsx -Address 'nsx01.example.local' -Credential (& $script:cred 'audit') } | Should -Throw 'HTTP 500*'
+    }
+    It 'friendly error keeps the NSX message' {
+        $m = "NSX rejected the login. Check the password and the user name format: certificate timeout 401"
+        Get-VsatFriendlyError $m | Should -Be $m
+    }
+}

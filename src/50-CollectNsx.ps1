@@ -2,10 +2,23 @@
 # Read-only NSX (NSX-T 3.2 / NSX 4.x / 9.x Policy + Manager API) collection.
 # Every API call goes through Invoke-VsatRest, which enforces the read-only allowlist.
 
+function ConvertTo-VsatNsxUserName {
+    # NSX expects user@domain for directory users. Convert DOMAIN\user only when DOMAIN is this
+    # Windows session's own domain and its DNS name is known; never guess another domain.
+    param([string]$UserName, [string]$UserDomain = $env:USERDOMAIN, [string]$UserDnsDomain = $env:USERDNSDOMAIN)
+    if ($UserDnsDomain -and $UserName -match '^([^\\@]+)\\([^\\@]+)$' -and $Matches[1] -ieq $UserDomain) {
+        return @{ name = "$($Matches[2])@$($UserDnsDomain.ToLowerInvariant())"; converted = $true }
+    }
+    return @{ name = $UserName; converted = $false }
+}
+
 function Connect-VsatNsx {
     param([Parameter(Mandatory)][string]$Address, [Parameter(Mandatory)][pscredential]$Credential)
     $s = New-VsatRestSession -Address $Address -Kind nsx
-    $user = $Credential.UserName
+    $u = ConvertTo-VsatNsxUserName -UserName $Credential.UserName
+    # No account or domain names in the log: -Redact does not pseudonymize them.
+    if ($u.converted) { Write-VsatLog -Source 'nsx' -Message 'NSX login: converted DOMAIN\user to user@domain using this Windows session''s domain' }
+    $user = $u.name
     $pass = $Credential.GetNetworkCredential().Password
     Register-VsatSecret $pass
     try {
@@ -20,6 +33,11 @@ function Connect-VsatNsx {
     }
     catch {
         Close-VsatRestSession $s
+        if ($_.Exception.Message -match '^HTTP 403\b') {
+            # NSX answers 403 for a wrong password and for an unknown name; drop the body, it may echo the name.
+            Write-VsatLog -Level debug -Source 'nsx' -Message ($_.Exception.Message -replace ':.*$', '')
+            throw 'NSX rejected the login. Check the password and the user name format: NSX accepts user@domain for directory accounts, for example jdoe@corp.example.com (the domain must match an LDAP or VIDM identity source configured in NSX), or a local NSX user such as audit. The account also needs the Auditor role.'
+        }
         throw
     }
     finally { $pass = $null; $body = $null }

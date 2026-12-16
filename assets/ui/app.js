@@ -204,7 +204,7 @@
     const typeSel = h('select', { id: id + '-type' }, types.map(function (t) { return h('option', { value: t[0] }, t[1]); }));
     const addr = h('input', { type: 'text', id: id + '-addr', autocomplete: 'off', spellcheck: 'false', placeholder: 'vc01.example.local', maxlength: '253', required: true });
     if (defaults && defaults.address) addr.value = defaults.address;
-    const user = h('input', { type: 'text', id: id + '-user', autocomplete: 'off', spellcheck: 'false', placeholder: 'audit@vsphere.local', maxlength: '256', required: true });
+    const user = h('input', { type: 'text', id: id + '-user', autocomplete: 'off', spellcheck: 'false', placeholder: 'user@ad.example.com', maxlength: '256', required: true });
     const pw = h('input', { type: 'password', id: id + '-pw', autocomplete: 'off', maxlength: '512', required: true });
     const thumb = h('input', { type: 'text', id: id + '-thumb', autocomplete: 'off', spellcheck: 'false', placeholder: 'optional', maxlength: '200' });
     const submit = h('button', { type: 'submit', class: 'btn btn-primary' }, submitLabel || 'Add and sign in');
@@ -212,7 +212,7 @@
       h('div', { class: 'form-grid' },
         types.length > 1 ? h('div', { class: 'field' }, h('label', { for: id + '-type' }, 'Type'), typeSel) : null,
         h('div', { class: 'field' + (types.length > 1 ? '' : ' full') }, h('label', { for: id + '-addr' }, 'Address'), addr, h('span', { class: 'hint' }, 'Host name or IP address.')),
-        h('div', { class: 'field' }, h('label', { for: id + '-user' }, 'User name'), user, h('span', { class: 'hint' }, 'A read-only account is sufficient.')),
+        h('div', { class: 'field' }, h('label', { for: id + '-user' }, 'User name'), user, h('span', { class: 'hint' }, types[0][0] === 'nsx' ? 'Auditor role. Directory users: user@domain (the domain of an NSX identity source), or a local NSX user.' : 'Read-only role. Also accepted: DOMAIN\\user, audit@vsphere.local.')),
         h('div', { class: 'field' }, h('label', { for: id + '-pw' }, 'Password'), pw, h('span', { class: 'hint' }, 'Sent once to the local VSAT process; not stored by this page.')),
         h('div', { class: 'field full' }, h('label', { for: id + '-thumb' }, 'Certificate thumbprint (SHA-256)'), thumb, h('span', { class: 'hint' }, 'Only needed when the server certificate is not trusted by this computer.'))),
       h('div', { class: 'actions' }, submit));
