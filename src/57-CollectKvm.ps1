@@ -91,7 +91,7 @@ function Invoke-VsatKvmRemote {
             if (-not $line -or $line.StartsWith('#')) { continue }
             $tmp = [IO.Path]::GetTempFileName()
             try {
-                Set-Content -LiteralPath $tmp -Value $line
+                Set-Content -LiteralPath $tmp -Value $line -Encoding ASCII
                 $fp = (& ssh-keygen -lf $tmp -E sha256 2>$null) -join ' '
                 if ($fp -match 'SHA256:([A-Za-z0-9+/=]+)' -and ('SHA256:' + $Matches[1]) -eq $pin) { $match = $line }
             }
@@ -99,7 +99,7 @@ function Invoke-VsatKvmRemote {
         }
         if (-not $match) { throw "SSH host key of $Address does not match the approved fingerprint; refusing to connect." }
         $kh = [IO.Path]::GetTempFileName()
-        Set-Content -LiteralPath $kh -Value $match
+        Set-Content -LiteralPath $kh -Value $match -Encoding ASCII
         $sshArgs += @('-o', "UserKnownHostsFile=$kh", '-o', 'GlobalKnownHostsFile=/dev/null')
     }
     try {
