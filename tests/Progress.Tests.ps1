@@ -301,12 +301,21 @@ Describe 'CLI integration' {
         $script:VsatProgress.step | Should -Be 7
         $script:VsatProgress.totalSteps | Should -Be 7
     }
-    It 'step counter never exceeds total with Hyper-V import' {
-        $out = Join-Path $script:Base 'hyperv'
+    It 'step counter counts analysis and writing and ends at its total (collect-only: <co>)' -TestCases @(@{ co = $false; total = 7 }, @{ co = $true; total = 2 }) {
+        $out = Join-Path $script:Base "hyperv-$co"
         $fx = Join-Path $script:RepoRoot 'tests/fixtures/hyperv-collector.json'
-        [void](Invoke-VsatMain -A @{ Cli = $true; HyperVEvidence = @($fx); NsxDeclaredAbsent = $true; OutputPath = $out } 6>$null)
-        $script:VsatProgress.step | Should -BeGreaterThan 0
-        $script:VsatProgress.step | Should -BeLessOrEqual $script:VsatProgress.totalSteps
+        [void](Invoke-VsatMain -A @{ Cli = $true; HyperVEvidence = @($fx); NsxDeclaredAbsent = $true; CollectOnly = $co; OutputPath = $out } 6>$null)
+        # 1 Hyper-V import, then 6 analysis and writing steps (1 package write with -CollectOnly).
+        $script:VsatProgress.totalSteps | Should -Be $total
+        $script:VsatProgress.step | Should -Be $total
+    }
+    It 'a baseline adds its comparison step to the total' {
+        Get-VsatPostStepCount | Should -Be 6
+        Get-VsatPostStepCount -Baseline | Should -Be 7
+        Get-VsatPostStepCount -CollectOnly -Baseline | Should -Be 1
+        Initialize-VsatProgress
+        [void](Invoke-VsatAnalysisPipeline -Evidence (Get-TestEvidence) -BaselineEvidence (Get-TestEvidence))
+        $script:VsatProgress.step | Should -Be ((Get-VsatPostStepCount -Baseline) - 1) -Because 'Complete-VsatRun adds the writing step'
     }
     It 'counts rules as items while evaluating' {
         Initialize-VsatProgress

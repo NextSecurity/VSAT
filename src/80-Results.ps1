@@ -4,7 +4,7 @@ function Invoke-VsatAnalysisPipeline {
     # Evidence -> findings, coverage, status, analysis. Pure function of evidence + rule pack,
     # which is what makes collect-once/replay possible.
     param([Parameter(Mandatory)]$Evidence, [string]$ProfileName = 'standard', $BaselineEvidence)
-    Update-VsatProgress -Phase 'analyzing' -Message 'Correlating inventory'
+    Update-VsatProgress -Phase 'analyzing' -Message 'Correlating inventory' -Step
     if (-not $script:VsatAssetIndex -or $script:VsatAssetIndex.Count -ne @($Evidence.assets).Count) {
         $script:VsatAssetIndex = @{}; foreach ($a in $Evidence.assets) { $script:VsatAssetIndex[$a.id] = $a }
     }
@@ -14,22 +14,22 @@ function Invoke-VsatAnalysisPipeline {
         $Evidence.nsx.correlated = $true
     }
     Set-VsatScopeAnnotations -Evidence $Evidence
-    Update-VsatProgress -Message 'Evaluating rules'
+    Update-VsatProgress -Message 'Evaluating rules' -Step
     $eval = Invoke-VsatRules -Evidence $Evidence -ProfileName $ProfileName
     $findings = $eval.findings
     Set-VsatAiAffectedWorkloads -Findings $findings -Context $eval.context
     Set-VsatExceptions -Evidence $Evidence -Findings $findings
-    Update-VsatProgress -Message 'Building the engagement change timeline'
+    Update-VsatProgress -Message 'Building the engagement change timeline' -Step
     $changes = Get-VsatChangeAnalysis -Evidence $Evidence
     Set-VsatChangedInWindow -Findings $findings -Changes $changes
     $coverage = Get-VsatCoverage -Evidence $Evidence -Findings $findings -Changes $changes
     $status = Get-VsatRunStatus -Evidence $Evidence -Coverage $coverage -Findings $findings
-    Update-VsatProgress -Message 'Modeling attack paths and failure impact'
+    Update-VsatProgress -Message 'Modeling attack paths and failure impact' -Step
     $paths = Get-VsatAttackPaths -Context $eval.context
     $pathTargets = @{}
     foreach ($p in @($paths.attackPaths | Where-Object { $_.decision -eq 'allow' })) { $pathTargets[$p.target] = $true }
     # Always rebuild the graph here, after rule evaluation, so edge and fix-plan findingKeys are filled (P17).
-    Update-VsatProgress -Message 'Building cross-platform security graph'
+    Update-VsatProgress -Message 'Building cross-platform security graph' -Step
     $graph = New-VsatSecurityGraph -Context $eval.context -Findings $findings
     $blast = Get-VsatBlastRadius -Graph $graph -Context $eval.context
     $blast.fixPlan = @(Get-VsatFixPlan -Paths $blast.paths -Graph $graph -Bounds $blast.bounds)
@@ -43,13 +43,21 @@ function Invoke-VsatAnalysisPipeline {
     # Control matrix across the framework crosswalk, with the sign-off and exception registers.
     $results.compliance = Get-VsatComplianceResults -Findings $findings -Scope $Evidence.scope
     if ($BaselineEvidence) {
-        Update-VsatProgress -Message 'Comparing with baseline'
+        Update-VsatProgress -Message 'Comparing with baseline' -Step
         $saveIdx = $script:VsatAssetIndex
         $b = Invoke-VsatBaselineResults -Evidence $BaselineEvidence -ProfileName $ProfileName
         $script:VsatAssetIndex = $saveIdx
         $results.analysis.drift = Get-VsatDrift -Current $results -Baseline $b
     }
     return $results
+}
+
+function Get-VsatPostStepCount {
+    # Counted steps after collection: one per Update-VsatProgress -Step in Invoke-VsatAnalysisPipeline
+    # and Complete-VsatRun, or the single package write of -CollectOnly.
+    param([switch]$CollectOnly, [switch]$Baseline)
+    if ($CollectOnly) { return 1 }
+    return 6 + [int][bool]$Baseline
 }
 
 function Get-VsatWorkPackageCatalog {
@@ -262,7 +270,7 @@ function Write-VsatCollectOnly {
     # -CollectOnly: evidence package, log and manifest only. No findings, no report, so the
     # easy "run, read, fix, rerun" loop is gone; the auditor replays the package later.
     param([Parameter(Mandatory)]$Evidence, [Parameter(Mandatory)][string]$OutputDir)
-    Update-VsatProgress -Phase 'writing' -Message 'Writing evidence package'
+    Update-VsatProgress -Phase 'writing' -Message 'Writing evidence package' -Step
     if (-not (Test-Path -LiteralPath $OutputDir)) { [void](New-Item -ItemType Directory -Path $OutputDir -Force) }
     [void](Protect-VsatDirectory -Path $OutputDir)
     Write-VsatLog -Source 'collect-only' -Message 'Collect-only run: writing the evidence package without findings or report'

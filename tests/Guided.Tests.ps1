@@ -102,6 +102,14 @@ Describe '-Guided wiring in Invoke-VsatMain' {
         Should -Invoke Get-VsatCliTargets -Times 0
     }
 
+    It 'refuses Hyper-V and KVM targets with the real reason, before any probe' -TestCases @(@{ k = 'HyperVServer' }, @{ k = 'KvmEvidence' }) {
+        Mock Invoke-VsatGuidedPins { throw 'must not run' }
+        Invoke-VsatMain -A @{ Guided = $true; $k = @('hv01.test'); OutputPath = $d } | Should -Be 3
+        Should -Invoke Invoke-VsatGuidedPins -Times 0
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -like '-Guided supports vCenter and NSX targets*' }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -like '*interactive console*' }
+    }
+
     It 'continues to the credential prompts without asking for addresses again' {
         Mock Invoke-VsatGuidedPins { $A.Server = @('vc01.test'); $A.NsxDeclaredAbsent = $true }
         Mock Get-VsatCliTargets { throw 'targets reached' }

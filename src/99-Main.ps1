@@ -50,11 +50,11 @@ function Disconnect-VsatAll {
 }
 
 function Invoke-VsatLiveCollection {
-    param([Parameter(Mandatory)]$Evidence, [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Targets)
+    param([Parameter(Mandatory)]$Evidence, [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Targets, [int]$PostSteps = 0)
     $vs = @($Targets | Where-Object { $_.type -in @('vcenter', 'esxi') })
     $nsx = @($Targets | Where-Object { $_.type -eq 'nsx' })
-    # 7 collectors per endpoint, see 40-CollectVSphere.ps1 / 50-CollectNsx.ps1
-    $script:VsatProgress.totalSteps = ($vs.Count * 7) + ($nsx.Count * 7)
+    # 7 collectors per endpoint, see 40-CollectVSphere.ps1 / 50-CollectNsx.ps1; PostSteps: Get-VsatPostStepCount
+    $script:VsatProgress.totalSteps = ($vs.Count * 7) + ($nsx.Count * 7) + $PostSteps
     $script:VsatProgress.step = 0
     try {
         foreach ($t in $vs) {
@@ -222,7 +222,7 @@ function Complete-VsatRun {
     param($Evidence, [string]$ProfileName, [string]$OutputDir, $BaselineEvidence, [switch]$Redact, $ReceiptCheck, [switch]$AuditPack)
     $results = Invoke-VsatAnalysisPipeline -Evidence $Evidence -ProfileName $ProfileName -BaselineEvidence $BaselineEvidence
     if ($ReceiptCheck) { $results.receiptVerification = $ReceiptCheck }
-    Update-VsatProgress -Phase 'writing' -Message 'Writing report and evidence package'
+    Update-VsatProgress -Phase 'writing' -Message 'Writing report and evidence package' -Step
     $script:VsatLastReceipt = $null
     $files = Write-VsatOutputs -Evidence $Evidence -Results $results -OutputDir $OutputDir -Redact:$Redact
     # The audit pack copies the finished package and repeats its receipt, so it is written last.
@@ -379,6 +379,7 @@ function Invoke-VsatMainBody {
         $otherPlatforms = @($A.HyperVServer) + @($A.HyperVEvidence) + @($A.KvmServer) + @($A.KvmEvidence) | Where-Object { $_ }
         $interactive = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and -not $otherPlatforms.Count
         if ($A.Guided) {
+            if ($otherPlatforms.Count) { Write-Host '-Guided supports vCenter and NSX targets. Use -Cli for Hyper-V and KVM.' -ForegroundColor Red; return 3 }
             # Addresses and certificate approval come before any credential prompt.
             $guided = Invoke-VsatGuidedPins -A $A -Scope $scope -Interactive:$interactive
             if ($null -ne $guided) { return $guided }
@@ -398,7 +399,7 @@ function Invoke-VsatMainBody {
             # remote session, launcher) .NET throws "The handle is invalid"; collection still runs.
             try { $ctrlCWas = [Console]::TreatControlCAsInput; [Console]::TreatControlCAsInput = $false }
             catch { $ctrlCWas = $null; Write-VsatLog -Level debug -Source 'console' -Message "Console Ctrl+C mode left unchanged: $($_.Exception.Message)" }
-            Invoke-VsatLiveCollection -Evidence $ev -Targets $t.targets
+            Invoke-VsatLiveCollection -Evidence $ev -Targets $t.targets -PostSteps (Get-VsatPostStepCount -CollectOnly:([bool]$A.CollectOnly) -Baseline:([bool]$baseline))
             Invoke-VsatPlatformCollection -Evidence $ev -A $A
         }
         catch {
@@ -582,13 +583,13 @@ function Invoke-VsatUi {
                             $ev = Get-VsatDemoEvidence
                             $ev.scope.nsxDeclaredAbsent = $sc.nsxDeclaredAbsent
                             Set-VsatEngagementWindow -Evidence $ev -Engagement $engagement
-                            $state.progress.totalSteps = 3
+                            $state.progress.totalSteps = 3 + (Get-VsatPostStepCount -CollectOnly:([bool]$state.collectOnly) -Baseline:([bool]$Baseline))
                             foreach ($i in 1..3) { Update-VsatProgress -Phase 'collecting' -Message "Loading synthetic lab ($i/3)" -Step; Start-Sleep -Milliseconds 300 }
                         }
                         else {
                             $ev = New-VsatEvidence -Mode live -Scope $sc
                             Set-VsatEngagementWindow -Evidence $ev -Engagement $engagement
-                            Invoke-VsatLiveCollection -Evidence $ev -Targets @($targets.Values)
+                            Invoke-VsatLiveCollection -Evidence $ev -Targets @($targets.Values) -PostSteps (Get-VsatPostStepCount -CollectOnly:([bool]$state.collectOnly) -Baseline:([bool]$Baseline))
                         }
                         if ($state.collectOnly) {
                             # Collect-only: the browser shows the receipt, never findings or the report.
