@@ -46,7 +46,7 @@ function Write-VsatLog {
     }
     if (-not $script:VsatQuiet -and $Level -ne 'debug') {
         $color = switch ($Level) { 'warn' { 'Yellow' } 'error' { 'Red' } default { 'Gray' } }
-        Write-Host ("[{0}] {1}" -f $Source, $safe) -ForegroundColor $color
+        Write-VsatConsoleLine -Text ("[{0}] {1}" -f $Source, $safe) -Color $color
     }
 }
 

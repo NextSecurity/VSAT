@@ -355,8 +355,9 @@ function Invoke-VsatRules {
         if (-not $byType.ContainsKey($a.type)) { $byType[$a.type] = [System.Collections.Generic.List[object]]::new() }
         $byType[$a.type].Add($a)
     }
-    $excluded = 0
+    $excluded = 0; $done = 0; $all = @($pack.rules).Count
     foreach ($rule in $pack.rules) {
+        $done++; Update-VsatProgress -Item $done -Items $all
         $profiles = @(Get-VsatProp $rule 'profilesEnabled' @('standard', 'strict'))
         if ($profiles -notcontains $ProfileName) { continue }
         foreach ($t in @($rule.assetType)) {
