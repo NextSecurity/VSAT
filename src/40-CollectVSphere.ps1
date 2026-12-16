@@ -168,10 +168,11 @@ function Invoke-VsatVSphereCollection {
     Invoke-VsatCollector -Evidence $Evidence -Name 'vsphere.hosts' -Endpoint $ep -Affects @('ESXI-*') -Script {
         $props = 'Name', 'Parent', 'Runtime', 'Summary.Config.Product', 'Config.LockdownMode', 'Config.AdminDisabled', 'Config.Certificate', 'Config.Network', 'Config.DateTimeInfo', 'Config.Option', 'Config.Service', 'Config.Firewall', 'Config.StorageDevice', 'Config.PciPassthruInfo', 'Capability', 'ConfigManager', 'Datastore', 'Hardware.SystemInfo', 'Hardware.PciDevice'
         $hosts = Get-View -Server $srv -ViewType HostSystem -Property $props
-        $n = 0; $total = 0; $down = 0; $broken = 0
+        $n = 0; $total = 0; $down = 0; $broken = 0; $all = @($hosts).Count
         foreach ($h in $hosts) {
             if (Test-VsatCancel) { break }
             $total++
+            Update-VsatProgress -Item $total -Items $all
             $hid = "${ep}:" + (Get-VsatMoRef $h)
             $prod = $h.Summary.Config.Product
             $a = Add-VsatAsset -Evidence $Evidence -Id $hid -Type 'host' -Name $h.Name -Endpoint $ep -Version $prod.Version -Build $prod.Build -Props ([ordered]@{
@@ -367,10 +368,11 @@ function Invoke-VsatVSphereCollection {
     Invoke-VsatCollector -Evidence $Evidence -Name 'vsphere.vms' -Endpoint $ep -Affects @('VM-*') -Script {
         $props = 'Name', 'Runtime.Host', 'Runtime.PowerState', 'Config.Uuid', 'Config.InstanceUuid', 'Config.Template', 'Config.Firmware', 'Config.BootOptions', 'Config.ExtraConfig', 'Config.Hardware.Device', 'Config.Version', 'Config.KeyId', 'Config.GuestFullName', 'Config.Flags', 'Config.MaxMksConnections', 'Guest.ToolsVersionStatus2', 'Guest.ToolsRunningStatus', 'Guest.Net', 'Snapshot', 'Datastore', 'Network', 'ResourceConfig'
         $vms = Get-View -Server $srv -ViewType VirtualMachine -Property $props
-        $n = 0
+        $n = 0; $done = 0; $all = @($vms).Count
         $now = [DateTime]::UtcNow
         foreach ($v in $vms) {
             if (Test-VsatCancel) { break }
+            $done++; Update-VsatProgress -Item $done -Items $all
             $vid = "${ep}:" + (Get-VsatMoRef $v)
             $c = $v.Config
             if ($null -eq $c) {

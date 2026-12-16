@@ -30,6 +30,7 @@ function Connect-VsatTarget {
         $msg = Protect-VsatText $_.Exception.Message
         $ep.status = 'failed'
         $ep.errors.Add($msg)
+        Complete-VsatStep -Status failed
         Write-VsatLog -Level error -Source 'session' -Message "Cannot connect to $($Target.type) $($Target.address): $msg"
     }
     return $ep
@@ -52,6 +53,7 @@ function Invoke-VsatLiveCollection {
     param([Parameter(Mandatory)]$Evidence, [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Targets)
     $vs = @($Targets | Where-Object { $_.type -in @('vcenter', 'esxi') })
     $nsx = @($Targets | Where-Object { $_.type -eq 'nsx' })
+    # 7 collectors per endpoint, see 40-CollectVSphere.ps1 / 50-CollectNsx.ps1
     $script:VsatProgress.totalSteps = ($vs.Count * 7) + ($nsx.Count * 7)
     $script:VsatProgress.step = 0
     try {
@@ -59,7 +61,7 @@ function Invoke-VsatLiveCollection {
             if (Test-VsatCancel) { break }
             $ep = Connect-VsatTarget -Evidence $Evidence -Target $t
             $s = $script:VsatSessions["$($t.type)|$($t.address)"]
-            if (-not $s -or -not $s.connected) { continue }
+            if (-not $s -or -not $s.connected) { $script:VsatProgress.step += 7; continue }
             Update-VsatProgress -Phase 'collecting'
             Invoke-VsatVSphereCollection -Evidence $Evidence -Endpoint $ep -Connection $s.session
             Set-VsatEndpointStatus -Evidence $Evidence -Endpoint $ep
@@ -68,7 +70,7 @@ function Invoke-VsatLiveCollection {
             if (Test-VsatCancel) { break }
             $ep = Connect-VsatTarget -Evidence $Evidence -Target $t
             $s = $script:VsatSessions["$($t.type)|$($t.address)"]
-            if (-not $s -or -not $s.connected) { continue }
+            if (-not $s -or -not $s.connected) { $script:VsatProgress.step += 7; continue }
             Update-VsatProgress -Phase 'collecting'
             Invoke-VsatNsxCollection -Evidence $Evidence -Endpoint $ep -Session $s.session
             Set-VsatEndpointStatus -Evidence $Evidence -Endpoint $ep
@@ -84,6 +86,7 @@ function Invoke-VsatLiveCollection {
 function Invoke-VsatPlatformCollection {
     # Hyper-V and KVM: live collection or import of offline collector output.
     param([Parameter(Mandatory)]$Evidence, [Parameter(Mandatory)][hashtable]$A)
+    $script:VsatProgress.totalSteps += @($A.HyperVServer + $A.HyperVEvidence + $A.KvmServer + $A.KvmEvidence | Where-Object { $_ }).Count
     foreach ($s in @($A.HyperVServer | Where-Object { $_ })) {
         $ep = Add-VsatEndpoint -Evidence $Evidence -Type hyperv -Address $s.ToLowerInvariant()
         Update-VsatProgress -Phase 'collecting' -Message "Collecting Hyper-V host $s"
@@ -160,6 +163,7 @@ function Write-VsatReceiptLine {
 
 function Write-VsatCollectSummary {
     param([Parameter(Mandatory)]$Evidence, [string]$OutputDir, [string[]]$Files, [string]$Receipt)
+    Stop-VsatProgressRenderer
     Write-Host ''
     Write-Host ("=" * 78)
     Write-Host ' EVIDENCE COLLECTED (collect-only: no findings are shown)' -ForegroundColor Green
@@ -167,11 +171,13 @@ function Write-VsatCollectSummary {
     Write-Host ("=" * 78)
     Write-Host ' Send only assessment.vsat.zip to your auditor. It contains sensitive infrastructure data.' -ForegroundColor Cyan
     foreach ($f in @($Files)) { Write-Host ("   {0}" -f (Join-Path $OutputDir $f)) }
+    Write-VsatTimingTable
     Write-VsatReceiptLine $Receipt
 }
 
 function Write-VsatSummary {
     param([Parameter(Mandatory)]$Results, [string]$OutputDir, [string[]]$Files, [string]$Receipt)
+    Stop-VsatProgressRenderer
     $st = $Results.status
     $color = switch ($st.overall) { 'complete' { if ($st.exitCode -eq 0) { 'Green' } else { 'Yellow' } } default { 'Red' } }
     Write-Host ''
@@ -206,6 +212,7 @@ function Write-VsatSummary {
         Write-Host ' Output (contains sensitive infrastructure data)' -ForegroundColor Cyan
         foreach ($f in @($Files)) { Write-Host ("   {0}" -f (Join-Path $OutputDir $f)) }
     }
+    Write-VsatTimingTable
     Write-VsatReceiptLine $Receipt
     Write-Host ''
 }
@@ -274,6 +281,13 @@ function Get-VsatCliTargets {
 }
 
 function Invoke-VsatMain {
+    # The finally also runs on a fatal error or Ctrl+C, so the live line never outlives the run.
+    param([hashtable]$A)
+    try { Invoke-VsatMainBody -A $A }
+    finally { Stop-VsatProgressRenderer }
+}
+
+function Invoke-VsatMainBody {
     param([hashtable]$A)
     $script:VsatArgs = $A
     $script:VsatRoot = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).ProviderPath }
@@ -328,6 +342,8 @@ function Invoke-VsatMain {
             }
             Write-VsatLog -Source 'receipt' -Message "Receipt verified: $($receiptCheck.code) matches $($receiptCheck.package)"
         }
+        # A local, so PowerCLI's own Write-Progress stays quiet for this run only.
+        if ((Start-VsatProgressRenderer) -eq 'live') { $ProgressPreference = 'SilentlyContinue' }
         $pkg = Read-VsatPackage -Path $A.Replay
         Write-VsatLog -Source 'replay' -Message "Replaying evidence from $($A.Replay) (integrity: $($pkg.integrity)); no connectivity or credentials used"
         $ev = ConvertTo-VsatLiveEvidence $pkg.evidence
@@ -345,6 +361,8 @@ function Invoke-VsatMain {
     if ($A.Demo -and $A.Cli) {
         Write-VsatLog -Source 'demo' -Message 'Running against the built-in synthetic lab (no connectivity)'
         $ev = Get-VsatDemoEvidence
+        if ((Start-VsatProgressRenderer) -eq 'live') { $ProgressPreference = 'SilentlyContinue' }
+        Update-VsatProgress -Phase collecting -Message 'Loaded synthetic lab evidence (no collection)'
         Set-VsatEngagementWindow -Evidence $ev -Engagement $engagement
         if ($A.CollectOnly) {
             $c = Write-VsatCollectOnly -Evidence $ev -OutputDir $outDir
@@ -361,6 +379,8 @@ function Invoke-VsatMain {
         $interactive = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and -not $otherPlatforms.Count
         $t = Get-VsatCliTargets -Servers $A.Server -NsxServers $A.NsxServer -Scope $scope -Credential $A.Credential -NsxCred $A.NsxCredential -Interactive:$interactive
         if ($t.declaredAbsent) { if (-not $scope) { $scope = [ordered]@{} }; $scope.nsxDeclaredAbsent = $true }
+        # Start after every prompt: a live line would overwrite Read-Host text.
+        if ((Start-VsatProgressRenderer) -eq 'live') { $ProgressPreference = 'SilentlyContinue' }
         $ev = New-VsatEvidence -Mode live -Scope $scope
         Set-VsatEngagementWindow -Evidence $ev -Engagement $engagement
         $cancelHandler = $null
@@ -499,6 +519,7 @@ function Invoke-VsatUi {
                     $state.phase = 'ready'
                 }
                 'run' {
+                    Clear-VsatRunTiming
                     $state.phase = 'running'
                     $state.progress.cancel = $false
                     $state.profile = $cmd.profile

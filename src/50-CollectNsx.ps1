@@ -188,8 +188,9 @@ function Invoke-VsatNsxCollection {
 
     Invoke-VsatCollector -Evidence $Evidence -Name 'nsx.groups' -Endpoint $ep -Affects @('NSX-DFW-*', 'NSX-EFF-*') -Script {
         $groups = Get-VsatNsxPaged -Session $Session -Path '/policy/api/v1/infra/domains/default/groups'
-        $n = 0
+        $n = 0; $done = 0; $all = @($groups.items).Count
         foreach ($g in $groups.items) {
+            $done++; Update-VsatProgress -Item $done -Items $all
             $path = [string](Get-VsatProp $g 'path'); $id = "${ep}:$path"
             $a = Add-VsatAsset -Evidence $Evidence -Id $id -Type 'nsx-group' -Name (Get-VsatProp $g 'display_name') -Endpoint $ep -Props (Add-VsatNsxModified $g ([ordered]@{ path = $path; expressionCount = @(Get-VsatProp $g 'expression' @()).Count; tags = @(Get-VsatProp $g 'tags' @() | Where-Object { $null -ne $_ } | ForEach-Object { "$(Get-VsatProp $_ 'scope')=$(Get-VsatProp $_ 'tag')" }) }))
             if (Test-VsatCancel) { break }

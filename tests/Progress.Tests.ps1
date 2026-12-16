@@ -145,3 +145,87 @@ Describe 'Renderer' {
         @(Write-VsatTimingTable 6>&1).Count | Should -Be 0
     }
 }
+
+Describe 'CLI integration' {
+    BeforeAll {
+        # Task 4 replaces this with the shell under test (Windows PowerShell 5.1 job).
+        if (-not $script:Shell) { $script:Shell = 'pwsh' }
+        $script:Base = Join-Path ([IO.Path]::GetTempPath()) ('vsat-prog-' + [guid]::NewGuid())
+        $d = Join-Path $script:Base 'demo'
+        $script:DemoOut = & $script:Shell -NoProfile -File $script:VsatScript -Demo -Cli -NoBrowser -OutputPath $d 6>&1 2>&1 | Out-String
+        $script:DemoLines = @($script:DemoOut -split "`r?`n" | Where-Object { $_.Trim() })
+    }
+    AfterAll { Remove-Item -LiteralPath $script:Base -Recurse -Force -ErrorAction SilentlyContinue }
+    BeforeEach { Initialize-VsatProgress; $script:OldQuiet = $script:VsatQuiet }
+    AfterEach { Stop-VsatProgressRenderer; $script:VsatQuiet = $script:OldQuiet }
+
+    It 'Progress output is plain when redirected' {
+        $script:DemoOut | Should -Not -Match ([char]27)
+        $script:DemoOut | Should -Not -Match "`r(?!`n)"
+    }
+    It 'prints step timings before the receipt' {
+        $t = [array]::FindIndex([string[]]$script:DemoLines, [Predicate[string]] { param($l) $l -match '^\s*Step timings$' })
+        $r = [array]::FindIndex([string[]]$script:DemoLines, [Predicate[string]] { param($l) $l -match 'Receipt: ' })
+        $t | Should -BeGreaterOrEqual 0
+        $t | Should -BeLessThan $r
+        $script:DemoLines[-1] | Should -Match 'Receipt: '
+        $script:DemoLines[$r - 1] | Should -Match '^\s+Total\s+\S+$'
+    }
+    It 'demo shows the loaded-evidence step' {
+        $script:DemoOut | Should -Match 'Loaded synthetic lab evidence \(no collection\)'
+        $script:DemoOut | Should -Match '(?m)^\s+ok\s+Evaluating rules\s+\S+$'
+    }
+    It 'renderer stops when collection throws' {
+        $script:VsatQuiet = $false
+        $pp = $ProgressPreference
+        $out = Join-Path $script:Base 'abort'
+        $cred = [pscredential]::new('u', (ConvertTo-SecureString 'x' -AsPlainText -Force))
+        Mock Get-VsatConsoleMode { 'live' }
+        Mock Invoke-VsatLiveCollection { throw 'boom' }
+        $text = Invoke-VsatMain -A @{ Cli = $true; Server = @('vc01.test'); Credential = $cred; NsxDeclaredAbsent = $true; OutputPath = $out } 6>&1 | Out-String
+        Should -Invoke Get-VsatConsoleMode -Times 1
+        $script:VsatProgress.renderer | Should -BeNullOrEmpty
+        $ProgressPreference | Should -Be $pp
+        $text | Should -Match 'Collection aborted: boom'
+    }
+    It 'renderer stops on a fatal error' {
+        $script:VsatQuiet = $false
+        $out = Join-Path $script:Base 'fatal'
+        Mock Get-VsatConsoleMode { 'live' }
+        Mock Complete-VsatRun { throw 'fatal' }
+        { Invoke-VsatMain -A @{ Demo = $true; Cli = $true; OutputPath = $out } 6>$null } | Should -Throw '*fatal*'
+        Should -Invoke Get-VsatConsoleMode -Times 1
+        $script:VsatProgress.renderer | Should -BeNullOrEmpty
+    }
+    It 'a failed connect is recorded as failed' {
+        Mock Connect-VsatVSphere { throw 'No such host is known' }
+        $cred = [pscredential]::new('u', (ConvertTo-SecureString 'x' -AsPlainText -Force))
+        $ev = New-VsatEvidence -Mode live -Scope $null
+        [void](Connect-VsatTarget -Evidence $ev -Target @{ type = 'vcenter'; address = 'nohost.test'; credential = $cred })
+        $script:VsatProgress.steps[-1].label | Should -Be 'Connecting to nohost.test'
+        $script:VsatProgress.steps[-1].status | Should -Be 'failed'
+    }
+    It 'a failed connect still counts its collector steps' {
+        Mock Connect-VsatVSphere { throw 'No such host is known' }
+        $cred = [pscredential]::new('u', (ConvertTo-SecureString 'x' -AsPlainText -Force))
+        $ev = New-VsatEvidence -Mode live -Scope $null
+        Invoke-VsatLiveCollection -Evidence $ev -Targets @(@{ type = 'vcenter'; address = 'nohost.test'; credential = $cred })
+        $script:VsatProgress.step | Should -Be 7
+        $script:VsatProgress.totalSteps | Should -Be 7
+    }
+    It 'step counter never exceeds total with Hyper-V import' {
+        $out = Join-Path $script:Base 'hyperv'
+        $fx = Join-Path $script:RepoRoot 'tests/fixtures/hyperv-collector.json'
+        [void](Invoke-VsatMain -A @{ Cli = $true; HyperVEvidence = @($fx); NsxDeclaredAbsent = $true; OutputPath = $out } 6>$null)
+        $script:VsatProgress.step | Should -BeGreaterThan 0
+        $script:VsatProgress.step | Should -BeLessOrEqual $script:VsatProgress.totalSteps
+    }
+    It 'counts rules as items while evaluating' {
+        Initialize-VsatProgress
+        $ev = Get-TestEvidence
+        [void](Invoke-VsatRules -Evidence $ev -ProfileName standard)
+        $script:VsatProgress.current.label | Should -BeNullOrEmpty -Because 'Invoke-VsatRules opens no step itself'
+        $script:VsatProgress.items | Should -Be @((Get-VsatRulePack).rules).Count
+        $script:VsatProgress.item | Should -Be $script:VsatProgress.items
+    }
+}
