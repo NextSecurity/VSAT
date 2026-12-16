@@ -515,4 +515,27 @@ code.st { background: transparent; }
 .viewer-caption { display: none; color: var(--ink-2); font-size: 15.5px; max-width: 60ch; }
 @media (max-width: 1100px) { .viewer-caption { display: block; } }
 .brand + .top-gh { margin-left: auto; }
+
+/* Run: quick start link and the "Watch a run" row */
+.run-more { margin-top: var(--s2); font-size: 15px; }
+.run-watch { margin-top: var(--s7); }
+.watch-title { font-family: var(--f-display); font-weight: 700; font-size: 40px; line-height: 1; margin-bottom: var(--s3); }
+.watch-list { grid-template-columns: 1fr; }
+.watch-list dt code { font-size: .8em; }
+.watch-list dd code { white-space: normal; }
+.rec { margin: 0; }
+.rec-toggle { min-height: 44px; }
+.terminal .rec-text { font-size: 13px; }
+/* Wrap like a terminal does, so prompts and fingerprints stay readable without sideways scrolling */
+.terminal .rec-text code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.rec-media { background: #0D1117; }
+.rec-media[hidden] { display: none; }
+.rec-media img { width: 100%; height: auto; }
+.rec-cap { border-top: 1px solid var(--cable); padding: 16px 20px; font-size: 14px; line-height: 1.55; color: var(--ink-3); }
+.rec-note { display: none; margin-top: 6px; color: var(--ink-2); }
+@media (prefers-reduced-motion: reduce) { .rec-note:not([hidden]) { display: block; } }
+@media (max-width: 640px) {
+  .watch-title { font-size: 32px; }
+  .rec-cap { padding: 14px 16px; }
+}
 .lost .display-xl { margin-top: var(--s3); }

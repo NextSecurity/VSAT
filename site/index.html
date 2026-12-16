@@ -122,7 +122,7 @@
           <button class="copy" type="button" data-copy="hero-cmd-unix-pin" aria-label="Copy the pinned Linux/macOS one-liner">Copy</button>
         </div>
       </details>
-      <p class="hero-note">Real audit: <code>./vsat.ps1</code> opens the guided UI. Credentials are prompted, never typed on the command line.</p>
+      <p class="hero-note">Real audit: <code>./vsat.ps1</code> opens the browser UI, <code>./vsat.ps1 -Guided</code> runs in the terminal. Credentials are prompted, never typed on the command line.</p>
     </div>
 
     <aside class="readout" aria-labelledby="readout-title">
@@ -368,6 +368,15 @@
       <h2 id="run-title" class="display">Built for the air gap</h2>
       <p class="sec-lede">No internet during an audit, report viewing or replay. No CDNs, web fonts, cloud accounts or telemetry. PowerCLI loads from the package's own <code>./modules</code> folder, and every output is listed in a SHA-256 manifest.</p>
 
+      <h3 class="run-sub">Quick start on a connected runner</h3>
+      <ol class="steps">
+        <li><span>Install PowerShell 7.4+ and PowerCLI: <code>Install-Module VCF.PowerCLI -Scope CurrentUser</code>.</span></li>
+        <li><span>Download <code>vsat.ps1</code> and check it against <code>SHA256SUMS.txt</code>. The one-liner at the top of this page does both.</span></li>
+        <li><span>Run <code>.\vsat.ps1 -Doctor</code>. It checks PowerShell, PowerCLI, the TLS helper and the output folder on this machine.</span></li>
+        <li><span>Run <code>.\vsat.ps1 -Guided</code> and follow the prompts.</span></li>
+      </ol>
+      <p class="run-more"><a href="https://github.com/NextSecurity/VSAT/blob/master/docs/quickstart.md">Read the full quick start</a></p>
+
       <h3 class="run-sub">Moving the offline package in</h3>
       <ol class="steps">
         <li><span>On a connected machine, verify <code>vsat.ps1</code> against <code>SHA256SUMS.txt</code>.</span></li>
@@ -384,6 +393,9 @@
       </div>
 <pre id="term-code" aria-labelledby="term-title"><code><span class="c"># Guided browser UI on 127.0.0.1</span>
 .\vsat.ps1
+
+<span class="c"># Checks certificate fingerprints, asks for credentials, runs</span>
+.\vsat.ps1 -Guided
 
 <span class="c"># Synthetic lab, no connectivity</span>
 .\vsat.ps1 -Demo
@@ -415,6 +427,52 @@
         </ul>
       </div>
     </div>
+  </div>
+
+  <div class="wrap run-grid run-watch">
+    <div>
+      <h3 class="watch-title">Watch a run</h3>
+      <dl class="sec-list watch-list">
+        <div><dt>Progress you can follow</dt><dd>On a terminal, one line redraws in place: the current collector, a bar and count for hosts, VMs, NSX groups and rules, elapsed time, an ETA once items are counted, and step N of T. Piped output, CI logs, <code>NO_COLOR</code> and <code>TERM=dumb</code> get one plain line per finished step, with no escape codes.</dd></div>
+        <div><dt>Step timings</dt><dd>Every terminal run ends with a table of steps, object counts and durations, then the total. It prints before the receipt, so the receipt stays the last line.</dd></div>
+        <div><dt>Certificates first with <code>-Guided</code></dt><dd>Asks for the vCenter and NSX addresses and shows each certificate's subject, issuer, expiry and SHA-256 fingerprint. An untrusted certificate is pinned only after you compare it with the browser and type YES. Then it asks for credentials and runs. Any other answer stops before collection, with exit code 4.</dd></div>
+        <div><dt>Domain accounts</dt><dd>vCenter takes <code>user@ad.example.com</code>, <code>DOMAIN\user</code> or <code>audit@vsphere.local</code>. NSX takes <code>user@domain</code> or a local NSX user. VSAT rewrites <code>DOMAIN\user</code> for NSX only when DOMAIN is your own Windows session's domain and Windows knows its DNS name. A rejected NSX login names the accepted formats and the Auditor role.</dd></div>
+      </dl>
+      <p class="fine">Also fixed in 2.8.0: a crash when no console input handle exists, the summary after an aborted run, server addresses pasted as <code>https://</code> URLs, and TLS 1.2 on Windows PowerShell. <a href="https://github.com/NextSecurity/VSAT/blob/master/CHANGELOG.md">Read the changelog</a>.</p>
+    </div>
+
+    <figure class="terminal rec" data-rec="assets/vsat-run.gif" data-alt="Terminal recording of VSAT collecting from a simulated vCenter and NSX lab: live progress per collector, then step timings">
+      <div class="term-bar">
+        <p id="rec-title" class="term-title">Simulated lab data (govmomi vcsim + mock NSX)</p>
+        <button class="copy rec-toggle" type="button" data-rec-toggle hidden>Play recording (simulated lab)</button>
+      </div>
+<pre class="rec-text" data-rec-text aria-labelledby="rec-title"><code>vCenter or ESXi address (host, IP, host:port or https://host): https://127.0.0.1:18989/
+NSX is a mandatory audit domain.
+NSX Manager address (Enter = unknown, 'none' = NSX is not deployed in this scope): 127.0.0.1:18443
+127.0.0.1:18989: certificate NOT trusted by this machine (RemoteCertificateChainErrors)
+  Subject: O=Acme Co
+  Issuer:  O=Acme Co
+  Expires: 2084-01-29T16:00:00Z
+  SHA-256: 4C:3D:58:C2:80:EA:08:A0:67:53:79:A8:D5:3B:7C:77:6A:8A:40:EE:D1:80:4E:17:26:39:5B:D7:07:23:D4:D8
+127.0.0.1:18443: certificate NOT trusted by this machine (RemoteCertificateNameMismatch, RemoteCertificateChainErrors)
+  Subject: CN=127.0.0.1
+  Issuer:  CN=127.0.0.1
+  Expires: 2026-12-18T13:20:10Z
+  SHA-256: AC:06:55:F1:22:3C:00:75:BA:61:B7:8C:AA:E6:1B:5B:78:EA:1A:39:CF:45:39:F9:B6:94:4E:95:E3:DB:7F:9B
+Open each address above in a browser, view its certificate and compare the SHA-256 fingerprint.
+Type YES if these fingerprints match what the vCenter/NSX web UI shows: YES
+<span class="c">[credential prompts cut]</span>
+[tls] Using operator-approved certificate pin for 127.0.0.1:18989 (session scope only).
+[session] Connected to vcenter 127.0.0.1:18989
+[session] Connected to nsx 127.0.0.1:18443
+<span class="c">[summary cut]</span>
+ Receipt: VSAT-DZ3D-B3J2-WNA2-PE6B   (read this code to your auditor)</code></pre>
+      <div class="rec-media" data-rec-media hidden></div>
+      <figcaption class="rec-cap">
+        Simulated lab: govmomi vcsim and a mock NSX Manager on 127.0.0.1, no real infrastructure. Text from a <code>-Guided</code> run of VSAT __VSAT_VERSION__ against that lab, with the credential prompts and the summary cut. The simulator has no esxcli or full NSX scope, so the run ends INCOMPLETE by design.
+        <span class="rec-note" data-rec-note hidden>The recording is animated.</span>
+      </figcaption>
+    </figure>
   </div>
 </section>
 
@@ -456,6 +514,7 @@
   <div class="wrap">
     <h2 id="docs-title" class="display">Read before you run</h2>
     <ul class="doc-list">
+      <li><a href="https://github.com/NextSecurity/VSAT/blob/master/docs/quickstart.md"><strong>Quick start</strong><span>From download to a first guided run</span></a></li>
       <li><a href="https://github.com/NextSecurity/VSAT/blob/master/docs/usage.md"><strong>Usage</strong><span>Parameters, scope file, exit codes, outputs</span></a></li>
       <li><a href="https://github.com/NextSecurity/VSAT/blob/master/docs/security-review.md"><strong>Security review</strong><span>For the team that approves vsat.ps1</span></a></li>
       <li><a href="https://github.com/NextSecurity/VSAT/blob/master/docs/offline-package.md"><strong>Offline package</strong><span>Connected-side builder and hashes</span></a></li>
