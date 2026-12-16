@@ -6,6 +6,15 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-16
+
+Fixes a crash when no console input handle is available and a misleading summary after an aborted run. The supported runner is still PowerShell 7.4+.
+
+### Fixed
+
+- `-Cli` live collection no longer aborts with `Exception setting "TreatControlCAsInput": "The handle is invalid."` when there is no console input handle (redirected input, ISE, remote session, some launchers). VSAT now logs the condition at debug level, keeps collecting, and puts the Ctrl+C mode back as it found it.
+- When a live run aborts, the summary now lists each endpoint you supplied with the abort reason. Before, it said `No endpoints were supplied`, because endpoints were only registered while connecting.
+
 ## [2.7.0] - 2026-09-27
 
 Adds the **Audit pack**: one control matrix across frameworks, with sign-offs and exceptions, ready to hand to an auditor.
@@ -217,7 +226,8 @@ These 1.x defects are covered by regression fixtures:
 - First release: the VMware vSphere security audit script `vsat.ps1`. It had PowerCLI-based `Ensure-*` checks derived from CIS VMware ESXi benchmark controls, console output and `vsat.log`.
 - The static ESXi patch list `vmware/patches.json`.
 
-[Unreleased]: https://github.com/NextSecurity/VSAT/compare/v2.7.0...HEAD
+[Unreleased]: https://github.com/NextSecurity/VSAT/compare/v2.8.0...HEAD
+[2.8.0]: https://github.com/NextSecurity/VSAT/releases/tag/v2.8.0
 [2.7.0]: https://github.com/NextSecurity/VSAT/releases/tag/v2.7.0
 [2.6.0]: https://github.com/NextSecurity/VSAT/releases/tag/v2.6.0
 [2.5.0]: https://github.com/NextSecurity/VSAT/releases/tag/v2.5.0
