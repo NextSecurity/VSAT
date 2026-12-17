@@ -90,7 +90,7 @@ $frameworks = [System.Collections.Generic.List[object]]::new()
 $hasCis = @($imported | Where-Object { ([string]$_.framework.id).StartsWith('cis-') }).Count -gt 0
 foreach ($fw in $base.frameworks) {
     if ($fw.id -eq 'cis-benchmarks' -and $hasCis) { continue }   # a licensed import replaces the placeholder
-    if ($fw.id -eq 'mitre-attack-mitigations') { $fw.edition = "Enterprise ATT&CK v$($attack.source.attack.version); ATLAS $($attack.source.atlas.version)" }
+    if ($fw.id -eq 'mitre-attack-mitigations') { $fw.edition = "Enterprise ATT&CK v$($attack.source.enterprise.version); ATLAS $($attack.source.atlas.version)" }
     $frameworks.Add($fw)
 }
 foreach ($doc in $imported) {
@@ -122,7 +122,7 @@ foreach ($r in $rules) {
     $mit = if ($r.Contains('attack') -and $r.attack -is [System.Collections.IDictionary]) { [string]$r.attack.mitigation } else { '' }
     if ($mit) {
         if (-not $attack.mitigations.Contains($mit)) { throw "Rule $($r.id) names mitigation $mit, which is not in the pinned ATT&CK catalog." }
-        $mappings.Add([ordered]@{ ruleId = $r.id; framework = 'mitre-attack-mitigations'; control = $mit; relation = 'supports'; status = [string]$r.attack.status; basis = 'rule attack.mitigation'; sourceRef = "rules attack.mitigation; ATT&CK v$($attack.source.attack.version)" })
+        $mappings.Add([ordered]@{ ruleId = $r.id; framework = 'mitre-attack-mitigations'; control = $mit; relation = 'supports'; status = [string]$r.attack.status; basis = 'rule attack.mitigation'; sourceRef = "rules attack.mitigation; ATT&CK v$($attack.source.enterprise.version)" })
     }
 }
 $ruleIds = @{}; foreach ($r in $rules) { $ruleIds[$r.id] = $true }

@@ -64,16 +64,18 @@ function ConvertFrom-VsatJson {
 }
 
 function ConvertTo-VsatHashtable {
+    # Scalar leaves (null, string, number, bool; not DateTime) are copied inline: they come back unchanged
+    # from the recursive call anyway, and one call per leaf made the ATT&CK catalog load several seconds slower.
     param([AllowNull()]$InputObject)
     if ($null -eq $InputObject) { return $null }
     if ($InputObject -is [System.Collections.IDictionary]) {
         $h = [ordered]@{}
-        foreach ($k in $InputObject.Keys) { $h[[string]$k] = ConvertTo-VsatHashtable $InputObject[$k] }
+        foreach ($k in $InputObject.Keys) { $v = $InputObject[$k]; $h[[string]$k] = if ($null -eq $v -or $v -is [string] -or ($v -is [ValueType] -and $v -isnot [datetime])) { $v } else { ConvertTo-VsatHashtable $v } }
         return $h
     }
     if ($InputObject -is [System.Management.Automation.PSCustomObject]) {
         $h = [ordered]@{}
-        foreach ($p in $InputObject.PSObject.Properties) { $h[$p.Name] = ConvertTo-VsatHashtable $p.Value }
+        foreach ($p in $InputObject.PSObject.Properties) { $v = $p.Value; $h[$p.Name] = if ($null -eq $v -or $v -is [string] -or ($v -is [ValueType] -and $v -isnot [datetime])) { $v } else { ConvertTo-VsatHashtable $v } }
         return $h
     }
     if ($InputObject -is [string]) { return $InputObject }
@@ -81,7 +83,7 @@ function ConvertTo-VsatHashtable {
     if ($InputObject -is [datetime]) { return $InputObject.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }
     if ($InputObject -is [System.Collections.IEnumerable]) {
         $list = [System.Collections.Generic.List[object]]::new()
-        foreach ($i in $InputObject) { $list.Add((ConvertTo-VsatHashtable $i)) }
+        foreach ($i in $InputObject) { if ($null -eq $i -or $i -is [string] -or ($i -is [ValueType] -and $i -isnot [datetime])) { $list.Add($i) } else { $list.Add((ConvertTo-VsatHashtable $i)) } }
         return , $list.ToArray()
     }
     return $InputObject

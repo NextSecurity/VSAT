@@ -15,11 +15,16 @@
     ]
   },
   "attack": {
-    "notes": "Maintainer-side inputs for build/Import-AttackCatalog.ps1, which generates data/attack/attack-catalog.json. Never downloaded at runtime. Latest releases as of 2026-09-24.",
-    "attack": {
-      "version": "19.2",
-      "url": "https://github.com/mitre-attack/attack-stix-data/releases/download/v19.2/enterprise-attack.json",
-      "sha256": "dc1639caa5501d720e280cf1cbd8fbe009884a0c9b3e6e9ed9d0c25166c3d8f4"
+    "notes": "Maintainer-side inputs for build/Import-AttackCatalog.ps1, which generates data/attack/attack-catalog.json. Never downloaded at runtime. ATT&CK 20.1 (Enterprise and ICS) was the latest release on 2026-12-17; ATLAS as of 2026-09-24.",
+    "enterprise": {
+      "version": "20.1",
+      "url": "https://github.com/mitre-attack/attack-stix-data/releases/download/v20.1/enterprise-attack.json",
+      "sha256": "539a843a7b53ed9749740b2123dddae3726b1a4831841c32aca740b011b910b5"
+    },
+    "ics": {
+      "version": "20.1",
+      "url": "https://github.com/mitre-attack/attack-stix-data/releases/download/v20.1/ics-attack.json",
+      "sha256": "3f6448369f9135ade84ff6437479441530d0b262f910dca991879a7146b524ff"
     },
     "atlas": {
       "version": "2026.09",

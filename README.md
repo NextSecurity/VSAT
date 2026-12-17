@@ -268,4 +268,4 @@ The 1.x script is preserved at [`legacy/vsat-1.x.ps1`](legacy/vsat-1.x.ps1).
 
 ## License
 
-[MIT](LICENSE). The VSAT license does not grant any rights to third-party benchmark content. VMware, vSphere, vCenter, ESXi and NSX are trademarks of Broadcom Inc. or its subsidiaries. CIS and CIS Benchmarks are trademarks of the Center for Internet Security. They are used here only to describe compatibility.
+[MIT](LICENSE). The VSAT license does not grant any rights to third-party benchmark content. VMware, vSphere, vCenter, ESXi and NSX are trademarks of Broadcom Inc. or its subsidiaries. CIS and CIS Benchmarks are trademarks of the Center for Internet Security. They are used here only to describe compatibility. MITRE ATT&CK and ATLAS are trademarks of The MITRE Corporation. The embedded ATT&CK Enterprise and ICS catalog and the ATLAS IDs are (c) The MITRE Corporation, used under the ATT&CK Terms of Use; VSAT ships their IDs, names, links and relationships, not their descriptions.
