@@ -638,3 +638,10 @@ code.st { background: transparent; }
 .v3-col h3 { font-family: var(--f-display); font-weight: 700; font-size: 34px; line-height: 1; margin-bottom: var(--s2); }
 .v3-col p { color: var(--ink-2); }
 @media (max-width: 860px) { .v3-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* Run pipeline diagram: a light panel on the dark page, scrollable sideways on narrow screens */
+.flow { margin-top: var(--s7); margin-bottom: 0; }
+.flow-frame { overflow-x: auto; border: 1px solid var(--cable-2); border-radius: var(--r-md); background: #F5F7F9; }
+.flow-frame img { width: 100%; min-width: 760px; height: auto; }
+.flow-cap { margin-top: var(--s2); font-size: 14px; color: var(--ink-3); }
+@media (min-width: 861px) { .flow-cap { display: none; } }

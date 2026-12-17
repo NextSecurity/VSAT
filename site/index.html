@@ -467,6 +467,14 @@
     </div>
   </div>
 
+  <figure class="wrap flow">
+    <h3 id="flow-title" class="watch-title">How a run moves data</h3>
+    <div class="flow-frame" role="region" aria-labelledby="flow-title" tabindex="0">
+      <img src="assets/vsat-run-dataflow.svg" width="1068" height="740" loading="lazy" decoding="async" alt="Pipeline of one VSAT run in five stages. Endpoints: vCenter and ESXi through PowerCLI read cmdlets, NSX Manager through REST with a GET allowlist, Hyper-V through remoting or offline, KVM/libvirt over SSH with a pinned host key, or -Replay of a saved .vsat.zip. Evidence: everything lands in evidence.json, next to a dated advisories.json snapshot. Rules: the rule engine evaluates 201 rules into 6 result states. Analysis: findings feed the security graph for paths and blast radius, and work packages grouped by action and team. Outputs: results.json renders report.html, the evidence package is assessment.vsat.zip, and the receipt code read to the auditor proves the package.">
+    </div>
+    <figcaption class="flow-cap">Endpoints, evidence, rules, analysis, outputs, receipt. On a narrow screen, scroll the diagram sideways.</figcaption>
+  </figure>
+
   <div class="wrap run-grid run-watch">
     <div>
       <h3 class="watch-title">Watch a run</h3>
