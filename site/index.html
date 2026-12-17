@@ -163,6 +163,44 @@
   </figure>
 </section>
 
+<section id="path" class="path" aria-labelledby="path-title">
+  <div class="path-pin">
+    <div class="wrap path-in">
+      <div class="path-head">
+        <p class="path-label">Attack path AP-001, from the demo report</p>
+        <h2 id="path-title" class="display">From web01 to db01 in five&nbsp;hops.</h2>
+        <p class="path-lede">VSAT infers each path from segments, gateways and firewall rules, then explains it hop by hop and names the rule that lets the traffic through.</p>
+      </div>
+      <ol class="hops">
+        <li class="hop"><span class="hop-n">1</span><span class="hop-name">web01</span><span class="hop-meta">VM, via source</span></li>
+        <li class="hop"><span class="hop-n">2</span><span class="hop-name">seg-web</span><span class="hop-meta">NSX segment, via connects</span></li>
+        <li class="hop"><span class="hop-n">3</span><span class="hop-name">t1-prod</span><span class="hop-meta">Tier-1 GW, via routes</span></li>
+        <li class="hop"><span class="hop-n">4</span><span class="hop-name">seg-db</span><span class="hop-meta">NSX segment, via routes</span></li>
+        <li class="hop"><span class="hop-n">5</span><span class="hop-name">db01</span><span class="hop-meta">VM, via connects</span></li>
+      </ol>
+      <div class="path-rule">
+        <p class="rule-line"><span class="rule-k">Matched DFW rule</span> <code>temp-any-any</code> <span class="st st-fail">ALLOW</span></p>
+        <p class="rule-why">matches (sources ANY -&gt; destinations ANY); services ANY</p>
+        <p class="rule-note">Prerequisite: the attacker controls web01, or a workload in the same segment or zone. Configuration-inferred, not proof of reachability or exploitability; guest OS firewalls and upstream physical ACLs are not assessed. <a href="demo/report.html">Open the demo report</a></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="v3" class="section v3" aria-labelledby="v3-title" hidden>
+  <!-- V3-CONTENT -->
+  <div class="wrap">
+    <div class="sec-head">
+      <h2 id="v3-title" class="display">Section title</h2>
+      <p class="sec-lede">Reserved for v3 content.</p>
+    </div>
+    <div class="v3-grid">
+      <article class="v3-col"><h3>Column one</h3><p>Reserved for v3 content.</p></article>
+      <article class="v3-col"><h3>Column two</h3><p>Reserved for v3 content.</p></article>
+    </div>
+  </div>
+</section>
+
 <section id="who" class="section" aria-labelledby="who-title">
   <div class="wrap">
     <div class="sec-head">
