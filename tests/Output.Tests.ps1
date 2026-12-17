@@ -146,6 +146,25 @@ Describe 'v3 seams' {
         $r.status.exitCode | Should -Be $script:Res.status.exitCode
         @($r.findings).Count | Should -Be @($script:Res.findings).Count
     }
+    It 'calls the mode hooks in order and stops on an exit code' {
+        $seen = [System.Collections.Generic.List[string]]::new()
+        $script:VsatModeHandlers['Scenario'] = @{
+            validate = { param($A) $seen.Add('validate') }.GetNewClosure()
+            beforeAnalysis = { param($A, $Evidence) $seen.Add("before:$(@($Evidence.assets).Count -gt 0)") }.GetNewClosure()
+            afterPackage = { param($A, $OutputDir, $Results) $seen.Add("after:$(Test-Path (Join-Path $OutputDir 'assessment.vsat.zip')):$($Results.status.exitCode)") }.GetNewClosure()
+        }
+        $script:VsatModeHandlers['VerifyEvidence'] = @{ validate = { param($A) }; beforeReplay = { param($A, $OutputDir) 2 } }
+        $key = Join-Path $script:Out 'scenario.json'; [IO.File]::WriteAllText($key, '{}')
+        try {
+            $demo = @(Invoke-VsatMain -A @{ Demo = $true; Cli = $true; Scenario = $key; NoBrowser = $true; OutputPath = (Join-Path $script:Out 'hooks') } 6>$null)
+            $ver = @(Invoke-VsatMain -A @{ VerifyEvidence = (Join-Path $PSScriptRoot 'fixtures/compat-2.8/assessment.vsat.zip'); Cli = $true; NoBrowser = $true; OutputPath = (Join-Path $script:Out 'hooks-v') } 6>$null)
+        }
+        finally { $script:VsatModeHandlers.Remove('Scenario'); $script:VsatModeHandlers.Remove('VerifyEvidence') }
+        @($demo | Where-Object { $_ -is [int] })[-1] | Should -Be 1
+        @($seen) | Should -Be @('validate', 'before:True', 'after:True:1')
+        @($ver | Where-Object { $_ -is [int] })[-1] | Should -Be 2
+        Join-Path $script:Out 'hooks-v/results.json' | Should -Not -Exist
+    }
     It 'report script exposes the VsatViews hook' {
         $js = Get-VsatEmbeddedText 'assets/report/report.js'
         $js | Should -Match 'window\.VsatViews = '
