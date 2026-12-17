@@ -2221,6 +2221,36 @@
   };
 
   // =====================================================================
+  // v3 view hook. Build appends assets/report/views/*.js after this file; each calls
+  // VsatViews.register(pageId, label, render) and gets a tab and a section before Exports.
+  // render(sectionEl, data) runs on the first visit, like the built-in pages.
+  // =====================================================================
+  window.VsatViews = {
+    register: function (pageId, label, render) {
+      const id = String(pageId);
+      if (!/^[a-z][a-z0-9-]*$/.test(id) || PAGES.indexOf(id) >= 0 || typeof render !== 'function') throw new Error('Invalid report view: ' + id);
+      PAGES.splice(PAGES.indexOf('exports'), 0, id);
+      renderers[id] = function (el) { render(el, D); };
+      const tab = document.createElement('a');
+      tab.href = '#' + id;
+      tab.setAttribute('data-page', id);
+      tab.textContent = String(label);
+      const tabs = document.getElementById('tabs');
+      tabs.insertBefore(tab, tabs.querySelector('a[data-page="exports"]'));
+      const sec = document.createElement('section');
+      sec.id = 'page-' + id;
+      sec.className = 'page';
+      sec.setAttribute('data-page', id);
+      sec.setAttribute('aria-label', String(label));
+      sec.hidden = true;
+      const main = document.getElementById('main');
+      main.insertBefore(sec, document.getElementById('page-exports'));
+      // The first route() ran before any view registered; show this view if the link names it.
+      if (location.hash.replace(/^#/, '').split('/')[0] === id) route();
+    }
+  };
+
+  // =====================================================================
   // Boot
   // =====================================================================
   route();

@@ -1,6 +1,18 @@
 #region Model
 
-$script:VsatSchemaVersion = '2.3'
+$script:VsatSchemaVersion = '3.0'
+
+# v3 extension seams. Modules register here at load time (this file loads before them); the
+# pipeline, Write-VsatOutputs, Write-VsatSummary and Invoke-VsatMainBody call what is registered.
+# Analyzers: @{ name; order; run = { param($Evidence, $Results, $Eval, $Graph, $Blast) } }
+$script:VsatAnalyzers = [System.Collections.Generic.List[object]]::new()
+# Output files: @{ name = 'file.json'; order; write = { param($Evidence, $Results) <string> } }
+$script:VsatOutputWriters = [System.Collections.Generic.List[object]]::new()
+# Summary lines printed before the receipt line: { param($Results) }
+$script:VsatSummaryLines = [System.Collections.Generic.List[object]]::new()
+# CLI modes, keyed by parameter name: @{ validate = { param($A) }; beforeReplay = { param($A, $OutputDir) }?;
+# beforeAnalysis = { param($A, $Evidence) }?; afterPackage = { param($A, $OutputDir, $Results) }? }
+$script:VsatModeHandlers = @{}
 
 function New-VsatEvidence {
     param([ValidateSet('live', 'fixture', 'replay', 'demo')][string]$Mode = 'live', $Scope)
@@ -197,7 +209,7 @@ function Add-VsatRelationship {
         [Parameter(Mandatory)]$Evidence,
         [Parameter(Mandatory)][string]$Source,
         [Parameter(Mandatory)][string]$Target,
-        [Parameter(Mandatory)][ValidateSet('contains', 'runs-on', 'connects', 'uplink', 'neighbor', 'member-of', 'enforces', 'applies-to', 'routes', 'depends', 'manages', 'stores')][string]$Type,
+        [Parameter(Mandatory)][ValidateSet('contains', 'runs-on', 'connects', 'uplink', 'neighbor', 'member-of', 'enforces', 'applies-to', 'routes', 'depends', 'manages', 'stores', 'feeds-power', 'cools', 'backed-up-by', 'authorized-for', 'observed-flow')][string]$Type,
         [string]$Provenance = 'vsat',
         [ValidateSet('observed', 'inferred')][string]$Confidence = 'observed',
         [System.Collections.IDictionary]$Props

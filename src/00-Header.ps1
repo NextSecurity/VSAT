@@ -81,6 +81,19 @@
     Also write audit-pack/: the control matrix (NIST SP 800-53, DISA STIG, ATT&CK mitigations,
     IEC 62443-3-3) as CSV and offline HTML, the sign-off and exception registers, a copy of the
     evidence package and a manifest with hashes and the receipt code. Works with -Demo and -Replay.
+.PARAMETER ImportEvidence
+    Folder with import.json and the inventory exports it lists (facility, network, identity,
+    backup). Files are read offline; a rejected file is reported and makes the run exit 2.
+.PARAMETER Scenario
+    Scenario file for the offline what-if model. Results are labeled simulated.
+.PARAMETER Plan
+    Plan file from an earlier run: item status is checked against this run's evidence.
+.PARAMETER VerifyEvidence
+    Check an assessment.vsat.zip and its detached signature, then replay it. Runs alone.
+.PARAMETER SignEvidence
+    Sign the evidence package with this SSH key (ssh-keygen -Y). The key stays with you.
+.PARAMETER TrustedSigners
+    OpenSSH allowed_signers file for -VerifyEvidence and signed attestations in -ImportEvidence.
 
 .EXAMPLE
     .\vsat.ps1
@@ -138,6 +151,12 @@ param(
     [switch]$CollectOnly,
     [string]$Receipt,
     [switch]$AuditPack,
+    [string]$ImportEvidence,
+    [string]$Scenario,
+    [string]$Plan,
+    [string]$VerifyEvidence,
+    [string]$SignEvidence,
+    [string]$TrustedSigners,
     [Parameter(DontShow)]
     [switch]$LibraryMode
 )

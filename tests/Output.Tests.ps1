@@ -95,6 +95,112 @@ Describe 'Evidence package import safety' {
         $zip = [IO.Compression.ZipFile]::Open($z, 'Create'); $e = $zip.CreateEntry('evidence.json'); $s = $e.Open(); $b = [Text.Encoding]::UTF8.GetBytes('{"schemaVersion":"1.0"}'); $s.Write($b, 0, $b.Length); $s.Dispose(); $zip.Dispose()
         { Read-VsatPackage -Path $z } | Should -Throw '*schema*'
     }
+    It 'rejects a package with duplicate entry names' {
+        # Without the check the second evidence.json silently wins.
+        $z = Join-Path $script:Out 'dup.zip'
+        $zip = [IO.Compression.ZipFile]::Open($z, 'Create')
+        foreach ($v in '2.3', '3.0') { $e = $zip.CreateEntry('evidence.json'); $s = $e.Open(); $b = [Text.Encoding]::UTF8.GetBytes('{"schemaVersion":"' + $v + '","assets":[]}'); $s.Write($b, 0, $b.Length); $s.Dispose() }
+        $zip.Dispose()
+        { Read-VsatPackage -Path $z } | Should -Throw '*duplicate entry*'
+    }
+    It 'accepts schema 3.x and 2.x, rejects 4.0' {
+        foreach ($v in '2.3', '3.0', '3.7', '4.0') {
+            $z = Join-Path $script:Out "schema-$v.zip"
+            $zip = [IO.Compression.ZipFile]::Open($z, 'Create'); $e = $zip.CreateEntry('evidence.json'); $s = $e.Open(); $b = [Text.Encoding]::UTF8.GetBytes('{"schemaVersion":"' + $v + '","assets":[]}'); $s.Write($b, 0, $b.Length); $s.Dispose(); $zip.Dispose()
+            if ($v -eq '4.0') { { Read-VsatPackage -Path $z } | Should -Throw '*schema*' }
+            else {
+                $p = Read-VsatPackage -Path $z
+                [string]$p.evidence.schemaVersion | Should -Be $v
+                @($p.entries) | Should -Be @('evidence.json')
+            }
+        }
+    }
+    It 'writes evidence schema 3.0' {
+        # New evidence and every results.json carry 3.0. Replayed and demo evidence keep the schema they
+        # were collected under (the demo fixture moves to 3.0 when it is regenerated).
+        (New-VsatEvidence -Mode live).schemaVersion | Should -Be '3.0'
+        (Get-Content -Raw (Join-Path $script:Out 'results.json') | ConvertFrom-Json).schemaVersion | Should -Be '3.0'
+    }
+}
+
+Describe 'v3 seams' {
+    It 'writes registered output files before the manifest and the zip' {
+        $out = Join-Path $script:Out 'writer'
+        $script:VsatOutputWriters.Add(@{ name = 'v3-test.json'; order = 50; write = { param($Evidence, $Results) '{"rules":' + @($Results.rules).Count + '}' } })
+        try { $files = Write-VsatOutputs -Evidence $script:Ev -Results $script:Res -OutputDir $out }
+        finally { $script:VsatOutputWriters.RemoveAt($script:VsatOutputWriters.Count - 1) }
+        $files | Should -Contain 'v3-test.json'
+        (Get-Content -Raw (Join-Path $out 'v3-test.json') | ConvertFrom-Json).rules | Should -Be @($script:Res.rules).Count
+        (Get-Content -Raw (Join-Path $out 'manifest.json') | ConvertFrom-Json).files.name | Should -Contain 'v3-test.json'
+        (Read-VsatPackage -Path (Join-Path $out 'assessment.vsat.zip')).entries | Should -Contain 'v3-test.json'
+    }
+    It 'runs registered analyzers in order and survives one that throws' {
+        $script:VsatAnalyzers.Add(@{ name = 'seam-b'; order = 20; run = { param($Evidence, $Results) throw "seam-a ran first: $($Results.analysis.Contains('seam-a'))" } })
+        $script:VsatAnalyzers.Add(@{ name = 'seam-a'; order = 10; run = { param($Evidence, $Results, $Eval, $Graph, $Blast) $Results.analysis['seam-a'] = [ordered]@{ edges = @($Graph.edges).Count -gt 0; paths = $null -ne $Blast } } })
+        try { $r = Get-TestResults }
+        finally { $script:VsatAnalyzers.RemoveAt($script:VsatAnalyzers.Count - 1); $script:VsatAnalyzers.RemoveAt($script:VsatAnalyzers.Count - 1) }
+        $r.analysis['seam-a'].edges | Should -BeTrue
+        $r.analysis['seam-a'].paths | Should -BeTrue
+        $r.analysis['seam-b'].status | Should -Be 'error'
+        $r.analysis['seam-b'].error | Should -Match 'seam-a ran first: True'
+        $r.status.exitCode | Should -Be $script:Res.status.exitCode
+        @($r.findings).Count | Should -Be @($script:Res.findings).Count
+    }
+    It 'report script exposes the VsatViews hook' {
+        $js = Get-VsatEmbeddedText 'assets/report/report.js'
+        $js | Should -Match 'window\.VsatViews = '
+        $js | Should -Match 'register: function \(pageId, label, render\)'
+    }
+}
+
+Describe 'v3 CLI contract' {
+    BeforeAll {
+        $script:Cli = Join-Path $script:Out 'cli'
+        $script:DemoText = @(& $script:Shell -NoProfile -File $script:VsatScript -Demo -Cli -NoBrowser -OutputPath (Join-Path $script:Cli 'demo') 2>&1 | ForEach-Object { [string]$_ })
+        $script:DemoExit = $LASTEXITCODE
+        $script:Key = Join-Path $script:Out 'key'
+        [IO.File]::WriteAllText($script:Key, 'not a key')
+        function Invoke-CliRun([string[]]$CliArgs) {
+            $t = @(& $script:Shell -NoProfile -File $script:VsatScript @CliArgs 2>&1 | ForEach-Object { [string]$_ }) -join "`n"
+            return @{ exit = $LASTEXITCODE; text = $t }
+        }
+    }
+    It 'keeps the receipt as the last CLI line' {
+        $script:DemoExit | Should -Be 1
+        @($script:DemoText | Where-Object { $_.Trim() })[-1] | Should -Match '^ Receipt: [0-9A-Z-]+'
+    }
+    It 'refuses -SignEvidence and -TrustedSigners without a mode that uses them' {
+        $r = Invoke-CliRun @('-SignEvidence', $script:Key, '-NoBrowser', '-OutputPath', (Join-Path $script:Cli 'sign'))
+        $r.exit | Should -Be 3
+        $r.text | Should -Match '-SignEvidence'
+        $r = Invoke-CliRun @('-Demo', '-Cli', '-TrustedSigners', $script:Key, '-NoBrowser', '-OutputPath', (Join-Path $script:Cli 'trust'))
+        $r.exit | Should -Be 3
+        $r.text | Should -Match '-TrustedSigners'
+        Join-Path $script:Cli 'trust/assessment.vsat.zip' | Should -Not -Exist
+    }
+    It 'refuses -ImportEvidence with -Replay' {
+        $r = Invoke-CliRun @('-Replay', (Join-Path $PSScriptRoot 'fixtures/compat-2.8/assessment.vsat.zip'), '-ImportEvidence', $script:Out, '-Cli', '-NoBrowser', '-OutputPath', (Join-Path $script:Cli 'imp'))
+        $r.exit | Should -Be 3
+        $r.text | Should -Match '-ImportEvidence'
+        Join-Path $script:Cli 'imp/results.json' | Should -Not -Exist
+    }
+    It 'refuses -VerifyEvidence with another mode and a missing path' {
+        $r = Invoke-CliRun @('-VerifyEvidence', (Join-Path $PSScriptRoot 'fixtures/compat-2.8/assessment.vsat.zip'), '-Demo', '-Cli', '-NoBrowser', '-OutputPath', (Join-Path $script:Cli 'ver'))
+        $r.exit | Should -Be 3
+        $r = Invoke-CliRun @('-Demo', '-Cli', '-Scenario', (Join-Path $script:Out 'missing.json'), '-NoBrowser', '-OutputPath', (Join-Path $script:Cli 'scn'))
+        $r.exit | Should -Be 3
+        $r.text | Should -Match 'not found'
+    }
+    It 'reports a feature that is not in this build with exit 3 before any output' {
+        $out = Join-Path $script:Cli 'stub'
+        $saved = $script:VsatModeHandlers['Scenario']
+        $script:VsatModeHandlers.Remove('Scenario')
+        try { $all = @(Invoke-VsatMain -A @{ Demo = $true; Cli = $true; Scenario = $script:Key; NoBrowser = $true; OutputPath = $out } 6>&1) }
+        finally { if ($saved) { $script:VsatModeHandlers['Scenario'] = $saved } }
+        @($all | Where-Object { $_ -is [int] })[-1] | Should -Be 3
+        ($all | Out-String) | Should -Match 'not available in this build'
+        Join-Path $out 'results.json' | Should -Not -Exist
+    }
 }
 
 Describe 'Replay and drift' {

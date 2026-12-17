@@ -213,6 +213,9 @@ function Write-VsatSummary {
         foreach ($f in @($Files)) { Write-Host ("   {0}" -f (Join-Path $OutputDir $f)) }
     }
     Write-VsatTimingTable
+    foreach ($line in @($script:VsatSummaryLines)) {
+        try { & $line $Results } catch { Write-VsatLog -Level warn -Source 'summary' -Message "Summary line failed: $(Protect-VsatText $_.Exception.Message)" }
+    }
     Write-VsatReceiptLine $Receipt
     Write-Host ''
 }
@@ -228,6 +231,48 @@ function Complete-VsatRun {
     # The audit pack copies the finished package and repeats its receipt, so it is written last.
     if ($AuditPack) { $files = @($files) + @(Write-VsatAuditPack -Results $results -OutputDir $OutputDir) }
     return @{ results = $results; files = $files; receipt = $script:VsatLastReceipt }
+}
+
+# v3 CLI modes, in the order their hooks run. -TrustedSigners is an input of VerifyEvidence/ImportEvidence.
+$script:VsatV3Params = @('VerifyEvidence', 'ImportEvidence', 'Scenario', 'Plan', 'SignEvidence')
+
+function Test-VsatV3Arguments {
+    # Returns an error message, or $null when the v3 options may run. Called before any
+    # collection or output; the caller exits 3 on a message.
+    param([Parameter(Mandatory)][hashtable]$A)
+    $bound = @(@($script:VsatV3Params) + 'TrustedSigners' | Where-Object { $A[$_] })
+    if (-not $bound.Count) { return $null }
+    if ($A.Doctor -or $A.ExportCollector) { return "-$($bound[0]) cannot be combined with -Doctor or -ExportCollector." }
+    if ($A.VerifyEvidence) {
+        $other = @(@('Demo', 'Replay', 'Server', 'NsxServer', 'HyperVServer', 'HyperVEvidence', 'KvmServer', 'KvmEvidence', 'CollectOnly', 'ImportEvidence', 'Scenario', 'Plan', 'SignEvidence', 'Baseline', 'Receipt', 'AuditPack', 'Redact') | Where-Object { $A[$_] })
+        if ($other.Count) { return "-VerifyEvidence runs alone (only -TrustedSigners and -OutputPath go with it); remove -$($other[0])." }
+    }
+    elseif (-not ($A.Cli -or $A.Replay)) { return "-$($bound[0]) needs -Cli, -Replay or -VerifyEvidence; the local UI does not take it." }
+    if ($A.TrustedSigners -and -not ($A.VerifyEvidence -or $A.ImportEvidence)) { return '-TrustedSigners is used only with -VerifyEvidence or -ImportEvidence.' }
+    if ($A.ImportEvidence -and $A.Replay) { return '-ImportEvidence cannot be combined with -Replay: a replay must reproduce the package as it was collected.' }
+    if (($A.Scenario -or $A.Plan) -and $A.CollectOnly) { return '-Scenario and -Plan need findings and cannot be combined with -CollectOnly.' }
+    foreach ($p in $bound) {
+        $type = if ($p -eq 'ImportEvidence') { 'Container' } else { 'Leaf' }
+        if (-not (Test-Path -LiteralPath ([string]$A[$p]) -PathType $type)) { return "-$p path not found: $($A[$p])" }
+    }
+    foreach ($p in @($script:VsatV3Params | Where-Object { $A[$_] })) {
+        $h = $script:VsatModeHandlers[$p]
+        if (-not $h) { return "-$p is not available in this build." }
+        if ($h.validate) { try { & $h.validate $A } catch { return "-${p}: $($_.Exception.Message)" } }
+    }
+    return $null
+}
+
+function Invoke-VsatModeHook {
+    # Runs one hook (beforeReplay, beforeAnalysis, afterPackage) of every bound v3 mode, in
+    # $script:VsatV3Params order. A hook that returns an [int] stops the run with that exit code.
+    param([Parameter(Mandatory)][hashtable]$A, [Parameter(Mandatory)][string]$Hook, [object[]]$HookArgs = @())
+    foreach ($p in @($script:VsatV3Params | Where-Object { $A[$_] })) {
+        $h = $script:VsatModeHandlers[$p]
+        if (-not $h -or -not $h[$Hook]) { continue }
+        $code = @(& $h[$Hook] $A @HookArgs | Where-Object { $_ -is [int] })
+        if ($code.Count) { return $code[-1] }
+    }
 }
 
 function Set-VsatEngagementWindow {
@@ -298,6 +343,8 @@ function Invoke-VsatMainBody {
         $env:PSModulePath = $modDir + [IO.Path]::PathSeparator + $env:PSModulePath
     }
     if ($A.Version) { [Console]::Out.WriteLine("VSAT $($script:VsatVersion) (rule pack $((Get-VsatRulePack).version), advisory snapshot $((Get-VsatAdvisoryData).snapshotDate), schema $script:VsatSchemaVersion)"); return 0 }
+    $v3Error = Test-VsatV3Arguments -A $A
+    if ($v3Error) { Write-Host (" {0}" -f (Protect-VsatText $v3Error)) -ForegroundColor Red; return 3 }
     Register-VsatPins $A.TrustedThumbprint
     $profileName = if ($A.Profile) { $A.Profile } else { 'standard' }
     Initialize-VsatProgress
@@ -329,7 +376,9 @@ function Invoke-VsatMainBody {
     Write-VsatLog -Message "VSAT $($script:VsatVersion) starting; output: $outDir"
     $baseline = Read-VsatBaseline $A.Baseline
 
-    if ($A.Replay) {
+    if ($A.Replay -or $A.VerifyEvidence) {
+        # -VerifyEvidence checks the package in its beforeReplay hook, then replays it like -Replay.
+        $replayPath = if ($A.VerifyEvidence) { [string]$A.VerifyEvidence } else { [string]$A.Replay }
         if ($A.CollectOnly) { Write-VsatLog -Level warn -Source 'replay' -Message '-CollectOnly has no effect with -Replay; the package is evaluated' }
         $receiptCheck = $null
         if ($A.Receipt) {
@@ -345,15 +394,21 @@ function Invoke-VsatMainBody {
         }
         # A local, so PowerCLI's own Write-Progress stays quiet for this run only.
         if ((Start-VsatProgressRenderer) -eq 'live') { $ProgressPreference = 'SilentlyContinue' }
-        $pkg = Read-VsatPackage -Path $A.Replay
-        Write-VsatLog -Source 'replay' -Message "Replaying evidence from $($A.Replay) (integrity: $($pkg.integrity)); no connectivity or credentials used"
+        $stop = Invoke-VsatModeHook -A $A -Hook beforeReplay -HookArgs @($outDir)
+        if ($null -ne $stop) { return $stop }
+        $pkg = Read-VsatPackage -Path $replayPath
+        Write-VsatLog -Source 'replay' -Message "Replaying evidence from $replayPath (integrity: $($pkg.integrity)); no connectivity or credentials used"
         $ev = ConvertTo-VsatLiveEvidence $pkg.evidence
         $ev.run.replayedUtc = Get-VsatUtcNow
         Set-VsatEngagementWindow -Evidence $ev -Engagement $engagement
         # Re-applies the operator's current scope.json overrides onto replayed evidence (see
         # Merge-VsatScopeOverrides in 20-Model.ps1).
         if ($scope) { Merge-VsatScopeOverrides -Scope $scope -EvidenceScope $ev.scope }
+        $stop = Invoke-VsatModeHook -A $A -Hook beforeAnalysis -HookArgs @(, $ev)
+        if ($null -ne $stop) { return $stop }
         $r = Complete-VsatRun -Evidence $ev -ProfileName $profileName -OutputDir $outDir -BaselineEvidence $baseline -Redact:$A.Redact -ReceiptCheck $receiptCheck -AuditPack:([bool]$A.AuditPack)
+        $stop = Invoke-VsatModeHook -A $A -Hook afterPackage -HookArgs @($outDir, $r.results)
+        if ($null -ne $stop) { return $stop }
         Write-VsatSummary -Results $r.results -OutputDir $outDir -Files $r.files -Receipt $r.receipt
         if (-not $A.Cli -and -not $A.NoBrowser) { Open-VsatBrowser (Join-Path $outDir 'report.html') }
         return $r.results.status.exitCode
@@ -365,12 +420,18 @@ function Invoke-VsatMainBody {
         if ((Start-VsatProgressRenderer) -eq 'live') { $ProgressPreference = 'SilentlyContinue' }
         Update-VsatProgress -Phase collecting -Message 'Loaded synthetic lab evidence (no collection)'
         Set-VsatEngagementWindow -Evidence $ev -Engagement $engagement
+        $stop = Invoke-VsatModeHook -A $A -Hook beforeAnalysis -HookArgs @(, $ev)
+        if ($null -ne $stop) { return $stop }
         if ($A.CollectOnly) {
             $c = Write-VsatCollectOnly -Evidence $ev -OutputDir $outDir
+            $stop = Invoke-VsatModeHook -A $A -Hook afterPackage -HookArgs @($outDir, $null)
+            if ($null -ne $stop) { return $stop }
             Write-VsatCollectSummary -Evidence $ev -OutputDir $outDir -Files $c.files -Receipt $c.receipt
             return 0
         }
         $r = Complete-VsatRun -Evidence $ev -ProfileName $profileName -OutputDir $outDir -BaselineEvidence $baseline -Redact:$A.Redact -AuditPack:([bool]$A.AuditPack)
+        $stop = Invoke-VsatModeHook -A $A -Hook afterPackage -HookArgs @($outDir, $r.results)
+        if ($null -ne $stop) { return $stop }
         Write-VsatSummary -Results $r.results -OutputDir $outDir -Files $r.files -Receipt $r.receipt
         return $r.results.status.exitCode
     }
@@ -413,12 +474,18 @@ function Invoke-VsatMainBody {
             }
         }
         finally { if ($ctrlCWas) { try { [Console]::TreatControlCAsInput = $true } catch { } } }
+        $stop = Invoke-VsatModeHook -A $A -Hook beforeAnalysis -HookArgs @(, $ev)
+        if ($null -ne $stop) { return $stop }
         if ($A.CollectOnly) {
             $c = Write-VsatCollectOnly -Evidence $ev -OutputDir $outDir
+            $stop = Invoke-VsatModeHook -A $A -Hook afterPackage -HookArgs @($outDir, $null)
+            if ($null -ne $stop) { return $stop }
             Write-VsatCollectSummary -Evidence $ev -OutputDir $outDir -Files $c.files -Receipt $c.receipt
             return (Get-VsatCollectOnlyExitCode -Evidence $ev)
         }
         $r = Complete-VsatRun -Evidence $ev -ProfileName $profileName -OutputDir $outDir -BaselineEvidence $baseline -Redact:$A.Redact -AuditPack:([bool]$A.AuditPack)
+        $stop = Invoke-VsatModeHook -A $A -Hook afterPackage -HookArgs @($outDir, $r.results)
+        if ($null -ne $stop) { return $stop }
         Write-VsatSummary -Results $r.results -OutputDir $outDir -Files $r.files -Receipt $r.receipt
         return $r.results.status.exitCode
     }

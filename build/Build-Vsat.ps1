@@ -28,7 +28,8 @@ $srcFiles = Get-ChildItem -LiteralPath (Join-Path $root 'src') -Filter '*.ps1' |
 $resources = New-Object System.Collections.Generic.List[object]
 # data/attack holds the generated ATT&CK/ATLAS catalog (build/Import-AttackCatalog.ps1) and the edge mappings;
 # data/frameworks holds the compliance catalogs and crosswalk (build/New-CrosswalkSeed.ps1).
-foreach ($dir in @('rules', 'data', 'data/attack', 'data/frameworks')) {
+# data/import-schemas holds the v3 data contracts (import, scenario, plan, evidence manifest).
+foreach ($dir in @('rules', 'data', 'data/attack', 'data/frameworks', 'data/import-schemas')) {
     Get-ChildItem -LiteralPath (Join-Path $root $dir) -Filter '*.json' | Sort-Object Name | ForEach-Object { $resources.Add(@{ name = "$dir/$($_.Name)"; path = $_.FullName }) }
 }
 # The report and the UI each get ONE inline script and ONE stylesheet (hash-based CSP, file://).
@@ -36,9 +37,12 @@ foreach ($dir in @('rules', 'data', 'data/attack', 'data/frameworks')) {
 # Node parity tests import assets/report/blast-core.js directly, so both sides run the same code.
 $blastJs = @('assets/report/blast-core.js', 'assets/report/blast-view.js')
 $blastCss = @('assets/report/blast.css')
+# v3 report views: one .js and one .css per view, after report.js/report.css, sorted by name.
+# report.js defines window.VsatViews; each view file calls VsatViews.register(...).
+$views = { param($Ext) @(Get-ChildItem -LiteralPath (Join-Path $root 'assets/report/views') -Filter "*$Ext" | Where-Object { $_.Extension -eq $Ext } | Sort-Object { $_.Name } -Culture ([Globalization.CultureInfo]::InvariantCulture) | ForEach-Object { "assets/report/views/$($_.Name)" }) }
 $composed = [ordered]@{
-    'assets/report/report.js' = @($blastJs + 'assets/report/report.js')
-    'assets/report/report.css' = @(@('assets/report/report.css') + $blastCss)
+    'assets/report/report.js' = @($blastJs + 'assets/report/report.js' + @(& $views '.js'))
+    'assets/report/report.css' = @(@('assets/report/report.css') + $blastCss + @(& $views '.css'))
     'assets/ui/app.js' = @($blastJs + 'assets/ui/app.js')
     'assets/ui/app.css' = @(@('assets/ui/app.css') + $blastCss)
 }
@@ -124,7 +128,7 @@ if (-not $LibraryMode) {
         Cli = [bool]$Cli; Doctor = [bool]$Doctor; Replay = $Replay; Baseline = $Baseline; Redact = [bool]$Redact
         TrustedThumbprint = $TrustedThumbprint; Port = $Port; NoBrowser = [bool]$NoBrowser; Demo = [bool]$Demo; Version = [bool]$Version
     }
-    foreach ($vsatOpt in 'HyperVServer', 'HyperVCredential', 'HyperVEvidence', 'ExportCollector', 'KvmServer', 'KvmUser', 'KvmEvidence', 'EngagementStart', 'CollectOnly', 'Receipt', 'AuditPack', 'Guided') {
+    foreach ($vsatOpt in 'HyperVServer', 'HyperVCredential', 'HyperVEvidence', 'ExportCollector', 'KvmServer', 'KvmUser', 'KvmEvidence', 'EngagementStart', 'CollectOnly', 'Receipt', 'AuditPack', 'Guided', 'ImportEvidence', 'Scenario', 'Plan', 'VerifyEvidence', 'SignEvidence', 'TrustedSigners') {
         $vsatVar = Get-Variable -Name $vsatOpt -Scope Script -ErrorAction SilentlyContinue
         if ($vsatVar) { $vsatArgs[$vsatOpt] = $vsatVar.Value }
     }

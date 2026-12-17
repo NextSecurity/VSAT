@@ -49,7 +49,22 @@ function Invoke-VsatAnalysisPipeline {
         $script:VsatAssetIndex = $saveIdx
         $results.analysis.drift = Get-VsatDrift -Current $results -Baseline $b
     }
+    Invoke-VsatAnalyzers -Evidence $Evidence -Results $results -Eval $eval -Graph $graph -Blast $blast
     return $results
+}
+
+function Invoke-VsatAnalyzers {
+    # Registered v3 analyzers, in order. One that throws leaves an error note under its own
+    # results.analysis key and never aborts the run or changes findings and exit code.
+    param($Evidence, $Results, $Eval, $Graph, $Blast)
+    foreach ($a in @($script:VsatAnalyzers | Sort-Object { [int]$_.order })) {
+        try { & $a.run $Evidence $Results $Eval $Graph $Blast }
+        catch {
+            $msg = Protect-VsatText $_.Exception.Message
+            Write-VsatLog -Level warn -Source $a.name -Message "Analyzer failed: $msg"
+            $Results.analysis[$a.name] = [ordered]@{ status = 'error'; error = $msg }
+        }
+    }
 }
 
 function Get-VsatPostStepCount {
@@ -220,12 +235,17 @@ function Write-VsatOutputs {
     Export-VsatCsv -Rows @(Get-VsatChangeRows -Results $Results) -Columns @('id', 'utc', 'endpointId', 'assetId', 'assetName', 'user', 'category', 'action', 'source', 'checks') -Path (Join-Path $OutputDir 'changes.csv')
     Write-VsatFile -Path (Join-Path $OutputDir 'collection.log') -Content (Get-VsatLogText)
     $names = @('evidence.json', 'results.json', 'report.html', 'attack-layer.json', 'findings.csv', 'worklist.csv', 'changes.csv', 'collection.log')
+    $extra = @(foreach ($w in @($script:VsatOutputWriters | Sort-Object { [int]$_.order })) {
+            Write-VsatFile -Path (Join-Path $OutputDir $w.name) -Content ([string](& $w.write $Evidence $Results))
+            $w.name
+        })
+    $names += $extra
     $manifest = New-VsatManifest -Results $Results -OutputDir $OutputDir -Names $names
     Write-VsatFile -Path (Join-Path $OutputDir 'manifest.json') -Content (ConvertTo-VsatJson $manifest)
     $zip = Join-Path $OutputDir 'assessment.vsat.zip'
     New-VsatPackage -Path $zip -SourceDir $OutputDir -Names @($names + 'manifest.json')
     $script:VsatLastReceipt = Complete-VsatReceipt -OutputDir $OutputDir -Manifest $manifest -Names $names
-    $out = @('report.html', 'results.json', 'evidence.json', 'attack-layer.json', 'findings.csv', 'worklist.csv', 'changes.csv', 'collection.log', 'manifest.json', 'assessment.vsat.zip')
+    $out = @('report.html', 'results.json', 'evidence.json', 'attack-layer.json', 'findings.csv', 'worklist.csv', 'changes.csv', 'collection.log') + $extra + @('manifest.json', 'assessment.vsat.zip')
     if ($Redact) {
         $red = Get-VsatRedactedCopy -Evidence $Evidence -Results $Results
         $rdir = Join-Path $OutputDir 'redacted'
@@ -338,15 +358,19 @@ function Read-VsatPackage {
     $full = (Resolve-Path -LiteralPath $Path).ProviderPath
     if ($full -match '\.json$') {
         $txt = [System.IO.File]::ReadAllText($full)
-        return [ordered]@{ evidence = (ConvertFrom-VsatJson $txt); integrity = 'not-verified (plain evidence.json)'; manifest = $null }
+        return [ordered]@{ evidence = (ConvertFrom-VsatJson $txt); integrity = 'not-verified (plain evidence.json)'; manifest = $null; entries = [string[]]@() }
     }
     $zip = [System.IO.Compression.ZipFile]::OpenRead($full)
     try {
         if ($zip.Entries.Count -gt $script:VsatZipLimits.MaxEntries) { throw "Package has too many entries ($($zip.Entries.Count))." }
         $total = 0L
         $wanted = @{}
+        $seen = @{}
         foreach ($e in $zip.Entries) {
             $n = $e.FullName
+            # Case-insensitive, like the Windows file system; otherwise the last copy silently wins.
+            if ($seen.ContainsKey($n)) { throw "Package has a duplicate entry: $n" }
+            $seen[$n] = $true
             if ($n -match '(^|[\\/])\.\.([\\/]|$)' -or $n.StartsWith('/') -or $n.StartsWith('\') -or $n -match '^[A-Za-z]:' -or $n.Contains('\')) { throw "Package entry has an unsafe path: $n" }
             if ($e.Length -gt $script:VsatZipLimits.MaxEntryBytes) { throw "Package entry $n exceeds the size limit." }
             if ($e.CompressedLength -gt 0 -and ($e.Length / [double]$e.CompressedLength) -gt $script:VsatZipLimits.MaxRatio) { throw "Package entry $n exceeds the compression ratio limit." }
@@ -378,8 +402,9 @@ function Read-VsatPackage {
         $text = [System.Text.Encoding]::UTF8.GetString($evBytes)
         if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
         $ev = ConvertFrom-VsatJson $text
-        if ([string]$ev.schemaVersion -notmatch '^2\.') { throw "Unsupported evidence schema version '$($ev.schemaVersion)'." }
-        return [ordered]@{ evidence = $ev; integrity = $integrity; manifest = $manifest }
+        # 3.x reads 2.x packages; facts a 2.x package lacks read as unknown downstream.
+        if ([string]$ev.schemaVersion -notmatch '^(2|3)\.') { throw "Unsupported evidence schema version '$($ev.schemaVersion)'." }
+        return [ordered]@{ evidence = $ev; integrity = $integrity; manifest = $manifest; entries = [string[]]@($zip.Entries | ForEach-Object { $_.FullName }) }
     }
     finally { $zip.Dispose() }
 }
