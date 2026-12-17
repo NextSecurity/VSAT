@@ -1,5 +1,17 @@
 ﻿BeforeAll { . (Join-Path $PSScriptRoot 'TestHelpers.ps1') }
 
+Describe 'ConvertFrom-VsatJson shapes' {
+    It 'keeps one-element and empty arrays, nulls, scalars and ISO date strings as parsed' {
+        $h = ConvertFrom-VsatJson '{"a":["x"],"b":[null,1,true,{"k":"v"}],"c":"2026-01-02T03:04:05Z","d":{"e":[],"f":null,"g":2.5}}'
+        , $h.a | Should -BeOfType [array]; @($h.a).Count | Should -Be 1; $h.a[0] | Should -Be 'x'
+        $h.b.Count | Should -Be 4; $h.b[0] | Should -BeNullOrEmpty; $h.b[1] | Should -Be 1; $h.b[2] | Should -BeTrue
+        $h.b[3] | Should -BeOfType [System.Collections.Specialized.OrderedDictionary]; $h.b[3].k | Should -Be 'v'
+        $h.c | Should -BeOfType [string]; $h.c | Should -Be '2026-01-02T03:04:05Z'
+        , $h.d.e | Should -BeOfType [array]; @($h.d.e).Count | Should -Be 0
+        $h.d.Contains('f') | Should -BeTrue; $h.d.f | Should -BeNullOrEmpty; $h.d.g | Should -Be 2.5
+    }
+}
+
 Describe 'Canonical JSON' {
     It 'sorts keys ordinally and removes whitespace' {
         ConvertTo-VsatCanonicalJson ([ordered]@{ b = 1; a = @{ z = $true; B = $null } }) | Should -Be '{"a":{"B":null,"z":true},"b":1}'
