@@ -1,0 +1,144 @@
+{
+  "schemaVersion": "2.3",
+  "tool": {
+    "name": "VSAT",
+    "version": "2.8.0",
+    "buildCommit": "src-4a040ba2e9411156"
+  },
+  "rulePack": "2026.09.3",
+  "advisorySnapshot": "2026-09-23",
+  "runId": "c290a06f-de4e-43a1-a5de-7f635d3ed570",
+  "startedUtc": "2026-12-17T19:58:39Z",
+  "endedUtc": "2026-12-17T19:58:39Z",
+  "mode": "demo",
+  "engagementStartUtc": "2026-09-09T00:00:00Z",
+  "status": "complete",
+  "statusLabel": "COMPLETE: FINDINGS PRESENT",
+  "exitCode": 1,
+  "coverage": [
+    {
+      "domain": "vcenter",
+      "state": "ASSESSED"
+    },
+    {
+      "domain": "esxi",
+      "state": "ASSESSED"
+    },
+    {
+      "domain": "cluster",
+      "state": "ASSESSED"
+    },
+    {
+      "domain": "vm",
+      "state": "ASSESSED"
+    },
+    {
+      "domain": "network",
+      "state": "ASSESSED"
+    },
+    {
+      "domain": "nsx",
+      "state": "ASSESSED"
+    },
+    {
+      "domain": "storage",
+      "state": "ASSESSED"
+    },
+    {
+      "domain": "hyperv-host",
+      "state": "NOT_APPLICABLE"
+    },
+    {
+      "domain": "hyperv-vm",
+      "state": "NOT_APPLICABLE"
+    },
+    {
+      "domain": "hyperv-network",
+      "state": "NOT_APPLICABLE"
+    },
+    {
+      "domain": "kvm-host",
+      "state": "NOT_APPLICABLE"
+    },
+    {
+      "domain": "kvm-vm",
+      "state": "NOT_APPLICABLE"
+    },
+    {
+      "domain": "kvm-network",
+      "state": "NOT_APPLICABLE"
+    },
+    {
+      "domain": "ot-segmentation",
+      "state": "NOT_APPLICABLE"
+    },
+    {
+      "domain": "change-history",
+      "state": "ASSESSED"
+    },
+    {
+      "domain": "ransomware-readiness",
+      "state": "ASSESSED"
+    },
+    {
+      "domain": "ai-infra",
+      "state": "ASSESSED"
+    }
+  ],
+  "dependencies": {
+    "powershell": "7.5.2",
+    "edition": "Core",
+    "os": "Unix 26.7.3",
+    "powercli": null
+  },
+  "files": [
+    {
+      "name": "evidence.json",
+      "sha256": "9595805fe1b8551a2c2dd51455a35a09f464a5e17ff68612bee1100757157e7d",
+      "bytes": 238155
+    },
+    {
+      "name": "results.json",
+      "sha256": "c5d8969404737ad62f124cdf3fdb6f6e25eff19dfc0d9338b081b5320136d530",
+      "bytes": 4715649
+    },
+    {
+      "name": "report.html",
+      "sha256": "c1d7d6e7dd7ba2e7dac64846f847d66232ce113ebcb9a19f619f789dbd0ed8e0",
+      "bytes": 1647545
+    },
+    {
+      "name": "attack-layer.json",
+      "sha256": "cf0150c4fc5df3b21427e4b9b409cf6ccb2b014a511823f607ee6c735b403a88",
+      "bytes": 7251
+    },
+    {
+      "name": "findings.csv",
+      "sha256": "4fd80e1e3303d10031e6d241d0c0e05483648ba9a80c935a0316186d2de2c6f4",
+      "bytes": 650621
+    },
+    {
+      "name": "worklist.csv",
+      "sha256": "23cb2c825b647ba327de050df7a0c7b23ae1733845fb7247a4c01bcfd311d3cc",
+      "bytes": 35887
+    },
+    {
+      "name": "changes.csv",
+      "sha256": "3976a9a81d1e133351b82348e13ffd1a0a8668ac36f52b60810ec9b11488f078",
+      "bytes": 2444
+    },
+    {
+      "name": "collection.log",
+      "sha256": "726f01315ce629deb32377819bc8dfcd2506eed2dc028f03734c21d4134ef209",
+      "bytes": 385
+    }
+  ],
+  "note": "SHA-256 hashes provide integrity checking of this package, not proof that source systems reported truthfully. Contains sensitive infrastructure data.",
+  "package": {
+    "name": "assessment.vsat.zip",
+    "sha256": "4caf1d95e74543e57616058b8a4d89a0a20222032a9a2f5c5fcf07dc7a8ff5cc",
+    "bytes": 400300
+  },
+  "receipt": "VSAT-9JQH-V5F7-8N1Y-AXGP",
+  "receiptNote": "Receipt = first 80 bits of the SHA-256 of assessment.vsat.zip (Crockford base32). Verify with: vsat.ps1 -Replay assessment.vsat.zip -Receipt <code>. This file and collection.log were updated after the zip was written; the copies inside the zip do not contain the receipt."
+}
