@@ -597,20 +597,23 @@ code.st { background: transparent; }
 }
 
 @supports (animation-timeline: view()) {
-  @media (prefers-reduced-motion: no-preference) and (min-height: 600px) {
+  /* Pin only where the whole stage fits under the header; shorter screens keep the static layout */
+  @media (prefers-reduced-motion: no-preference) and (min-width: 861px) and (min-height: 740px),
+         (prefers-reduced-motion: no-preference) and (max-width: 860px) and (min-height: 800px) {
     .path { height: 340svh; view-timeline: --ap block; }
     .path-pin {
-      position: sticky; top: 64px; height: calc(100svh - 64px);
-      display: flex; align-items: center; overflow: hidden;
+      position: sticky; top: 64px; min-height: calc(100svh - 64px);
+      display: flex; align-items: center;
     }
     .path-in { padding-top: var(--s4); padding-bottom: var(--s4); }
     .hops::after { animation: draw-x linear both; animation-timeline: --ap; animation-range: contain 6% contain 66%; }
-    .hop { animation: hop-on linear both; animation-timeline: --ap; }
-    .hop:nth-child(1) { animation-range: contain 2% contain 8%; }
-    .hop:nth-child(2) { animation-range: contain 16% contain 22%; }
-    .hop:nth-child(3) { animation-range: contain 30% contain 36%; }
-    .hop:nth-child(4) { animation-range: contain 44% contain 50%; }
-    .hop:nth-child(5) { animation-range: contain 60% contain 66%; }
+    /* Only the markers light up as the trace reaches them; hop text stays full contrast */
+    .hop::before { animation: hop-on linear both; animation-timeline: --ap; }
+    .hop:nth-child(1)::before { animation-range: contain 2% contain 8%; }
+    .hop:nth-child(2)::before { animation-range: contain 16% contain 22%; }
+    .hop:nth-child(3)::before { animation-range: contain 30% contain 36%; }
+    .hop:nth-child(4)::before { animation-range: contain 44% contain 50%; }
+    .hop:nth-child(5)::before { animation-range: contain 60% contain 66%; }
     .path-rule { animation: rule-on linear both; animation-timeline: --ap; animation-range: contain 70% contain 80%; }
     @media (max-width: 860px) {
       .hops::after { animation-name: draw-y; }
@@ -626,7 +629,7 @@ code.st { background: transparent; }
 }
 @keyframes draw-x { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @keyframes draw-y { from { transform: scaleY(0); } to { transform: scaleY(1); } }
-@keyframes hop-on { from { opacity: .3; } to { opacity: 1; } }
+@keyframes hop-on { from { border-color: var(--cable-2); background: var(--rack-deep); transform: scale(.7); } }
 @keyframes rule-on { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
 
 /* v3 slot: stays hidden until the integrator fills it */
