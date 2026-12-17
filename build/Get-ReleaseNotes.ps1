@@ -16,7 +16,7 @@ $body = if ($m.Success) { $m.Groups[1].Value.Trim() } else { "See CHANGELOG.md."
 | ``SHA256SUMS.txt`` | SHA-256 of every file here. Check ``vsat.ps1`` against it before review and after transfer. |
 | ``VSAT-$Version-offline-builder.zip`` | Optional. Only for networks without PowerShell 7 and PowerCLI: sources, build script, dependency lock and SBOM, plus a builder that produces a portable Windows package on a connected machine. |
 
-Verify: ``sha256sum -c SHA256SUMS.txt --ignore-missing`` (Linux/macOS) or ``(Get-FileHash .\vsat.ps1).Hash`` (Windows). Security review guide: [docs/security-review.md](https://github.com/NextSecurity/VSAT/blob/v$Version/docs/security-review.md).
+Verify: ``sha256sum -c SHA256SUMS.txt --ignore-missing`` (Linux/macOS) or ``(Get-FileHash .\vsat.ps1).Hash`` (Windows). Every file here also carries a signed build provenance attestation from this repository's release workflow: ``gh attestation verify vsat.ps1 --repo NextSecurity/VSAT`` (GitHub CLI, run on a connected machine). Security review guide: [docs/security-review.md](https://github.com/NextSecurity/VSAT/blob/v$Version/docs/security-review.md).
 
 ## What's new
 

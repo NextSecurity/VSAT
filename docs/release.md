@@ -39,6 +39,7 @@ Based on plan §14.
 - [ ] Benchmark coverage matrix (`docs/coverage.md`) regenerated; mapping status is accurate (`verified` only after the licensed document has been reviewed)
 - [ ] Known limitations, minimum privileges and connectivity requirements reviewed
 - [ ] `SHA256SUMS.txt` generated for all artifacts
+- [ ] Build provenance attestation step passed; `gh attestation verify vsat.ps1 --repo NextSecurity/VSAT` succeeds on the downloaded file
 - [ ] Source tag and commit recorded in the release notes
 - [ ] Dependency lock (pinned runtime and module versions and hashes) published
 - [ ] Release has exactly three files: `vsat.ps1`, `SHA256SUMS.txt`, `VSAT-<version>-offline-builder.zip` (SPDX SBOM and dependency lock inside the ZIP)
@@ -58,7 +59,17 @@ Users verify with `Get-FileHash` (see [offline-package.md](offline-package.md)).
 
 ## Signing policy
 
-Releases are verified by SHA-256 checksums. If a code-signing identity is added to the release pipeline, the release notes name it and this document describes how to verify it.
+Releases are verified by SHA-256 checksums and by a signed build provenance attestation. The release workflow (`.github/workflows/release.yml`) runs `actions/attest-build-provenance`, pinned by commit SHA, over every file in `./release` after the assets are assembled and before the GitHub release is published, so a failed attestation stops the release. The attestation is signed keyless through Sigstore with the workflow's GitHub OIDC identity and stored by GitHub, not as a release file, so the release still has exactly three files.
+
+No owner key or repository secret is needed: the job requests `id-token: write` and `attestations: write`, and GitHub issues a short-lived certificate for the run. Owner step: none for this public repository.
+
+Verify a downloaded file on a connected machine with the GitHub CLI:
+
+```
+gh attestation verify vsat.ps1 --repo NextSecurity/VSAT
+```
+
+This proves the file was built by this repository's release workflow from the tagged commit. It does not review the code; read `docs/security-review.md` for that. For an air-gapped site, verify before transfer, the same as the checksums.
 
 ## Release credentials
 

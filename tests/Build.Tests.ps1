@@ -34,6 +34,17 @@ Describe 'Single-file build' {
         }
         @($missing) | Should -BeNullOrEmpty
     }
+    It 'release workflow attests every release asset' {
+        $y = Get-Content -Raw (Join-Path $script:RepoRoot '.github/workflows/release.yml')
+        $y | Should -Match 'uses: actions/attest-build-provenance@[0-9a-f]{40}\b'
+        $y | Should -Match "subject-path: '\./release/\*'"
+        $y | Should -Match 'id-token: write'
+        $y | Should -Match 'attestations: write'
+        $at = $y.IndexOf('actions/attest-build-provenance@')
+        $at | Should -BeGreaterThan $y.IndexOf('name: Assemble release assets')
+        $at | Should -BeLessThan $y.IndexOf('name: Publish GitHub release')
+        Get-Content -Raw (Join-Path $script:RepoRoot 'build/Get-ReleaseNotes.ps1') | Should -Match 'gh attestation verify vsat\.ps1 --repo NextSecurity/VSAT'
+    }
     It 'reports its version' {
         $out = & $script:Shell -NoProfile -File $script:VsatScript -Version
         $out | Should -Match '^VSAT 2\.\d+\.\d+'

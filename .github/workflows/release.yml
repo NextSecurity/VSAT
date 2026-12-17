@@ -10,6 +10,12 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    # Job-level permissions replace the workflow-level ones; id-token and attestations
+    # are needed only here, for the build provenance attestation (OIDC, no stored key).
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
       - name: Install Pester
@@ -30,6 +36,12 @@ jobs:
       - name: Assemble release assets
         shell: pwsh
         run: ./build/New-ReleaseAssets.ps1 -OutDir ./release
+      # Signed SLSA build provenance for every release asset (Sigstore, keyless via the
+      # workflow's OIDC token). Runs before publishing, so a failed attestation blocks the release.
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: './release/*'
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
