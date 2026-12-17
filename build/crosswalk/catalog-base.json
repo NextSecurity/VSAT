@@ -115,6 +115,64 @@
       "importRequired": true,
       "note": "VSAT ships no CIS mappings. A licensed reviewer imports them with build/Import-CisMapping.ps1 (docs/compliance-mapping.md).",
       "controls": []
+    },
+    {
+      "id": "eu-2024-2690",
+      "name": "Commission Implementing Regulation (EU) 2024/2690, Annex",
+      "edition": "Regulation (EU) 2024/2690 of 17 October 2024, OJ L, 2024/2690, 18.10.2024",
+      "publisher": "European Commission",
+      "license": "reuse-with-attribution",
+      "url": "https://eur-lex.europa.eu/eli/reg_impl/2024/2690/oj/eng",
+      "note": "Annex point numbers with VSAT-written paraphrases; no regulation text. Source: EUR-Lex, reused with acknowledgement under Commission Decision 2011/833/EU. Rows are proposed through the VSAT NIST SP 800-53 category table until a reviewer confirms them.",
+      "controls": [
+        { "id": "3.2", "paraphrase": "Monitor and log system activity to spot and handle incidents." },
+        { "id": "4.2", "paraphrase": "Keep backup copies and enough redundant resources to stay available." },
+        { "id": "6.3", "paraphrase": "Define, apply and monitor secure configurations for systems and networks." },
+        { "id": "6.6", "paraphrase": "Apply tested security patches from trusted sources in reasonable time." },
+        { "id": "6.7", "paraphrase": "Protect networks from threats and block access that is not needed." },
+        { "id": "6.8", "paraphrase": "Split systems into zones based on risk and control access between them." },
+        { "id": "6.9", "paraphrase": "Prevent or catch malicious and unauthorised software." },
+        { "id": "6.10", "paraphrase": "Track known vulnerabilities, judge exposure and manage them." },
+        { "id": "9", "paraphrase": "Use cryptography by policy to protect data confidentiality and integrity." },
+        { "id": "11.2", "paraphrase": "Grant and remove access by need-to-know, least privilege and separation of duties." },
+        { "id": "11.3", "paraphrase": "Control privileged and administration accounts with strong authentication." },
+        { "id": "11.6", "paraphrase": "Use secure authentication matched to the sensitivity of the asset." },
+        { "id": "12.4", "paraphrase": "Keep a complete, current inventory of assets." }
+      ]
+    },
+    {
+      "id": "cyfun",
+      "name": "CyberFundamentals (CyFun), Centre for Cybersecurity Belgium",
+      "edition": "none imported",
+      "publisher": "Centre for Cybersecurity Belgium",
+      "license": "licensed-ids-only",
+      "url": "https://www.cyfun.eu/",
+      "importRequired": true,
+      "note": "VSAT ships no CyFun mappings: the current edition and the terms for redistributing its control IDs were not confirmed (checked 2026-12-18; cyfun.eu and ccb.belgium.be refused automated access).",
+      "controls": []
+    },
+    {
+      "id": "nist-800-82r3",
+      "name": "NIST SP 800-82 Rev. 3, Guide to Operational Technology (OT) Security",
+      "edition": "Revision 3 (final, September 2023)",
+      "publisher": "NIST",
+      "license": "public-domain",
+      "url": "https://csrc.nist.gov/pubs/sp/800/82/r3/final",
+      "guidance": true,
+      "note": "Guidance reference for OT controls, not a requirement catalog: VSAT maps no rows to it.",
+      "controls": []
+    },
+    {
+      "id": "nist-800-82r4-ipd",
+      "name": "NIST SP 800-82 Rev. 4 (initial public draft)",
+      "edition": "Revision 4 initial public draft (comments closed 2026-11-30)",
+      "publisher": "NIST",
+      "license": "public-domain",
+      "url": "https://csrc.nist.gov/pubs/sp/800/82/r4/ipd",
+      "guidance": true,
+      "binding": false,
+      "note": "Draft, listed for awareness only. Not binding and not used for any VSAT mapping.",
+      "controls": []
     }
   ]
 }

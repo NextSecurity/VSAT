@@ -4,6 +4,66 @@ BeforeAll {
     function New-TmpPath([string]$Ext = '') { Join-Path ([IO.Path]::GetTempPath()) ('vsat-cmp-' + [guid]::NewGuid().ToString('N') + $Ext) }
 }
 
+Describe 'Crosswalk v3 additions (EU 2024/2690, CyFun, SP 800-82)' {
+    BeforeAll {
+        $script:X3 = Get-VsatCrosswalk
+        $script:Fw3 = @{}; foreach ($f in $script:X3.catalogs.frameworks) { $script:Fw3[$f.id] = $f }
+    }
+    It 'lists EU 2024/2690 Annex IDs, CyFun without controls and SP 800-82 Rev. 3 with the Rev. 4 draft non-binding' {
+        $eu = $script:Fw3['eu-2024-2690']
+        $eu.edition | Should -Match '2024/2690.*18\.10\.2024'
+        $eu.url | Should -Match '^https://eur-lex\.europa\.eu/eli/reg_impl/2024/2690/oj'
+        $eu.license | Should -Be 'reuse-with-attribution'
+        @($eu.controls).Count | Should -BeGreaterThan 0
+        foreach ($c in $eu.controls) { $c.id | Should -Match '^\d{1,2}(\.\d{1,2})?$' }
+        $cy = $script:Fw3['cyfun']
+        @($cy.controls).Count | Should -Be 0
+        $cy.note | Should -Match 'not confirmed'
+        @($script:X3.mappings | Where-Object framework -eq 'cyfun').Count | Should -Be 0
+        $script:Fw3['nist-800-82r3'].guidance | Should -BeTrue
+        $script:Fw3['nist-800-82r4-ipd'].binding | Should -BeFalse
+        $r = Get-VsatComplianceResults -Findings @() -Scope $null
+        @($r.frameworks.id) | Should -Not -Contain 'nist-800-82r3'
+        @($r.references | Where-Object { $_.id -eq 'nist-800-82r4-ipd' })[0].binding | Should -BeFalse
+    }
+    It 'every new mapping is proposed with rationale' {
+        $new = @($script:X3.mappings | Where-Object { $_.framework -in @('eu-2024-2690', 'cyfun', 'nist-800-82r3', 'nist-800-82r4-ipd') })
+        $new.Count | Should -BeGreaterThan 0
+        $known = @($script:Fw3['eu-2024-2690'].controls.id)
+        foreach ($m in $new) {
+            $m.status | Should -Be 'proposed' -Because "$($m.ruleId) -> $($m.control)"
+            [string]$m.basis | Should -Not -BeNullOrEmpty
+            $known | Should -Contain $m.control
+        }
+    }
+    It 'reviewed requires reviewer and date' {
+        $cat = $script:X3.catalogs
+        $ok = [ordered]@{ ruleId = 'ESXI-SVC-SSH'; framework = 'eu-2024-2690'; control = '6.3'; relation = 'supports'; status = 'reviewed'; basis = 'b'; reviewer = 'efij'; reviewedUtc = '2026-12-18' }
+        @(Test-VsatMappingProvenance -Mapping $ok -Catalogs $cat).Count | Should -Be 0
+        foreach ($k in 'reviewer', 'reviewedUtc') {
+            $bad = [ordered]@{}; foreach ($x in $ok.Keys) { $bad[$x] = $ok[$x] }; $bad.Remove($k)
+            @(Test-VsatMappingProvenance -Mapping $bad -Catalogs $cat).Count | Should -BeGreaterThan 0 -Because "missing $k"
+        }
+        $c = ConvertTo-VsatCrosswalk -Catalogs $cat -Mappings @($ok, ([ordered]@{ ruleId = 'ESXI-SVC-SHELL'; framework = 'eu-2024-2690'; control = '6.3'; relation = 'supports'; status = 'reviewed'; basis = 'b' }))
+        @($c.byRule['ESXI-SVC-SSH'])[0].status | Should -Be 'reviewed'
+        @($c.byRule['ESXI-SVC-SHELL'])[0].status | Should -Be 'proposed'
+    }
+    It 'no framework text beyond IDs and VSAT paraphrases' {
+        foreach ($id in 'eu-2024-2690', 'cyfun', 'nist-800-82r3', 'nist-800-82r4-ipd') {
+            foreach ($c in @($script:Fw3[$id].controls)) {
+                @($c.Keys | Where-Object { $_ -notin @('id', 'paraphrase') }) | Should -BeNullOrEmpty -Because "$id $($c.id)"
+                ($c.paraphrase -split '\s+').Count | Should -BeLessOrEqual 12 -Because "$id $($c.id)"
+                $c.paraphrase | Should -Not -Match '(?i)\bshall\b|relevant entities' -Because 'paraphrases are VSAT-written, not regulation text'
+            }
+        }
+    }
+    It 'the control matrix says no certification or audit opinion' {
+        $r = Get-VsatComplianceResults -Findings @() -Scope $null
+        $r.note | Should -Match 'not an audit opinion'
+        $r.note | Should -Match 'not certification'
+    }
+}
+
 Describe 'Crosswalk integrity gate' {
     BeforeAll {
         $script:X = Get-VsatCrosswalk
@@ -17,7 +77,7 @@ Describe 'Crosswalk integrity gate' {
     }
     It 'uses only the documented statuses and relations' {
         foreach ($m in $script:X.mappings) {
-            $m.status | Should -BeIn @('verified', 'proposed', 'derived')
+            $m.status | Should -BeIn @('verified', 'reviewed', 'proposed', 'derived')
             $m.relation | Should -BeIn @('equivalent', 'subset', 'supports')
             $m.basis | Should -Not -BeNullOrEmpty
         }
@@ -45,7 +105,7 @@ Describe 'Crosswalk integrity gate' {
     }
     It 'controls carry an ID and at most a short VSAT paraphrase; licensed catalogs list no controls' {
         foreach ($fw in $script:X.catalogs.frameworks) {
-            $fw.license | Should -BeIn @('public-domain', 'copyrighted-ids-only', 'licensed-ids-only')
+            $fw.license | Should -BeIn @('public-domain', 'copyrighted-ids-only', 'licensed-ids-only', 'reuse-with-attribution')
             if ($fw.license -eq 'licensed-ids-only') { @($fw.controls).Count | Should -Be 0 -Because $fw.id }
             foreach ($c in @($fw.controls)) {
                 @($c.Keys | Where-Object { $_ -notin @('id', 'paraphrase') }) | Should -BeNullOrEmpty -Because "$($fw.id) $($c.id)"
