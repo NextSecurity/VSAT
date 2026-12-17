@@ -58,7 +58,8 @@ function Invoke-VsatAnalyzers {
     # results.analysis key and never aborts the run or changes findings and exit code.
     param($Evidence, $Results, $Eval, $Graph, $Blast)
     foreach ($a in @($script:VsatAnalyzers | Sort-Object { [int]$_.order })) {
-        try { & $a.run $Evidence $Results $Eval $Graph $Blast }
+        # Output is discarded so a stray value never joins the pipeline's return value.
+        try { $null = & $a.run $Evidence $Results $Eval $Graph $Blast }
         catch {
             $msg = Protect-VsatText $_.Exception.Message
             Write-VsatLog -Level warn -Source $a.name -Message "Analyzer failed: $msg"
@@ -235,9 +236,15 @@ function Write-VsatOutputs {
     Export-VsatCsv -Rows @(Get-VsatChangeRows -Results $Results) -Columns @('id', 'utc', 'endpointId', 'assetId', 'assetName', 'user', 'category', 'action', 'source', 'checks') -Path (Join-Path $OutputDir 'changes.csv')
     Write-VsatFile -Path (Join-Path $OutputDir 'collection.log') -Content (Get-VsatLogText)
     $names = @('evidence.json', 'results.json', 'report.html', 'attack-layer.json', 'findings.csv', 'worklist.csv', 'changes.csv', 'collection.log')
+    # A writer that fails loses only its own file, never the package. Its last output is the content.
     $extra = @(foreach ($w in @($script:VsatOutputWriters | Sort-Object { [int]$_.order })) {
-            Write-VsatFile -Path (Join-Path $OutputDir $w.name) -Content ([string](& $w.write $Evidence $Results))
-            $w.name
+            try {
+                if ($w.name -notmatch '^[a-z0-9][a-z0-9.-]*$' -or $w.name -in $names) { throw "invalid or reserved file name '$($w.name)'" }
+                $content = [string]@(& $w.write $Evidence $Results)[-1]
+                Write-VsatFile -Path (Join-Path $OutputDir $w.name) -Content $content
+                $w.name
+            }
+            catch { Write-VsatLog -Level warn -Source 'output' -Message "Output writer $($w.name) failed; file skipped: $(Protect-VsatText $_.Exception.Message)" }
         })
     $names += $extra
     $manifest = New-VsatManifest -Results $Results -OutputDir $OutputDir -Names $names

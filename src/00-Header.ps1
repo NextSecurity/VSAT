@@ -83,15 +83,16 @@
     evidence package and a manifest with hashes and the receipt code. Works with -Demo and -Replay.
 .PARAMETER ImportEvidence
     Folder with import.json and the inventory exports it lists (facility, network, identity,
-    backup). Files are read offline; a rejected file is reported and makes the run exit 2.
+    backup), read offline. Not available in this build yet.
 .PARAMETER Scenario
-    Scenario file for the offline what-if model. Results are labeled simulated.
+    Scenario file for the offline what-if model. Not available in this build yet.
 .PARAMETER Plan
-    Plan file from an earlier run: item status is checked against this run's evidence.
+    Plan file from an earlier run, checked against this run's evidence. Not available in this build yet.
 .PARAMETER VerifyEvidence
     Check an assessment.vsat.zip and its detached signature, then replay it. Runs alone.
+    Not available in this build yet.
 .PARAMETER SignEvidence
-    Sign the evidence package with this SSH key (ssh-keygen -Y). The key stays with you.
+    Sign the evidence package with this SSH key (ssh-keygen -Y). Not available in this build yet.
 .PARAMETER TrustedSigners
     OpenSSH allowed_signers file for -VerifyEvidence and signed attestations in -ImportEvidence.
 

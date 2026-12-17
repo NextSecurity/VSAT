@@ -126,9 +126,15 @@ Describe 'Evidence package import safety' {
 Describe 'v3 seams' {
     It 'writes registered output files before the manifest and the zip' {
         $out = Join-Path $script:Out 'writer'
-        $script:VsatOutputWriters.Add(@{ name = 'v3-test.json'; order = 50; write = { param($Evidence, $Results) '{"rules":' + @($Results.rules).Count + '}' } })
+        $script:VsatOutputWriters.Add(@{ name = 'v3-test.json'; order = 50; write = { param($Evidence, $Results) 'stray'; '{"rules":' + @($Results.rules).Count + '}' } })
+        $script:VsatOutputWriters.Add(@{ name = 'v3-broken.json'; order = 40; write = { param($Evidence, $Results) throw 'writer bug' } })
+        $script:VsatOutputWriters.Add(@{ name = 'results.json'; order = 45; write = { param($Evidence, $Results) '{}' } })
         try { $files = Write-VsatOutputs -Evidence $script:Ev -Results $script:Res -OutputDir $out }
-        finally { $script:VsatOutputWriters.RemoveAt($script:VsatOutputWriters.Count - 1) }
+        finally { 1..3 | ForEach-Object { $script:VsatOutputWriters.RemoveAt($script:VsatOutputWriters.Count - 1) } }
+        # A failing or clashing writer loses only its own file; the package and receipt are still written.
+        Join-Path $out 'v3-broken.json' | Should -Not -Exist
+        (Get-Content -Raw (Join-Path $out 'results.json') | ConvertFrom-Json).findings | Should -Not -BeNullOrEmpty
+        $script:VsatLastReceipt | Should -Match '^VSAT-'
         $files | Should -Contain 'v3-test.json'
         (Get-Content -Raw (Join-Path $out 'v3-test.json') | ConvertFrom-Json).rules | Should -Be @($script:Res.rules).Count
         (Get-Content -Raw (Join-Path $out 'manifest.json') | ConvertFrom-Json).files.name | Should -Contain 'v3-test.json'
@@ -136,9 +142,11 @@ Describe 'v3 seams' {
     }
     It 'runs registered analyzers in order and survives one that throws' {
         $script:VsatAnalyzers.Add(@{ name = 'seam-b'; order = 20; run = { param($Evidence, $Results) throw "seam-a ran first: $($Results.analysis.Contains('seam-a'))" } })
-        $script:VsatAnalyzers.Add(@{ name = 'seam-a'; order = 10; run = { param($Evidence, $Results, $Eval, $Graph, $Blast) $Results.analysis['seam-a'] = [ordered]@{ edges = @($Graph.edges).Count -gt 0; paths = $null -ne $Blast } } })
-        try { $r = Get-TestResults }
+        $script:VsatAnalyzers.Add(@{ name = 'seam-a'; order = 10; run = { param($Evidence, $Results, $Eval, $Graph, $Blast) $Results.analysis['seam-a'] = [ordered]@{ edges = @($Graph.edges).Count -gt 0; paths = $null -ne $Blast }; 'stray'; 42 } })
+        try { $all = @(Get-TestResults); $r = $all[0] }
         finally { $script:VsatAnalyzers.RemoveAt($script:VsatAnalyzers.Count - 1); $script:VsatAnalyzers.RemoveAt($script:VsatAnalyzers.Count - 1) }
+        $all.Count | Should -Be 1
+        $r | Should -BeOfType [System.Collections.Specialized.OrderedDictionary]
         $r.analysis['seam-a'].edges | Should -BeTrue
         $r.analysis['seam-a'].paths | Should -BeTrue
         $r.analysis['seam-b'].status | Should -Be 'error'
@@ -149,19 +157,24 @@ Describe 'v3 seams' {
     It 'calls the mode hooks in order and stops on an exit code' {
         $seen = [System.Collections.Generic.List[string]]::new()
         $script:VsatModeHandlers['Scenario'] = @{
-            validate = { param($A) $seen.Add('validate') }.GetNewClosure()
-            beforeAnalysis = { param($A, $Evidence) $seen.Add("before:$(@($Evidence.assets).Count -gt 0)") }.GetNewClosure()
-            afterPackage = { param($A, $OutputDir, $Results) $seen.Add("after:$(Test-Path (Join-Path $OutputDir 'assessment.vsat.zip')):$($Results.status.exitCode)") }.GetNewClosure()
+            # Each hook also emits stray output (an int, a string); none of it may stop or change the run.
+            validate = { param($A) $seen.Add('validate'); 'stray' }.GetNewClosure()
+            beforeAnalysis = { param($A, $Evidence) $seen.Add("before:$(@($Evidence.assets).Count -gt 0)"); 0 }.GetNewClosure()
+            afterPackage = { param($A, $OutputDir, $Results) $seen.Add("after:$(Test-Path (Join-Path $OutputDir 'assessment.vsat.zip')):$($Results.status.exitCode):pack=$(Test-Path (Join-Path $OutputDir 'audit-pack'))"); 4 }.GetNewClosure()
         }
-        $script:VsatModeHandlers['VerifyEvidence'] = @{ validate = { param($A) }; beforeReplay = { param($A, $OutputDir) 2 } }
+        $script:VsatModeHandlers['VerifyEvidence'] = @{ validate = { param($A) }; beforeReplay = { param($A, $OutputDir) 7; @{ exitCode = 2 } } }
+        $script:VsatSummaryLines.Add({ param($Results) 'stray summary'; 3 })
         $key = Join-Path $script:Out 'scenario.json'; [IO.File]::WriteAllText($key, '{}')
         try {
-            $demo = @(Invoke-VsatMain -A @{ Demo = $true; Cli = $true; Scenario = $key; NoBrowser = $true; OutputPath = (Join-Path $script:Out 'hooks') } 6>$null)
+            $demo = @(Invoke-VsatMain -A @{ Demo = $true; Cli = $true; Scenario = $key; AuditPack = $true; NoBrowser = $true; OutputPath = (Join-Path $script:Out 'hooks') } 6>$null)
             $ver = @(Invoke-VsatMain -A @{ VerifyEvidence = (Join-Path $PSScriptRoot 'fixtures/compat-2.8/assessment.vsat.zip'); Cli = $true; NoBrowser = $true; OutputPath = (Join-Path $script:Out 'hooks-v') } 6>$null)
         }
-        finally { $script:VsatModeHandlers.Remove('Scenario'); $script:VsatModeHandlers.Remove('VerifyEvidence') }
-        @($demo | Where-Object { $_ -is [int] })[-1] | Should -Be 1
-        @($seen) | Should -Be @('validate', 'before:True', 'after:True:1')
+        finally { $script:VsatModeHandlers.Remove('Scenario'); $script:VsatModeHandlers.Remove('VerifyEvidence'); $script:VsatSummaryLines.RemoveAt($script:VsatSummaryLines.Count - 1) }
+        @($demo | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] }) | Should -Be @(1)
+        @($ver | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] }) | Should -Be @(2)
+        # afterPackage (signing) runs after the zip and before the audit pack, which then copies it.
+        @($seen) | Should -Be @('validate', 'before:True', 'after:True:1:pack=False')
+        Join-Path $script:Out 'hooks/audit-pack' | Should -Exist
         @($ver | Where-Object { $_ -is [int] })[-1] | Should -Be 2
         Join-Path $script:Out 'hooks-v/results.json' | Should -Not -Exist
     }
@@ -191,21 +204,26 @@ Describe 'v3 CLI contract' {
     It 'refuses -SignEvidence and -TrustedSigners without a mode that uses them' {
         $r = Invoke-CliRun @('-SignEvidence', $script:Key, '-NoBrowser', '-OutputPath', (Join-Path $script:Cli 'sign'))
         $r.exit | Should -Be 3
-        $r.text | Should -Match '-SignEvidence'
+        $r.text | Should -Match '-SignEvidence needs -Cli, -Replay or -VerifyEvidence'
         $r = Invoke-CliRun @('-Demo', '-Cli', '-TrustedSigners', $script:Key, '-NoBrowser', '-OutputPath', (Join-Path $script:Cli 'trust'))
         $r.exit | Should -Be 3
-        $r.text | Should -Match '-TrustedSigners'
+        $r.text | Should -Match '-TrustedSigners is used only with'
         Join-Path $script:Cli 'trust/assessment.vsat.zip' | Should -Not -Exist
     }
     It 'refuses -ImportEvidence with -Replay' {
         $r = Invoke-CliRun @('-Replay', (Join-Path $PSScriptRoot 'fixtures/compat-2.8/assessment.vsat.zip'), '-ImportEvidence', $script:Out, '-Cli', '-NoBrowser', '-OutputPath', (Join-Path $script:Cli 'imp'))
         $r.exit | Should -Be 3
-        $r.text | Should -Match '-ImportEvidence'
+        $r.text | Should -Match 'cannot be combined with -Replay'
         Join-Path $script:Cli 'imp/results.json' | Should -Not -Exist
     }
     It 'refuses -VerifyEvidence with another mode and a missing path' {
         $r = Invoke-CliRun @('-VerifyEvidence', (Join-Path $PSScriptRoot 'fixtures/compat-2.8/assessment.vsat.zip'), '-Demo', '-Cli', '-NoBrowser', '-OutputPath', (Join-Path $script:Cli 'ver'))
         $r.exit | Should -Be 3
+        $r.text | Should -Match 'runs alone.*remove -Demo'
+        # Options that would change the replayed result are refused too (allow-list, not deny-list).
+        $r = Invoke-CliRun @('-VerifyEvidence', (Join-Path $PSScriptRoot 'fixtures/compat-2.8/assessment.vsat.zip'), '-ScopeFile', $script:Key, '-Cli', '-NoBrowser', '-OutputPath', (Join-Path $script:Cli 'ver2'))
+        $r.exit | Should -Be 3
+        $r.text | Should -Match 'runs alone.*remove -ScopeFile'
         $r = Invoke-CliRun @('-Demo', '-Cli', '-Scenario', (Join-Path $script:Out 'missing.json'), '-NoBrowser', '-OutputPath', (Join-Path $script:Cli 'scn'))
         $r.exit | Should -Be 3
         $r.text | Should -Match 'not found'

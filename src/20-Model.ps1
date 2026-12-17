@@ -12,6 +12,8 @@ $script:VsatOutputWriters = [System.Collections.Generic.List[object]]::new()
 $script:VsatSummaryLines = [System.Collections.Generic.List[object]]::new()
 # CLI modes, keyed by parameter name: @{ validate = { param($A) }; beforeReplay = { param($A, $OutputDir) }?;
 # beforeAnalysis = { param($A, $Evidence) }?; afterPackage = { param($A, $OutputDir, $Results) }? }
+# A hook stops the run only by returning @{ exitCode = <int> }; other output is discarded.
+# Summary lines print with Write-Host; their output is discarded too.
 $script:VsatModeHandlers = @{}
 
 function New-VsatEvidence {

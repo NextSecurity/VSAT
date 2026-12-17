@@ -101,15 +101,16 @@
     evidence package and a manifest with hashes and the receipt code. Works with -Demo and -Replay.
 .PARAMETER ImportEvidence
     Folder with import.json and the inventory exports it lists (facility, network, identity,
-    backup). Files are read offline; a rejected file is reported and makes the run exit 2.
+    backup), read offline. Not available in this build yet.
 .PARAMETER Scenario
-    Scenario file for the offline what-if model. Results are labeled simulated.
+    Scenario file for the offline what-if model. Not available in this build yet.
 .PARAMETER Plan
-    Plan file from an earlier run: item status is checked against this run's evidence.
+    Plan file from an earlier run, checked against this run's evidence. Not available in this build yet.
 .PARAMETER VerifyEvidence
     Check an assessment.vsat.zip and its detached signature, then replay it. Runs alone.
+    Not available in this build yet.
 .PARAMETER SignEvidence
-    Sign the evidence package with this SSH key (ssh-keygen -Y). The key stays with you.
+    Sign the evidence package with this SSH key (ssh-keygen -Y). Not available in this build yet.
 .PARAMETER TrustedSigners
     OpenSSH allowed_signers file for -VerifyEvidence and signed attestations in -ImportEvidence.
 
@@ -187,7 +188,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:VsatVersion = '2.8.0'
-$script:VsatBuildCommit = 'src-0f44bba0008eaa15'
+$script:VsatBuildCommit = 'src-8365eebac2565a5f'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -425,6 +426,8 @@ $script:VsatOutputWriters = [System.Collections.Generic.List[object]]::new()
 $script:VsatSummaryLines = [System.Collections.Generic.List[object]]::new()
 # CLI modes, keyed by parameter name: @{ validate = { param($A) }; beforeReplay = { param($A, $OutputDir) }?;
 # beforeAnalysis = { param($A, $Evidence) }?; afterPackage = { param($A, $OutputDir, $Results) }? }
+# A hook stops the run only by returning @{ exitCode = <int> }; other output is discarded.
+# Summary lines print with Write-Host; their output is discarded too.
 $script:VsatModeHandlers = @{}
 
 function New-VsatEvidence {
@@ -7771,7 +7774,8 @@ function Invoke-VsatAnalyzers {
     # results.analysis key and never aborts the run or changes findings and exit code.
     param($Evidence, $Results, $Eval, $Graph, $Blast)
     foreach ($a in @($script:VsatAnalyzers | Sort-Object { [int]$_.order })) {
-        try { & $a.run $Evidence $Results $Eval $Graph $Blast }
+        # Output is discarded so a stray value never joins the pipeline's return value.
+        try { $null = & $a.run $Evidence $Results $Eval $Graph $Blast }
         catch {
             $msg = Protect-VsatText $_.Exception.Message
             Write-VsatLog -Level warn -Source $a.name -Message "Analyzer failed: $msg"
@@ -7948,9 +7952,15 @@ function Write-VsatOutputs {
     Export-VsatCsv -Rows @(Get-VsatChangeRows -Results $Results) -Columns @('id', 'utc', 'endpointId', 'assetId', 'assetName', 'user', 'category', 'action', 'source', 'checks') -Path (Join-Path $OutputDir 'changes.csv')
     Write-VsatFile -Path (Join-Path $OutputDir 'collection.log') -Content (Get-VsatLogText)
     $names = @('evidence.json', 'results.json', 'report.html', 'attack-layer.json', 'findings.csv', 'worklist.csv', 'changes.csv', 'collection.log')
+    # A writer that fails loses only its own file, never the package. Its last output is the content.
     $extra = @(foreach ($w in @($script:VsatOutputWriters | Sort-Object { [int]$_.order })) {
-            Write-VsatFile -Path (Join-Path $OutputDir $w.name) -Content ([string](& $w.write $Evidence $Results))
-            $w.name
+            try {
+                if ($w.name -notmatch '^[a-z0-9][a-z0-9.-]*$' -or $w.name -in $names) { throw "invalid or reserved file name '$($w.name)'" }
+                $content = [string]@(& $w.write $Evidence $Results)[-1]
+                Write-VsatFile -Path (Join-Path $OutputDir $w.name) -Content $content
+                $w.name
+            }
+            catch { Write-VsatLog -Level warn -Source 'output' -Message "Output writer $($w.name) failed; file skipped: $(Protect-VsatText $_.Exception.Message)" }
         })
     $names += $extra
     $manifest = New-VsatManifest -Results $Results -OutputDir $OutputDir -Names $names
@@ -9196,7 +9206,7 @@ function Write-VsatSummary {
     }
     Write-VsatTimingTable
     foreach ($line in @($script:VsatSummaryLines)) {
-        try { & $line $Results } catch { Write-VsatLog -Level warn -Source 'summary' -Message "Summary line failed: $(Protect-VsatText $_.Exception.Message)" }
+        try { $null = & $line $Results } catch { Write-VsatLog -Level warn -Source 'summary' -Message "Summary line failed: $(Protect-VsatText $_.Exception.Message)" }
     }
     Write-VsatReceiptLine $Receipt
     Write-Host ''
@@ -9204,15 +9214,19 @@ function Write-VsatSummary {
 
 function Complete-VsatRun {
     # Shared tail for CLI, replay and demo: analysis, outputs, summary.
-    param($Evidence, [string]$ProfileName, [string]$OutputDir, $BaselineEvidence, [switch]$Redact, $ReceiptCheck, [switch]$AuditPack)
+    # -A: the CLI arguments; v3 afterPackage hooks (signing) run after the zip and receipt and
+    # before the audit pack, so the pack copies the signature too. stop = a hook's exit code.
+    param($Evidence, [string]$ProfileName, [string]$OutputDir, $BaselineEvidence, [switch]$Redact, $ReceiptCheck, [switch]$AuditPack, [hashtable]$A)
     $results = Invoke-VsatAnalysisPipeline -Evidence $Evidence -ProfileName $ProfileName -BaselineEvidence $BaselineEvidence
     if ($ReceiptCheck) { $results.receiptVerification = $ReceiptCheck }
     Update-VsatProgress -Phase 'writing' -Message 'Writing report and evidence package' -Step
     $script:VsatLastReceipt = $null
     $files = Write-VsatOutputs -Evidence $Evidence -Results $results -OutputDir $OutputDir -Redact:$Redact
+    $stop = if ($A) { Invoke-VsatModeHook -A $A -Hook afterPackage -HookArgs @($OutputDir, $results) } else { $null }
+    if ($null -ne $stop) { return @{ results = $results; files = $files; receipt = $script:VsatLastReceipt; stop = $stop } }
     # The audit pack copies the finished package and repeats its receipt, so it is written last.
     if ($AuditPack) { $files = @($files) + @(Write-VsatAuditPack -Results $results -OutputDir $OutputDir) }
-    return @{ results = $results; files = $files; receipt = $script:VsatLastReceipt }
+    return @{ results = $results; files = $files; receipt = $script:VsatLastReceipt; stop = $null }
 }
 
 # v3 CLI modes, in the order their hooks run. -TrustedSigners is an input of VerifyEvidence/ImportEvidence.
@@ -9226,7 +9240,9 @@ function Test-VsatV3Arguments {
     if (-not $bound.Count) { return $null }
     if ($A.Doctor -or $A.ExportCollector) { return "-$($bound[0]) cannot be combined with -Doctor or -ExportCollector." }
     if ($A.VerifyEvidence) {
-        $other = @(@('Demo', 'Replay', 'Server', 'NsxServer', 'HyperVServer', 'HyperVEvidence', 'KvmServer', 'KvmEvidence', 'CollectOnly', 'ImportEvidence', 'Scenario', 'Plan', 'SignEvidence', 'Baseline', 'Receipt', 'AuditPack', 'Redact') | Where-Object { $A[$_] })
+        # Allow-list: any other option (scope file, profile, engagement window...) would change
+        # the replayed result, so the report would no longer match the signed package.
+        $other = @($A.Keys | Where-Object { $A[$_] -and $_ -notin @('VerifyEvidence', 'TrustedSigners', 'OutputPath', 'Cli', 'NoBrowser') -and -not ($_ -eq 'Profile' -and $A[$_] -eq 'standard') } | Sort-Object)
         if ($other.Count) { return "-VerifyEvidence runs alone (only -TrustedSigners and -OutputPath go with it); remove -$($other[0])." }
     }
     elseif (-not ($A.Cli -or $A.Replay)) { return "-$($bound[0]) needs -Cli, -Replay or -VerifyEvidence; the local UI does not take it." }
@@ -9240,20 +9256,21 @@ function Test-VsatV3Arguments {
     foreach ($p in @($script:VsatV3Params | Where-Object { $A[$_] })) {
         $h = $script:VsatModeHandlers[$p]
         if (-not $h) { return "-$p is not available in this build." }
-        if ($h.validate) { try { & $h.validate $A } catch { return "-${p}: $($_.Exception.Message)" } }
+        if ($h.validate) { try { $null = & $h.validate $A } catch { return "-${p}: $($_.Exception.Message)" } }
     }
     return $null
 }
 
 function Invoke-VsatModeHook {
     # Runs one hook (beforeReplay, beforeAnalysis, afterPackage) of every bound v3 mode, in
-    # $script:VsatV3Params order. A hook that returns an [int] stops the run with that exit code.
+    # $script:VsatV3Params order. A hook stops the run only by returning @{ exitCode = <int> };
+    # any other output is discarded.
     param([Parameter(Mandatory)][hashtable]$A, [Parameter(Mandatory)][string]$Hook, [object[]]$HookArgs = @())
     foreach ($p in @($script:VsatV3Params | Where-Object { $A[$_] })) {
         $h = $script:VsatModeHandlers[$p]
         if (-not $h -or -not $h[$Hook]) { continue }
-        $code = @(& $h[$Hook] $A @HookArgs | Where-Object { $_ -is [int] })
-        if ($code.Count) { return $code[-1] }
+        $stop = @(& $h[$Hook] $A @HookArgs | Where-Object { $_ -is [System.Collections.IDictionary] -and $_.Contains('exitCode') })
+        if ($stop.Count) { return [int]$stop[-1].exitCode }
     }
 }
 
@@ -9388,9 +9405,8 @@ function Invoke-VsatMainBody {
         if ($scope) { Merge-VsatScopeOverrides -Scope $scope -EvidenceScope $ev.scope }
         $stop = Invoke-VsatModeHook -A $A -Hook beforeAnalysis -HookArgs @(, $ev)
         if ($null -ne $stop) { return $stop }
-        $r = Complete-VsatRun -Evidence $ev -ProfileName $profileName -OutputDir $outDir -BaselineEvidence $baseline -Redact:$A.Redact -ReceiptCheck $receiptCheck -AuditPack:([bool]$A.AuditPack)
-        $stop = Invoke-VsatModeHook -A $A -Hook afterPackage -HookArgs @($outDir, $r.results)
-        if ($null -ne $stop) { return $stop }
+        $r = Complete-VsatRun -Evidence $ev -ProfileName $profileName -OutputDir $outDir -BaselineEvidence $baseline -Redact:$A.Redact -ReceiptCheck $receiptCheck -AuditPack:([bool]$A.AuditPack) -A $A
+        if ($null -ne $r.stop) { return $r.stop }
         Write-VsatSummary -Results $r.results -OutputDir $outDir -Files $r.files -Receipt $r.receipt
         if (-not $A.Cli -and -not $A.NoBrowser) { Open-VsatBrowser (Join-Path $outDir 'report.html') }
         return $r.results.status.exitCode
@@ -9411,9 +9427,8 @@ function Invoke-VsatMainBody {
             Write-VsatCollectSummary -Evidence $ev -OutputDir $outDir -Files $c.files -Receipt $c.receipt
             return 0
         }
-        $r = Complete-VsatRun -Evidence $ev -ProfileName $profileName -OutputDir $outDir -BaselineEvidence $baseline -Redact:$A.Redact -AuditPack:([bool]$A.AuditPack)
-        $stop = Invoke-VsatModeHook -A $A -Hook afterPackage -HookArgs @($outDir, $r.results)
-        if ($null -ne $stop) { return $stop }
+        $r = Complete-VsatRun -Evidence $ev -ProfileName $profileName -OutputDir $outDir -BaselineEvidence $baseline -Redact:$A.Redact -AuditPack:([bool]$A.AuditPack) -A $A
+        if ($null -ne $r.stop) { return $r.stop }
         Write-VsatSummary -Results $r.results -OutputDir $outDir -Files $r.files -Receipt $r.receipt
         return $r.results.status.exitCode
     }
@@ -9465,9 +9480,8 @@ function Invoke-VsatMainBody {
             Write-VsatCollectSummary -Evidence $ev -OutputDir $outDir -Files $c.files -Receipt $c.receipt
             return (Get-VsatCollectOnlyExitCode -Evidence $ev)
         }
-        $r = Complete-VsatRun -Evidence $ev -ProfileName $profileName -OutputDir $outDir -BaselineEvidence $baseline -Redact:$A.Redact -AuditPack:([bool]$A.AuditPack)
-        $stop = Invoke-VsatModeHook -A $A -Hook afterPackage -HookArgs @($outDir, $r.results)
-        if ($null -ne $stop) { return $stop }
+        $r = Complete-VsatRun -Evidence $ev -ProfileName $profileName -OutputDir $outDir -BaselineEvidence $baseline -Redact:$A.Redact -AuditPack:([bool]$A.AuditPack) -A $A
+        if ($null -ne $r.stop) { return $r.stop }
         Write-VsatSummary -Results $r.results -OutputDir $outDir -Files $r.files -Receipt $r.receipt
         return $r.results.status.exitCode
     }
