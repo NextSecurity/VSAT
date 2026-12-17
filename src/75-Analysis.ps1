@@ -318,6 +318,11 @@ function Get-VsatImpact {
     $ev = $Context.evidence
     $list = [System.Collections.Generic.List[object]]::new()
     $vmsOnHost = @{}; $vmsOnDs = @{}; $vmsOnNet = @{}
+    # Redundancy is never inferred from a device count; only an imported `any` (OR) group declares it.
+    $anyGroup = @{}
+    foreach ($g in @($ev.assets | Where-Object { $_.type -eq 'redundancy-group' -and (Get-VsatProp $_ 'facts.import.value.mode') -eq 'any' })) {
+        foreach ($m in @(Get-VsatProp $g 'facts.import.value.members' @())) { if ($m -and -not $anyGroup.ContainsKey([string]$m)) { $anyGroup[[string]$m] = $g.id } }
+    }
     foreach ($r in $ev.relationships) {
         switch ($r.type) {
             'runs-on' { if (-not $vmsOnHost[$r.target]) { $vmsOnHost[$r.target] = [System.Collections.Generic.List[string]]::new() }; $vmsOnHost[$r.target].Add($r.source) }
@@ -355,7 +360,9 @@ function Get-VsatImpact {
         foreach ($u in $ups) {
             $effect = if ($ups.Count -ge 2) { 'degraded' } else { 'outage' }
             $aff = @($vms | Select-Object -First $MaxAffected | ForEach-Object { [ordered]@{ asset = $_; effect = $effect; reason = $(if ($effect -eq 'degraded') { "$($ups.Count) uplinks on $($sw.name)" } else { "single uplink on $($sw.name)" }) } })
-            if ($aff.Count) { $list.Add([ordered]@{ component = $u; componentType = 'pnic'; affected = $aff; redundancy = $(if ($ups.Count -ge 2) { 'redundant' } else { 'none' }); notes = @('Upstream physical redundancy is unknown unless LLDP/CDP shows distinct neighbors') }) }
+            $red = if ($ups.Count -lt 2) { 'none' } elseif ($anyGroup[$u]) { 'redundant' } else { 'unverified' }
+            $why = "$($ups.Count) uplinks observed; " + $(if ($red -eq 'redundant') { "declared redundancy group $($anyGroup[$u])" } else { 'no redundancy group declared' })
+            if ($aff.Count) { $list.Add([ordered]@{ component = $u; componentType = 'pnic'; affected = $aff; redundancy = $red; reason = $why; notes = @('Upstream physical redundancy is unknown unless LLDP/CDP shows distinct neighbors') }) }
         }
     }
     foreach ($ec in @($ev.assets | Where-Object { $_.type -eq 'nsx-edge-cluster' })) {
@@ -373,7 +380,9 @@ function Get-VsatImpact {
         $members = [int]$ec.props.memberCount
         $effect = if ($members -ge 2) { 'degraded' } else { 'outage' }
         $aff = @($vms | Select-Object -Unique -First $MaxAffected | ForEach-Object { [ordered]@{ asset = $_; effect = $effect; reason = "North-south and gateway services via $($ec.name) ($members edge node(s))" } })
-        $list.Add([ordered]@{ component = $ec.id; componentType = 'nsx-edge-cluster'; affected = $aff; redundancy = $(if ($members -ge 2) { 'redundant' } else { 'none' }); notes = @('East-west distributed routing continues without edges', 'Physical uplink redundancy of edge nodes is unknown') })
+        $red = if ($members -lt 2) { 'none' } elseif ($anyGroup[$ec.id]) { 'redundant' } else { 'unverified' }
+        $why = "$members edge nodes observed; " + $(if ($red -eq 'redundant') { "declared redundancy group $($anyGroup[$ec.id])" } else { 'no redundancy group declared' })
+        $list.Add([ordered]@{ component = $ec.id; componentType = 'nsx-edge-cluster'; affected = $aff; redundancy = $red; reason = $why; notes = @('East-west distributed routing continues without edges', 'Physical uplink redundancy of edge nodes is unknown') })
     }
     foreach ($nb in @($ev.assets | Where-Object { $_.type -eq 'physical-neighbor' })) {
         $pn = @($Context.in[$nb.id] | Where-Object { $_.type -eq 'neighbor' } | ForEach-Object { $_.source })

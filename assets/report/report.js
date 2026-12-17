@@ -1617,7 +1617,7 @@
   // ---------- failure impact ----------
   function renderImpact(el) {
     const imp = arr(analysis.impact).filter(function (x) { return x && typeof x === 'object'; });
-    el.appendChild(h('div', { class: 'notice notice-info' }, h('strong', null, 'Configuration-based model, no failure injection'), 'Effects are predicted from HA, placement and redundancy configuration. Physical redundancy outside the collected scope is marked unknown.'));
+    el.appendChild(h('div', { class: 'notice notice-info' }, h('strong', null, 'Configuration-based model, no failure injection'), 'Effects are predicted from HA, placement and redundancy configuration. Two uplinks or edge nodes do not prove redundancy: it reads unverified unless a redundancy group is declared. Physical redundancy outside the collected scope is marked unknown.'));
     if (!imp.length) { el.appendChild(h('p', { class: 'muted' }, 'No failure-impact analysis in this run.')); return; }
     const sel = h('select', { id: 'imp-comp' }, imp.map(function (x, i) { return h('option', { value: String(i) }, assetName(x.component) + ' (' + typeLabel(x.componentType || assetType(x.component)) + ') — ' + arr(x.affected).length + ' affected'); }));
     const detail = h('div', { class: 'card' });

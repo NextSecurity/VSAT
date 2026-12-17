@@ -12989,7 +12989,8 @@
       "reason": "north-south connectivity lost; east-west within segment continues"
      }
     ],
-    "redundancy": "redundant",
+    "redundancy": "unverified",
+    "reason": "2 edge nodes observed; no redundancy group declared",
     "notes": [
      "2 edge nodes, both on Mgmt hosts — anti-affinity not verified"
     ]

@@ -171,7 +171,8 @@ does not expose it). Only `ok` and `absent` can yield `PASS`/`FAIL`.
     "impact": [
       { "component": "<assetId>", "componentType": "host|datastore|pnic|vds|nsx-edge-cluster|nsx-t0",
         "affected": [ { "asset": "<vm id>", "effect": "outage|restart-expected|degraded|unknown", "reason": "…" } ],
-        "redundancy": "none|redundant|unknown", "notes": ["physical redundancy unknown"] }
+        "redundancy": "none|redundant|unverified|unknown", "reason": "2 uplinks observed; no redundancy group declared",
+        "notes": ["physical redundancy unknown"] }
     ],
     "workPackages": [
       { "id": "WP-ESXI-SERVICES", "title": "…", "team": "Virtualization", "findingIds": ["F-…"],

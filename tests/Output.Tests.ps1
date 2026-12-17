@@ -277,8 +277,34 @@ Describe 'Analysis features' {
         $dmzHost = $i | Where-Object { $_.componentType -eq 'host' -and $_.component -eq 'ep-vc01:host-40' }
         $dmzHost.redundancy | Should -Be 'none'          # cl-dmz has HA disabled
         ($i | Where-Object { $_.componentType -eq 'host' -and $_.component -eq 'ep-vc01:host-10' }).redundancy | Should -Be 'redundant'
-        ($i | Where-Object { $_.componentType -eq 'nsx-edge-cluster' }).redundancy | Should -Be 'redundant'
+        ($i | Where-Object { $_.componentType -eq 'nsx-edge-cluster' }).redundancy | Should -Be 'unverified'
         ($i | Where-Object { $_.componentType -eq 'host' } | Select-Object -First 1).notes -join ' ' | Should -Match 'not proof'
+    }
+    It 'never infers redundancy from two devices' {
+        $i = @($script:Res.analysis.impact)
+        $pair = @($i | Where-Object { $_.componentType -eq 'pnic' -and @($_.affected | Where-Object { $_.effect -eq 'degraded' }).Count })
+        $pair.Count | Should -BeGreaterThan 0
+        foreach ($x in $pair) {
+            $x.redundancy | Should -Be 'unverified'
+            $x.reason | Should -Match '^\d+ uplinks observed; no redundancy group declared'
+        }
+        $ec = @($i | Where-Object { $_.componentType -eq 'nsx-edge-cluster' })[0]
+        $ec.reason | Should -Match '^\d+ edge nodes observed; no redundancy group declared'
+        @($ec.affected | Where-Object { $_.effect -ne 'degraded' }) | Should -BeNullOrEmpty
+        @($i | Where-Object { $_.componentType -eq 'pnic' -and @($_.affected | Where-Object { $_.effect -eq 'outage' }).Count } | Where-Object { $_.redundancy -ne 'none' }) | Should -BeNullOrEmpty
+    }
+    It 'reads redundancy only from a declared any-group that covers the component' {
+        $ev = Get-TestEvidence
+        $ctx = New-VsatRuleContext -Evidence $ev -ProfileName standard
+        $pnic = @(Get-VsatImpact -Context $ctx | Where-Object { $_.redundancy -eq 'unverified' -and $_.componentType -eq 'pnic' })[0].component
+        $ec = @($ev.assets | Where-Object { $_.type -eq 'nsx-edge-cluster' })[0].id
+        $ev.assets.Add([ordered]@{ id = 'import:dcim:rg-any'; type = 'redundancy-group'; name = 'rg-any'; facts = @{ import = @{ status = 'ok'; value = @{ mode = 'any'; members = @($pnic, 'import:dcim:other') } } } })
+        $ev.assets.Add([ordered]@{ id = 'import:dcim:rg-all'; type = 'redundancy-group'; name = 'rg-all'; facts = @{ import = @{ status = 'ok'; value = @{ mode = 'all'; members = @($ec) } } } })
+        $i = @(Get-VsatImpact -Context (New-VsatRuleContext -Evidence $ev -ProfileName standard))
+        $p = @($i | Where-Object { $_.component -eq $pnic })[0]
+        $p.redundancy | Should -Be 'redundant'
+        $p.reason | Should -Match 'declared redundancy group import:dcim:rg-any'
+        @($i | Where-Object { $_.component -eq $ec })[0].redundancy | Should -Be 'unverified'
     }
     It 'groups remediation into work packages with rollback and validation' {
         foreach ($w in $script:Res.analysis.workPackages) { $w.rollback | Should -Not -BeNullOrEmpty; $w.validation | Should -Not -BeNullOrEmpty }
