@@ -210,7 +210,7 @@ ul, ol { list-style: none; }
   padding: 6px 0; transition: color .15s var(--ease);
 }
 .pin-details summary::-webkit-details-marker { display: none; }
-.pin-details summary::before { content: "\25B8"; font-size: 10px; transition: transform .15s var(--ease); }
+.pin-details summary::before { content: "\25B8"; font-size: 13px; transition: transform .15s var(--ease); }
 .pin-details[open] summary::before { transform: rotate(90deg); }
 .pin-details summary:hover { color: var(--ink); }
 .pin-details .oneliner { margin-top: var(--s1); }
@@ -390,7 +390,7 @@ code.st { background: transparent; }
 .limits { background: var(--rack); }
 .memo {
   background: var(--paper); color: var(--paper-ink);
-  border-radius: var(--r-md); padding: var(--s6);
+  border-radius: 0 0 var(--r-md) var(--r-md); padding: var(--s6);
   display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: var(--s3) var(--s6);
   border-top: 6px solid var(--amber);
 }
@@ -639,9 +639,26 @@ code.st { background: transparent; }
 .v3-col p { color: var(--ink-2); }
 @media (max-width: 860px) { .v3-grid { grid-template-columns: minmax(0, 1fr); } }
 
-/* Run pipeline diagram: a light panel on the dark page, scrollable sideways on narrow screens */
+/* Run pipeline diagram: a light panel on the dark page. Its labels are too small to read inline on
+   phones, so the whole diagram links to the SVG, where the browser's own zoom takes over. */
 .flow { margin-top: var(--s7); margin-bottom: 0; }
-.flow-frame { overflow-x: auto; border: 1px solid var(--cable-2); border-radius: var(--r-md); background: #F5F7F9; }
-.flow-frame img { width: 100%; min-width: 760px; height: auto; }
-.flow-cap { margin-top: var(--s2); font-size: 14px; color: var(--ink-3); }
-@media (min-width: 861px) { .flow-cap { display: none; } }
+.flow-frame { display: block; border: 1px solid var(--cable-2); border-radius: var(--r-md); background: #F5F7F9; overflow: hidden; cursor: zoom-in; }
+.flow-frame img { width: 100%; height: auto; }
+.flow-cap { margin-top: var(--s2); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2); font-size: 14px; color: var(--ink-3); }
+.flow-open { min-height: 44px; font-size: 15px; }
+@media (max-width: 640px) { .flow-open { flex: 1 1 100%; } }
+
+/* Without JS: show every report view and both one-liners, and drop the controls that need the script */
+html:not(.js) .copy, html:not(.js) .os-switch, html:not(.js) .viewer-tabs, html:not(.js) .viewer-caption { display: none; }
+html:not(.js) .viewer { display: block; }
+html:not(.js) .panel[hidden], html:not(.js) .pin-details[hidden] { display: block; }
+html:not(.js) .oneliner[hidden] { display: flex; }
+html:not(.js) .panel + .panel { border-top: 1px solid var(--cable-2); }
+
+/* Touch screens: every control gets a 44px target */
+@media (pointer: coarse) {
+  .top-gh, .os-tab, .copy { min-height: 44px; }
+  .pin-details summary { min-height: 44px; }
+}
+
+::selection { background: var(--amber); color: var(--amber-ink); }

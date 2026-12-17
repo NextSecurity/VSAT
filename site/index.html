@@ -91,7 +91,7 @@
         <a class="btn btn-primary" href="https://github.com/NextSecurity/VSAT/releases">Download VSAT __VSAT_VERSION__</a>
         <a class="btn btn-quiet" href="demo/report.html">Open the demo report</a>
       </div>
-      <p class="oneliner-lede">Downloads VSAT, checks it wasn't tampered with, then runs the safe built-in demo. Re-running the same line later updates to the newest release.</p>
+      <p class="oneliner-lede">Downloads VSAT, checks it wasn't tampered with, then runs the safe built-in demo. Run the same line again later to update to the newest release.</p>
       <div class="os-switch" data-os-switch role="group" aria-label="Operating system">
         <button type="button" class="os-tab" data-os="win" aria-pressed="true">Windows</button>
         <button type="button" class="os-tab" data-os="unix" aria-pressed="false">Linux / macOS</button>
@@ -469,10 +469,13 @@
 
   <figure class="wrap flow">
     <h3 id="flow-title" class="watch-title">How a run moves data</h3>
-    <div class="flow-frame" role="region" aria-labelledby="flow-title" tabindex="0">
+    <a class="flow-frame" href="assets/vsat-run-dataflow.svg" tabindex="-1">
       <img src="assets/vsat-run-dataflow.svg" width="1068" height="740" loading="lazy" decoding="async" alt="Pipeline of one VSAT run in five stages. Endpoints: vCenter and ESXi through PowerCLI read cmdlets, NSX Manager through REST with a GET allowlist, Hyper-V through remoting or offline, KVM/libvirt over SSH with a pinned host key, or -Replay of a saved .vsat.zip. Evidence: everything lands in evidence.json, next to a dated advisories.json snapshot. Rules: the rule engine evaluates 201 rules into 6 result states. Analysis: findings feed the security graph for paths and blast radius, and work packages grouped by action and team. Outputs: results.json renders report.html, the evidence package is assessment.vsat.zip, and the receipt code read to the auditor proves the package.">
-    </div>
-    <figcaption class="flow-cap">Endpoints, evidence, rules, analysis, outputs, receipt. On a narrow screen, scroll the diagram sideways.</figcaption>
+    </a>
+    <figcaption class="flow-cap">
+      <span>Endpoints, evidence, rules, analysis, outputs, receipt.</span>
+      <a class="btn btn-quiet flow-open" href="assets/vsat-run-dataflow.svg">Open the diagram full size</a>
+    </figcaption>
   </figure>
 
   <div class="wrap run-grid run-watch">
