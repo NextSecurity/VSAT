@@ -91,7 +91,7 @@
         <a class="btn btn-primary" href="https://github.com/NextSecurity/VSAT/releases">Download VSAT __VSAT_VERSION__</a>
         <a class="btn btn-quiet" href="demo/report.html">Open the demo report</a>
       </div>
-      <p class="oneliner-lede">Downloads VSAT, checks it wasn't tampered with, then runs the safe built-in demo. Re-running the same line later updates to the newest release.</p>
+      <p class="oneliner-lede">Downloads VSAT, checks it wasn't tampered with, then runs the safe built-in demo. Run the same line again later to update to the newest release.</p>
       <div class="os-switch" data-os-switch role="group" aria-label="Operating system">
         <button type="button" class="os-tab" data-os="win" aria-pressed="true">Windows</button>
         <button type="button" class="os-tab" data-os="unix" aria-pressed="false">Linux / macOS</button>
@@ -161,6 +161,44 @@
     </div>
     <figcaption>The topology view of the demo report, generated from the built-in synthetic <code>example.local</code> lab. Every screenshot on this page comes from that same file.</figcaption>
   </figure>
+</section>
+
+<section id="path" class="path" aria-labelledby="path-title">
+  <div class="path-pin">
+    <div class="wrap path-in">
+      <div class="path-head">
+        <p class="path-label">Attack path AP-001, from the demo report</p>
+        <h2 id="path-title" class="display">From web01 to db01 in five&nbsp;hops.</h2>
+        <p class="path-lede">VSAT infers each path from segments, gateways and firewall rules, then explains it hop by hop and names the rule that lets the traffic through.</p>
+      </div>
+      <ol class="hops">
+        <li class="hop"><span class="hop-n">1</span><span class="hop-name">web01</span><span class="hop-meta">VM, via source</span></li>
+        <li class="hop"><span class="hop-n">2</span><span class="hop-name">seg-web</span><span class="hop-meta">NSX segment, via connects</span></li>
+        <li class="hop"><span class="hop-n">3</span><span class="hop-name">t1-prod</span><span class="hop-meta">Tier-1 GW, via routes</span></li>
+        <li class="hop"><span class="hop-n">4</span><span class="hop-name">seg-db</span><span class="hop-meta">NSX segment, via routes</span></li>
+        <li class="hop"><span class="hop-n">5</span><span class="hop-name">db01</span><span class="hop-meta">VM, via connects</span></li>
+      </ol>
+      <div class="path-rule">
+        <p class="rule-line"><span class="rule-k">Matched DFW rule</span> <code>temp-any-any</code> <span class="st st-fail">ALLOW</span></p>
+        <p class="rule-why">matches (sources ANY -&gt; destinations ANY); services ANY</p>
+        <p class="rule-note">Prerequisite: the attacker controls web01, or a workload in the same segment or zone. Configuration-inferred, not proof of reachability or exploitability; guest OS firewalls and upstream physical ACLs are not assessed. <a href="demo/report.html">Open the demo report</a></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="v3" class="section v3" aria-labelledby="v3-title" hidden>
+  <!-- V3-CONTENT -->
+  <div class="wrap">
+    <div class="sec-head">
+      <h2 id="v3-title" class="display">Section title</h2>
+      <p class="sec-lede">Reserved for v3 content.</p>
+    </div>
+    <div class="v3-grid">
+      <article class="v3-col"><h3>Column one</h3><p>Reserved for v3 content.</p></article>
+      <article class="v3-col"><h3>Column two</h3><p>Reserved for v3 content.</p></article>
+    </div>
+  </div>
 </section>
 
 <section id="who" class="section" aria-labelledby="who-title">
@@ -428,6 +466,17 @@
       </div>
     </div>
   </div>
+
+  <figure class="wrap flow">
+    <h3 id="flow-title" class="watch-title">How a run moves data</h3>
+    <a class="flow-frame" href="assets/vsat-run-dataflow.svg" tabindex="-1">
+      <img src="assets/vsat-run-dataflow.svg" width="1068" height="740" loading="lazy" decoding="async" alt="Pipeline of one VSAT run in five stages. Endpoints: vCenter and ESXi through PowerCLI read cmdlets, NSX Manager through REST with a GET allowlist, Hyper-V through remoting or offline, KVM/libvirt over SSH with a pinned host key, or -Replay of a saved .vsat.zip. Evidence: everything lands in evidence.json, next to a dated advisories.json snapshot. Rules: the rule engine evaluates 201 rules into 6 result states. Analysis: findings feed the security graph for paths and blast radius, and work packages grouped by action and team. Outputs: results.json renders report.html, the evidence package is assessment.vsat.zip, and the receipt code read to the auditor proves the package.">
+    </a>
+    <figcaption class="flow-cap">
+      <span>Endpoints, evidence, rules, analysis, outputs, receipt.</span>
+      <a class="btn btn-quiet flow-open" href="assets/vsat-run-dataflow.svg">Open the diagram full size</a>
+    </figcaption>
+  </figure>
 
   <div class="wrap run-grid run-watch">
     <div>

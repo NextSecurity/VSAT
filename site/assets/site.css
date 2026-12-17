@@ -210,7 +210,7 @@ ul, ol { list-style: none; }
   padding: 6px 0; transition: color .15s var(--ease);
 }
 .pin-details summary::-webkit-details-marker { display: none; }
-.pin-details summary::before { content: "\25B8"; font-size: 10px; transition: transform .15s var(--ease); }
+.pin-details summary::before { content: "\25B8"; font-size: 13px; transition: transform .15s var(--ease); }
 .pin-details[open] summary::before { transform: rotate(90deg); }
 .pin-details summary:hover { color: var(--ink); }
 .pin-details .oneliner { margin-top: var(--s1); }
@@ -390,7 +390,7 @@ code.st { background: transparent; }
 .limits { background: var(--rack); }
 .memo {
   background: var(--paper); color: var(--paper-ink);
-  border-radius: var(--r-md); padding: var(--s6);
+  border-radius: 0 0 var(--r-md) var(--r-md); padding: var(--s6);
   display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: var(--s3) var(--s6);
   border-top: 6px solid var(--amber);
 }
@@ -455,7 +455,8 @@ code.st { background: transparent; }
 
 /* ---------- Responsive ---------- */
 @media (max-width: 1100px) {
-  .hero-grid { grid-template-columns: 1fr; gap: var(--s5); }
+  /* minmax(0, 1fr): a plain 1fr track grew to the no-wrap one-liner's width and clipped the phone hero */
+  .hero-grid { grid-template-columns: minmax(0, 1fr); gap: var(--s5); }
   .readout { max-width: 560px; }
   .viewer { grid-template-columns: 1fr; gap: var(--s3); }
   .viewer-tabs { flex-direction: row; flex-wrap: wrap; border-left: 0; border-bottom: 1px solid var(--cable); gap: 0 var(--s3); }
@@ -539,3 +540,125 @@ code.st { background: transparent; }
   .rec-cap { padding: 14px 16px; }
 }
 .lost .display-xl { margin-top: var(--s3); }
+
+/* ---------- Attack path AP-001: the page's one scroll moment ----------
+   Static by default: every hop, the rail and the rule are shown. Only browsers with scroll-driven
+   animations, and no reduced-motion preference, get the pinned stage that walks the path. */
+.path { border-top: 1px solid var(--cable); background: var(--rack-deep); }
+.path-in { padding-top: var(--s8); padding-bottom: var(--s8); }
+.path-head { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: var(--s2) var(--s5); align-items: end; }
+.path-label { grid-column: 1 / -1; font-size: 15px; font-weight: 600; color: var(--ink-2); }
+.path-lede { font-size: 18px; color: var(--ink-2); max-width: 52ch; }
+.hops {
+  --rail: 2px;
+  position: relative; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--s3);
+  margin-top: var(--s6); padding-top: 28px;
+}
+/* The rail: a dim full-length line, with the amber trace drawn over it */
+.hops::before, .hops::after {
+  content: ""; position: absolute; left: 7px; right: calc(20% - 27px); top: 7px; height: var(--rail); background: var(--cable-2);
+}
+.hops::after { background: var(--amber); transform-origin: left center; }
+.hop { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.hop::before {
+  content: ""; position: absolute; top: -28px; left: 0; width: 16px; height: 16px; box-sizing: border-box;
+  border-radius: 3px; background: var(--rack-deep); border: 2px solid var(--amber); z-index: 1;
+}
+.hop:first-child::before, .hop:last-child::before { background: var(--amber); }
+.hop-n { font-family: var(--f-display); font-weight: 700; font-size: 26px; line-height: 1; color: var(--amber); }
+.hop-name { font-family: var(--f-mono); font-size: clamp(18px, 1.9vw, 26px); line-height: 1.2; color: var(--ink); overflow-wrap: anywhere; }
+.hop-meta { font-size: 14.5px; color: var(--ink-3); }
+.path-rule {
+  margin-top: var(--s5); padding: var(--s3); max-width: 860px;
+  border: 1px solid var(--cable-2); border-radius: var(--r-md); background: var(--rack);
+}
+.rule-line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.rule-k { font-weight: 600; color: var(--ink-2); font-size: 15px; }
+.rule-line code { font-size: 17px; }
+.rule-why { margin-top: var(--s1); font-family: var(--f-mono); font-variant-ligatures: none; font-size: 14px; color: var(--ink-2); }
+.rule-note { margin-top: var(--s2); font-size: 14.5px; color: var(--ink-3); max-width: 80ch; }
+
+@media (max-width: 860px) {
+  .path-head { grid-template-columns: minmax(0, 1fr); }
+  /* Phones: the path runs down the page, the rail on the left */
+  .hops { grid-template-columns: minmax(0, 1fr); gap: 18px; padding-top: 0; padding-left: 34px; margin-top: var(--s5); }
+  .hops::before, .hops::after { left: 7px; right: auto; top: 8px; bottom: 26px; width: var(--rail); height: auto; }
+  .hops::after { transform-origin: center top; }
+  .hop { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 0 10px; align-items: baseline; }
+  .hop::before { top: 4px; left: -34px; }
+  .hop-n { font-size: 22px; grid-row: 1 / 3; }
+  .hop-name { font-size: 19px; }
+  .hop-meta { font-size: 14px; }
+  .path-rule { margin-top: var(--s4); padding: var(--s2); }
+}
+@media (max-width: 640px) {
+  .path-in { padding-top: var(--s7); padding-bottom: var(--s7); }
+  .path-lede { font-size: 16px; }
+}
+
+@supports (animation-timeline: view()) {
+  /* Pin only where the whole stage fits under the header; shorter screens keep the static layout */
+  @media (prefers-reduced-motion: no-preference) and (min-width: 861px) and (min-height: 740px),
+         (prefers-reduced-motion: no-preference) and (max-width: 860px) and (min-height: 800px) {
+    .path { height: 340svh; view-timeline: --ap block; }
+    .path-pin {
+      position: sticky; top: 64px; min-height: calc(100svh - 64px);
+      display: flex; align-items: center;
+    }
+    .path-in { padding-top: var(--s4); padding-bottom: var(--s4); }
+    .hops::after { animation: draw-x linear both; animation-timeline: --ap; animation-range: contain 6% contain 66%; }
+    /* Only the markers light up as the trace reaches them; hop text stays full contrast */
+    .hop::before { animation: hop-on linear both; animation-timeline: --ap; }
+    .hop:nth-child(1)::before { animation-range: contain 2% contain 8%; }
+    .hop:nth-child(2)::before { animation-range: contain 16% contain 22%; }
+    .hop:nth-child(3)::before { animation-range: contain 30% contain 36%; }
+    .hop:nth-child(4)::before { animation-range: contain 44% contain 50%; }
+    .hop:nth-child(5)::before { animation-range: contain 60% contain 66%; }
+    .path-rule { animation: rule-on linear both; animation-timeline: --ap; animation-range: contain 70% contain 80%; }
+    @media (max-width: 860px) {
+      .hops::after { animation-name: draw-y; }
+      .path-head .path-lede, .path-label { display: none; }
+      .path-in { padding-top: var(--s2); padding-bottom: var(--s2); }
+      .path .display { font-size: 38px; }
+      .hops { gap: 8px; margin-top: var(--s3); }
+      .hops::before, .hops::after { bottom: 22px; }
+      .path-rule { margin-top: var(--s3); }
+      .rule-note { font-size: 13.5px; line-height: 1.5; }
+    }
+  }
+}
+@keyframes draw-x { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes draw-y { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@keyframes hop-on { from { border-color: var(--cable-2); background: var(--rack-deep); transform: scale(.7); } }
+@keyframes rule-on { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+
+/* v3 slot: stays hidden until the integrator fills it */
+#v3[hidden] { display: none; }
+.v3-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s5); border-top: 2px solid var(--ink); padding-top: var(--s4); }
+.v3-col h3 { font-family: var(--f-display); font-weight: 700; font-size: 34px; line-height: 1; margin-bottom: var(--s2); }
+.v3-col p { color: var(--ink-2); }
+@media (max-width: 860px) { .v3-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* Run pipeline diagram: a light panel on the dark page. Its labels are too small to read inline on
+   phones, so the whole diagram links to the SVG, where the browser's own zoom takes over. */
+.flow { margin-top: var(--s7); margin-bottom: 0; }
+.flow-frame { display: block; border: 1px solid var(--cable-2); border-radius: var(--r-md); background: #F5F7F9; overflow: hidden; cursor: zoom-in; }
+.flow-frame img { width: 100%; height: auto; }
+.flow-cap { margin-top: var(--s2); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2); font-size: 14px; color: var(--ink-3); }
+.flow-open { min-height: 44px; font-size: 15px; }
+@media (max-width: 640px) { .flow-open { flex: 1 1 100%; } }
+
+/* Without JS: show every report view and both one-liners, and drop the controls that need the script */
+html:not(.js) .copy, html:not(.js) .os-switch, html:not(.js) .viewer-tabs, html:not(.js) .viewer-caption { display: none; }
+html:not(.js) .viewer { display: block; }
+html:not(.js) .panel[hidden], html:not(.js) .pin-details[hidden] { display: block; }
+html:not(.js) .oneliner[hidden] { display: flex; }
+html:not(.js) .panel + .panel { border-top: 1px solid var(--cable-2); }
+
+/* Touch screens: every control gets a 44px target */
+@media (pointer: coarse) {
+  .top-gh, .os-tab, .copy { min-height: 44px; }
+  .pin-details summary { min-height: 44px; }
+}
+
+::selection { background: var(--amber); color: var(--amber-ink); }
