@@ -1,0 +1,65 @@
+/* VSAT ATT&CK view (v3 Task 10). Report tokens only, so both themes keep their contrast.
+   Every state is written as a word; color and border style only repeat it. */
+.ak-statement { margin: 0 0 16px; padding: 10px 14px; border-left: 4px solid var(--accent); background: var(--accent-soft); border-radius: var(--radius-sm); font-weight: 600; max-width: 90ch; }
+.ak-domain h2 { margin: 0 0 12px; font-size: 1.15rem; }
+.ak-domain h3 { margin: 22px 0 8px; font-size: .98rem; }
+.ak-domain h4 { margin: 14px 0 6px; font-size: .9rem; }
+.ak-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+.ak-measure { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; background: var(--surface-2); }
+.ak-measure p { margin: 0; }
+.ak-m-title { font-size: .8rem; font-weight: 700; color: var(--text-2); text-transform: uppercase; letter-spacing: .03em; }
+.ak-m-value { font-size: 1.35rem; font-weight: 700; font-variant-numeric: tabular-nums; margin: 2px 0 4px !important; }
+.ak-m-label { font-size: .8rem; color: var(--text-2); }
+.ak-review { margin: 12px 0 4px; font-size: .88rem; }
+.ak-chip { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border-strong); font-size: .78rem; font-weight: 700; white-space: nowrap; }
+.ak-legend { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 12px 0; padding: 0; font-size: .84rem; color: var(--text-2); }
+
+/* Tones, shared by chips and cells. */
+.ak-bad { color: var(--bad); background: var(--bad-bg); border-color: var(--bad-border); }
+.ak-warn { color: var(--warn); background: var(--warn-bg); border-color: var(--warn-border); }
+.ak-ok { color: var(--ok); background: var(--ok-bg); border-color: var(--ok); }
+.ak-info { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); }
+.ak-na { color: var(--text-2); background: var(--surface-3); border-color: var(--border-strong); }
+.ak-neutral { color: var(--text-2); background: var(--surface); border-color: var(--border-strong); border-style: dashed; }
+
+/* Matrix: tactic columns scroll inside a bounded box so the headers stay visible. */
+.ak-scroll { overflow: auto; max-height: 72vh; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); overscroll-behavior: contain; }
+.ak-grid { display: flex; gap: 6px; padding: 0 6px 6px; min-width: min-content; }
+.ak-col { flex: 0 0 158px; min-width: 0; }
+.ak-tactic { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; gap: 6px; padding: 8px 4px 6px; background: var(--surface-2); border-bottom: 2px solid var(--border-strong); font-size: .8rem; font-weight: 700; color: var(--text); }
+.ak-count { color: var(--text-2); font-variant-numeric: tabular-nums; font-weight: 600; }
+.ak-cells { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+.ak-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; min-height: 44px; padding: 5px 7px; font: inherit; text-align: left; border: 1px solid; border-left-width: 4px; border-radius: var(--radius-sm); cursor: pointer; }
+.ak-cell.ak-neutral { border-left-width: 1px; }
+.ak-cell:hover { filter: brightness(.97); }
+.ak-cell:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.ak-cell[aria-current="true"] { outline: 3px solid var(--focus); outline-offset: 1px; }
+.ak-id { font-size: .72rem; color: inherit; }
+.ak-name { font-size: .78rem; line-height: 1.25; color: var(--text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ak-word { font-size: .72rem; font-weight: 700; }
+.ak-sub { font-size: .7rem; color: var(--text-2); }
+
+/* Detail panel. */
+.ak-detail { margin-top: 12px; border-left: 4px solid var(--accent); }
+.ak-detail > p { margin: 0; }
+.ak-detail-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }
+.ak-detail-head h3 { margin: 0 !important; font-size: 1rem; flex: 1 1 240px; }
+.ak-kv { margin-top: 6px; }
+.ak-subs { margin: 0; padding-left: 18px; font-size: .86rem; }
+.ak-subs li { margin: 4px 0; }
+.ak-link { font: inherit; color: var(--accent); background: none; border: 0; padding: 2px 0; min-height: 24px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; text-align: left; }
+.ak-link:focus-visible, .ak-table:focus-visible, .ak-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* Collapsed lists. */
+.ak-more { margin: 6px 0; }
+.ak-more summary { cursor: pointer; font-weight: 600; font-size: .88rem; padding: 6px 0; min-height: 24px; overflow-wrap: anywhere; }
+.ak-more summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-sm); }
+.ak-table td { vertical-align: top; }
+
+@media (max-width: 560px) {
+  .ak-col { flex-basis: 140px; }
+  .ak-kv { grid-template-columns: 1fr; }
+  .ak-kv dd { margin-bottom: 6px; }
+}
+@media (prefers-reduced-motion: no-preference) { .ak-cell { transition: filter .12s; } }
+@media print { .ak-scroll { max-height: none; overflow: visible; } }
