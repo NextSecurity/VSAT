@@ -77,7 +77,7 @@ var VsatTwinView = (function () {
     function inScope(id) { return !closure || closure.has(id); }
 
     // An edge stays when its kind and status match, both ends are in the service scope and at least
-    // one end is in the chosen site and zone (the other end is shown as context). Nodes: the ends of
+    // one end matches the chosen place filters (the other end is shown as context). Nodes: the ends of
     // those edges, plus, unless a kind is chosen, every node that matches the place, scope and status.
     const keptEdges = rawEdges.filter(function (x) {
       return (!F.kind || x.kind === F.kind) && (!F.status || x.status === F.status) && inScope(x.source) && inScope(x.target) && (placeOk(x.source) || placeOk(x.target));
