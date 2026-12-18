@@ -155,3 +155,53 @@ jobs:
       - name: Run integration test
         shell: pwsh
         run: ./tests/integration/Invoke-IntegrationTest.ps1 -VcsimPath ./vcsim -ModulesPath ./pcli -ApiVersion '${{ matrix.api }}'
+
+  # R81 benchmark (10 000 assets, 100 000 twin edges; target 60 s and 2 GB). Started by hand
+  # (workflow_dispatch) and never gating: it records perf.json; misses are disclosed in
+  # docs/limitations.md. GitHub runners differ from the 8-core/16 GB reference machine.
+  perf:
+    name: Benchmark (${{ matrix.shell }} on ${{ matrix.os }})
+    if: github.event_name == 'workflow_dispatch'
+    continue-on-error: true
+    timeout-minutes: 90
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            shell: pwsh
+          - os: windows-latest
+            shell: powershell
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Pester 5.7.1
+        run: |
+          [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+          if ($PSVersionTable.PSEdition -eq 'Desktop') { Install-PackageProvider NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser | Out-Null }
+          Set-PSRepository PSGallery -InstallationPolicy Trusted
+          Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
+      - name: Benchmark
+        run: |
+          Import-Module Pester -RequiredVersion 5.7.1
+          $env:VSAT_PERF = '1'
+          $env:VSAT_PERF_OUT = Join-Path $PWD 'perf.json'
+          $c = New-PesterConfiguration
+          $c.Run.Path = './tests/Perf.Tests.ps1'
+          $c.Output.Verbosity = 'Detailed'
+          $c.Run.Exit = $true
+          Invoke-Pester -Configuration $c
+      - name: Summary
+        if: always()
+        run: |
+          if (Test-Path perf.json) { [IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, "``````json`n$(Get-Content -Raw perf.json)`n```````n") }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: perf-${{ matrix.os }}
+          path: perf.json
+          if-no-files-found: ignore
+          retention-days: 30

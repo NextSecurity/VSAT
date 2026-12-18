@@ -109,7 +109,7 @@ function Get-VsatProp {
 }
 
 function Get-VsatSha256 {
-    param([Parameter(Mandatory, ParameterSetName = 'Bytes')][byte[]]$Bytes,
+    param([Parameter(Mandatory, ParameterSetName = 'Bytes')][AllowEmptyCollection()][byte[]]$Bytes,
           [Parameter(Mandatory, ParameterSetName = 'Text')][AllowEmptyString()][string]$Text,
           [Parameter(Mandatory, ParameterSetName = 'Path')][string]$Path)
     $sha = [System.Security.Cryptography.SHA256]::Create()

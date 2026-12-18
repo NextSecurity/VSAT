@@ -203,7 +203,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:VsatVersion = '2.8.0'
-$script:VsatBuildCommit = 'src-6d9b271a54aff1a4'
+$script:VsatBuildCommit = 'src-00d34a08af7a06b5'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -317,7 +317,7 @@ function Get-VsatProp {
 }
 
 function Get-VsatSha256 {
-    param([Parameter(Mandatory, ParameterSetName = 'Bytes')][byte[]]$Bytes,
+    param([Parameter(Mandatory, ParameterSetName = 'Bytes')][AllowEmptyCollection()][byte[]]$Bytes,
           [Parameter(Mandatory, ParameterSetName = 'Text')][AllowEmptyString()][string]$Text,
           [Parameter(Mandatory, ParameterSetName = 'Path')][string]$Path)
     $sha = [System.Security.Cryptography.SHA256]::Create()
@@ -9313,11 +9313,11 @@ function Read-VsatPackage {
     $full = (Resolve-Path -LiteralPath $Path).ProviderPath
     if ($full -match '\.json$') {
         $txt = [System.IO.File]::ReadAllText($full)
-        $ev = ConvertFrom-VsatJson $txt
+        try { $ev = ConvertFrom-VsatJson $txt } catch { throw 'evidence.json is not valid JSON.' }
         $script:VsatPackageProvenance = @{ evidence = $ev; provenance = [ordered]@{ state = 'legacy-unsigned' } }
         return [ordered]@{ evidence = $ev; integrity = 'not-verified (plain evidence.json)'; manifest = $null; entries = [string[]]@(); provenance = $script:VsatPackageProvenance.provenance }
     }
-    $zip = [System.IO.Compression.ZipFile]::OpenRead($full)
+    try { $zip = [System.IO.Compression.ZipFile]::OpenRead($full) } catch [System.IO.InvalidDataException] { throw "Package is not a readable zip file ($($_.Exception.GetBaseException().Message))" }
     try {
         if ($zip.Entries.Count -gt $script:VsatZipLimits.MaxEntries) { throw "Package has too many entries ($($zip.Entries.Count))." }
         $total = 0L
@@ -9341,7 +9341,7 @@ function Read-VsatPackage {
         $integrity = 'no-manifest'
         $manifest = $null
         if ($wanted.ContainsKey('manifest.json')) {
-            $manifest = ConvertFrom-VsatJson ([System.Text.Encoding]::UTF8.GetString((& $read $wanted['manifest.json'])))
+            try { $manifest = ConvertFrom-VsatJson ([System.Text.Encoding]::UTF8.GetString((& $read $wanted['manifest.json']))) } catch { throw 'Package entry manifest.json is not valid JSON.' }
             $expected = @($manifest.files | Where-Object { $_.name -eq 'evidence.json' })[0].sha256
             $actual = Get-VsatSha256 -Bytes $evBytes
             if ($expected -and $expected -ne $actual) { throw 'Evidence package integrity check failed: evidence.json does not match manifest.json.' }
@@ -9349,7 +9349,7 @@ function Read-VsatPackage {
         }
         $text = [System.Text.Encoding]::UTF8.GetString($evBytes)
         if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
-        $ev = ConvertFrom-VsatJson $text
+        try { $ev = ConvertFrom-VsatJson $text } catch { throw 'Package entry evidence.json is not valid JSON.' }
         # 3.x reads 2.x packages; facts a 2.x package lacks read as unknown downstream.
         if ([string]$ev.schemaVersion -notmatch '^(2|3)\.') { throw "Unsupported evidence schema version '$($ev.schemaVersion)'." }
         # A package without evidence-manifest.json (2.x, or a v3 -CollectOnly package) is legacy.
@@ -9370,13 +9370,15 @@ function Read-VsatPackage {
 function Read-VsatZipEntryBytes {
     # One package entry, bounded while reading (the size in the zip header may lie).
     param([Parameter(Mandatory)]$Entry)
-    $s = $Entry.Open(); $ms = New-Object System.IO.MemoryStream
+    $s = $null; $ms = New-Object System.IO.MemoryStream
     try {
+        $s = $Entry.Open()
         $buf = New-Object byte[] 65536; $sum = 0L
         while (($r = $s.Read($buf, 0, $buf.Length)) -gt 0) { $sum += $r; if ($sum -gt $script:VsatZipLimits.MaxEntryBytes) { throw 'Entry exceeded size limit while reading.' }; $ms.Write($buf, 0, $r) }
         return , $ms.ToArray()
     }
-    finally { $s.Dispose(); $ms.Dispose() }
+    catch [System.IO.InvalidDataException] { throw "Package entry $($Entry.FullName) cannot be read ($($_.Exception.GetBaseException().Message))" }
+    finally { if ($s) { $s.Dispose() }; $ms.Dispose() }
 }
 
 function ConvertTo-VsatLiveEvidence {
