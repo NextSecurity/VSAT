@@ -47,6 +47,7 @@ Describe 'Single-file build' {
     }
     It 'reports its version' {
         $out = & $script:Shell -NoProfile -File $script:VsatScript -Version
-        $out | Should -Match '^VSAT 2\.\d+\.\d+'
+        $ver = (Get-Content -Raw (Join-Path $script:RepoRoot 'build/version.json') | ConvertFrom-Json).version
+        $out | Should -Match ('^VSAT ' + [regex]::Escape($ver) + ' ')
     }
 }

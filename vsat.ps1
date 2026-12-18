@@ -1,6 +1,6 @@
 ﻿<#PSScriptInfo
 
-.VERSION 2.8.0
+.VERSION 3.0.0
 
 .GUID 228b4d14-2c3e-4ace-b07f-9151849e54c6
 
@@ -202,8 +202,8 @@ $ErrorActionPreference = 'Stop'
 # Build: pwsh ./build/Build-Vsat.ps1
 # ---------------------------------------------------------------------------
 
-$script:VsatVersion = '2.8.0'
-$script:VsatBuildCommit = 'src-8f67eef0a8989167'
+$script:VsatVersion = '3.0.0'
+$script:VsatBuildCommit = 'src-3bc52102da55af13'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -28081,10 +28081,10 @@ var VsatBlastView = (function () {
 '@
     'fixtures/demo-evidence.json' = @'
 {
-  "schemaVersion": "2.3",
+  "schemaVersion": "3.0",
   "tool": {
     "name": "VSAT",
-    "version": "2.6.0"
+    "version": "3.0.0"
   },
   "run": {
     "id": "00000000-0000-4000-8000-000000000d30",

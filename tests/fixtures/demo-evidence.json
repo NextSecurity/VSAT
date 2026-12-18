@@ -1,8 +1,8 @@
 {
-  "schemaVersion": "2.3",
+  "schemaVersion": "3.0",
   "tool": {
     "name": "VSAT",
-    "version": "2.6.0"
+    "version": "3.0.0"
   },
   "run": {
     "id": "00000000-0000-4000-8000-000000000d30",
