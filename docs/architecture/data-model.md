@@ -8,7 +8,7 @@ and namespaced by endpoint; names and IP addresses are never used as identity.
 
 ```jsonc
 {
-  "schemaVersion": "2.0",
+  "schemaVersion": "3.0",
   "tool":  { "name": "VSAT", "version": "2.0.0" },
   "run": {
     "id": "8c1e…",                    // GUID
@@ -102,7 +102,7 @@ does not expose it). Only `ok` and `absent` can yield `PASS`/`FAIL`.
 
 ```jsonc
 {
-  "schemaVersion": "2.0",
+  "schemaVersion": "3.0",
   "tool": { "name": "VSAT", "version": "2.0.0" },
   "run":  { /* copied from evidence.run */ },
   "generatedUtc": "…",

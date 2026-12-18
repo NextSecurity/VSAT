@@ -20,7 +20,7 @@ Adds ATT&CK Enterprise and ICS coverage with numerator and denominator, offline 
 ### Added
 
 - MITRE ATT&CK Enterprise 20.1 and ICS 20.1 in the embedded catalog, with tactics, techniques and sub-techniques, mitigations, groups, software, campaigns, ICS assets, detection strategies, analytics and data components (IDs, names, links and relationships only). The catalog holds exactly the active upstream techniques: 706 Enterprise and 104 ICS. That is catalog size, not coverage. ATLAS stays separate from the two ATT&CK domains.
-- `data/attack/mappings.json` with a JSON Schema: one record per edge mapping, each with mapping type, rationale, status, version and test fixture. Rule `attack` blocks add one mitigation record per technique. All 286 records ship as `proposed`; 0 are reviewed.
+- `data/attack/mappings.json` with a JSON Schema: one record per edge mapping, each with mapping type, rationale, status, version and test fixture. Rule `attack` blocks add one mitigation record per technique. All 286 records ship as `proposed`; 0 are reviewed. <!-- TODO Task 11: recount -->
 - ICS technique mappings for OT context only (target asset at Purdue level 0 to 3): T0859 on admin edges, T0886 on management reach, and T0822 with T1133 from declared entry points.
 - `attack-coverage.json`: per technique, applicability, assessability, control evidence, telemetry (`missing` or `unknown`) and `detectionValidation: not-assessed`, plus a gap with owner and reason. Four summary measures per domain, each as numerator and denominator. New scope key `gapOwner` (default `assessment operator`).
 - `attack-enterprise-layer.json` and `attack-ics-layer.json` (Navigator layer format 4.5), filtered by catalog domain. `attack-layer.json` stays and equals the Enterprise layer.
@@ -34,16 +34,17 @@ Adds ATT&CK Enterprise and ICS coverage with numerator and denominator, offline 
 - Signed manual attestations in `-ImportEvidence` (`<file>.sig`, namespace `vsat-attestation`): records show `signed-trusted`, `signed-self-asserted` or `unsigned`.
 - Report page **Evidence**: digests, collection failures, sign-offs, provenance, how to verify, and the signature only when a `-VerifyEvidence` run checked it.
 - Replayed packages carry `provenance.state`: `legacy-unsigned` (2.x), `manifest-unsigned` (3.0, not verified) or `signed` (after `-VerifyEvidence`).
-- Crosswalk: Commission Implementing Regulation (EU) 2024/2690 (13 Annex points, 273 rows derived from the NIST SP 800-53 rows, all `proposed`), a CyFun entry with 0 controls (no license to redistribute its IDs was confirmed) and NIST SP 800-82 Rev. 3 with the Rev. 4 draft as non-binding guidance. New mapping status `reviewed`, which needs a reviewer and a review date.
+- Crosswalk: Commission Implementing Regulation (EU) 2024/2690 (13 Annex points, 273 rows derived from the NIST SP 800-53 rows, all `proposed`) <!-- TODO Task 11: recount -->, a CyFun entry with 0 controls (no license to redistribute its IDs was confirmed) and NIST SP 800-82 Rev. 3 with the Rev. 4 draft as non-binding guidance. New mapping status `reviewed`, which needs a reviewer and a review date.
 - Release files get a signed build provenance attestation (`actions/attest-build-provenance`, pinned by commit SHA). Check it with `gh attestation verify vsat.ps1 --repo NextSecurity/VSAT` on a connected machine.
 
 ### Changed
 
-- Evidence schema `3.0` for new collections and results. The reader accepts schema 2.x and 3.x. VSAT 2.8 cannot replay 3.0 packages.
+- Evidence schema `3.0` for new collections and results. The reader accepts schema 2.x and 3.x. VSAT 2.8 cannot replay 3.0 packages: it refuses evidence schema 3.0, which every package VSAT 3.0 collects carries.
 - Port 22 alone now gives generic T1021 plus an evidence gap (`attackNeedsEvidence`) instead of T1021.004. T1021.004 needs a collected service fact that shows SSH running.
 - Blast-radius edges carry every matching technique in `attackMappings`; the primary `attack` label is kept.
 - Failure-impact `redundancy` reads `unverified` unless a group is declared. The observed count is kept in `reason`.
 - `data/attack/edge-techniques.json` is replaced by `data/attack/mappings.json`.
+- Evidence keeps the 2.x relationship names and adds five types (`feeds-power`, `cools`, `backed-up-by`, `authorized-for`, `observed-flow`). The twin reads `depends` as `depends-on` and reverses `manages` to `managed-by`.
 - Layer descriptions say configuration audit, no detection validation, and that every mapping is proposed until reviewed.
 - Crosswalk edition and source references moved from ATT&CK v19.2 to v20.1.
 - The compliance note says the control matrix is not an audit opinion.

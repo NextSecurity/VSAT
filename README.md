@@ -254,7 +254,7 @@ For details, see [docs/offline-package.md](docs/offline-package.md).
 - **TLS trust** can be pinned per endpoint with `-TrustedThumbprint "host=SHA256"`. VSAT **never changes the global PowerCLI certificate policy**.
 - **Hostile inventory content** is treated as untrusted. Reports use a strict CSP with hashes and safe DOM rendering. CSV formulas are neutralized. ZIP imports have size limits and path validation, and a zip with duplicate entry names is refused.
 - **Imported files** are bounded (64 files, 32 MiB and 200 000 rows per file) and a file holding a secret is rejected whole. Import makes no network call.
-- **Evidence signing** runs your own `ssh-keygen`, only for `-SignEvidence`, `-VerifyEvidence` and signed attestations. VSAT holds no keys and no crypto code, and never writes the key path to an output.
+- **Evidence signing** runs your own `ssh-keygen` for `-SignEvidence`, `-VerifyEvidence` and signed attestations. VSAT holds no keys and no crypto code, and never writes the key path to an output.
 
 The full threat model and residual risks are in [docs/threat-model.md](docs/threat-model.md). Recommended least privileges are in [docs/privileges.md](docs/privileges.md).
 

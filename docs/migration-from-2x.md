@@ -1,6 +1,6 @@
 # Migrating from VSAT 2.x to 3.0
 
-VSAT 3.0 keeps every 2.x parameter, exit code and output file. This page lists what changed, what is new, and the few places where a 2.x habit gives a different answer now.
+VSAT 3.0 keeps every 2.x parameter, exit code and output file. `-CollectOnly` still writes only its three files; the new files below come from evaluated runs (live, `-Demo`, `-Replay`). This page lists what changed, what is new, and the few places where a 2.x habit gives a different answer now.
 
 ## Your 2.x packages
 
@@ -18,12 +18,12 @@ VSAT 3.0 keeps every 2.x parameter, exit code and output file. This page lists w
 
 | File | When | Contents |
 |---|---|---|
-| `evidence-manifest.json` | Every run that writes a full package, inside the zip and beside it | Format `vsat-evidence-manifest/1`: separate digests for raw evidence, normalized facts, results, the ATT&CK catalog and the rules, plus every file in the zip with its SHA-256, collection failures and sign-offs. Written once, before the zip, never rewritten. |
-| `twin.json` | Every run | The dependency twin: collected and imported assets as nodes, typed dependency edges, sites, redundancy groups, services, gaps and conflicts |
-| `attack-coverage.json` | Every run | Per-technique ATT&CK state for Enterprise and ICS, with numerator and denominator for each summary measure |
-| `attack-enterprise-layer.json` | Every run | ATT&CK Navigator layer (format 4.5), domain `enterprise-attack` |
-| `attack-ics-layer.json` | Every run | ATT&CK Navigator layer (format 4.5), domain `ics-attack`. Empty technique list when no asset has an OT Purdue level. |
-| `verify.json` | Every run | The `-VerifyEvidence` result. On any other run it is a stub: `{ "format": "vsat-verify/1", "status": "not-requested" }`. |
+| `evidence-manifest.json` | Every evaluated run, inside the zip and beside it | Format `vsat-evidence-manifest/1`: separate digests for raw evidence, normalized facts, results, the ATT&CK catalog and the rules, plus every file in the zip with its SHA-256, collection failures and sign-offs. Written once, before the zip, never rewritten. |
+| `twin.json` | Every evaluated run (live, `-Demo`, `-Replay`) | The dependency twin: collected and imported assets as nodes, typed dependency edges, sites, redundancy groups, services, gaps and conflicts |
+| `attack-coverage.json` | Every evaluated run | Per-technique ATT&CK state for Enterprise and ICS, with numerator and denominator for each summary measure |
+| `attack-enterprise-layer.json` | Every evaluated run | ATT&CK Navigator layer (format 4.5), domain `enterprise-attack` |
+| `attack-ics-layer.json` | Every evaluated run | ATT&CK Navigator layer (format 4.5), domain `ics-attack`. Empty technique list when no asset has an OT Purdue level. |
+| `verify.json` | Every evaluated run, and a failed `-VerifyEvidence` (then the only file) | The `-VerifyEvidence` result. On any other evaluated run it is a stub: `{ "format": "vsat-verify/1", "status": "not-requested" }`. |
 | `assessment.vsat.zip.sig`, `assessment.vsat.zip.sigstatement.json` | Only with `-SignEvidence` | The detached SSH signature and the small statement it signs. The same pair is written beside `assessment.redacted.vsat.zip` with `-Redact`. |
 
 <!-- TODO Task 9: scenarios.json (written on every run; a not-requested stub without -Scenario) -->
@@ -39,7 +39,7 @@ VSAT 3.0 keeps every 2.x parameter, exit code and output file. This page lists w
 
 **ATT&CK catalog.** The embedded catalog moved from Enterprise 19.2 to Enterprise 20.1 and adds ICS 20.1. Every technique and mitigation ID that VSAT rules and edge mappings used in 2.8 is still active in 20.1. The 706 Enterprise and 104 ICS techniques are catalog size, the number of active techniques in the upstream release, not coverage.
 
-**Mapping file.** `data/attack/edge-techniques.json` is replaced by `data/attack/mappings.json`. Every mapping record has a mapping type, a rationale, a status and a test fixture. The records (18 edge records in `mappings.json` plus one per technique in each rule's `attack` block, 286 in all) ship as `proposed`; 0 are reviewed.
+**Mapping file.** `data/attack/edge-techniques.json` is replaced by `data/attack/mappings.json`. Every mapping record has a mapping type, a rationale, a status and a test fixture. The records (18 edge records in `mappings.json` plus one per technique in each rule's `attack` block, 286 in all) ship as `proposed`; 0 are reviewed. <!-- TODO Task 11: recount -->
 
 **Crosswalk.** The audit pack adds Commission Implementing Regulation (EU) 2024/2690 (13 Annex points, rows `proposed`), a CyFun entry with 0 controls (no license confirmed for redistributing its IDs) and NIST SP 800-82 Rev. 3 as guidance only. A mapping can now be `reviewed`, which needs a reviewer and a review date.
 

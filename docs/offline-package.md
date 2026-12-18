@@ -61,6 +61,8 @@ VSAT-2.0.0-win-x64-offline/
 - VSAT never changes PowerCLI's persisted configuration, including `InvalidCertificateAction`. Pin untrusted endpoint certificates per endpoint with `-TrustedThumbprint "host=SHA256"`.
 - Outputs are written under the package folder by default, or to `-OutputPath`, with restrictive permissions where supported.
 - VSAT contacts nothing except the endpoints you specify: no telemetry, no update checks and no external web resources.
+- `-SignEvidence` and `-VerifyEvidence` use the OpenSSH client already on the runner (`ssh-keygen` 8.1 or later, with `-Y`). The package does not include OpenSSH. Check its version with `ssh -V`; older Windows inbox clients (OpenSSH 7.7) lack `-Y`.
+- The embedded ATT&CK catalog (Enterprise and ICS 20.1, IDs, names, links and relationships only) is part of `vsat.ps1`; nothing is downloaded at run time.
 
 ## Advisory data age
 

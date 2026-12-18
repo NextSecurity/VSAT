@@ -277,7 +277,7 @@ With `-ImportEvidence`, an invalid `import.json` exits `3` before any output, an
 | `attack-layer.json` | Same content as `attack-enterprise-layer.json`, kept for tools written for 2.x |
 | `attack-coverage.json` | Per-technique ATT&CK state for Enterprise and ICS (applicability, assessability, control evidence, telemetry, gaps) and four summary measures, each as numerator and denominator. Detection validation is always `not-assessed`. See [ATT&CK coverage](#attck-coverage). |
 | `twin.json` | Dependency twin: collected and imported assets, typed dependency edges (`runs-on`, `depends-on`, `feeds-power`, `cools`, `managed-by`, `authorized-for`, `routes`, `enforces`, `backed-up-by`, `observed-flow`), sites, redundancy groups, services, gaps and conflicts |
-| `verify.json` | Result of `-VerifyEvidence`. Other runs write a stub with `"status": "not-requested"`. |
+| `verify.json` | Result of `-VerifyEvidence` (the only file written when the check fails). Other evaluated runs write a stub with `"status": "not-requested"`. |
 | `collection.log` | Collection log, secrets redacted |
 | `manifest.json` | Versions, timestamps and SHA-256 of every output, plus the package hash and receipt code |
 | `evidence-manifest.json` | Canonical evidence manifest (`vsat-evidence-manifest/1`), inside the zip and beside it: digests of raw evidence, normalized facts, results, ATT&CK catalog and rules, every zipped file with its SHA-256, collection failures and sign-offs. Written once, before the zip. Not written by `-CollectOnly`. |
@@ -335,10 +335,11 @@ The folder holds `import.json` and the files it lists:
   "format": "vsat-import/1",
   "sources": [
     { "id": "dcim", "kind": "site", "file": "sites.csv", "format": "csv", "collectedUtc": "2026-12-01T08:00:00Z", "owner": "facilities", "approvedBy": "it-security" },
-    { "id": "power", "kind": "pdu", "file": "power/pdus.csv", "format": "csv", "collectedUtc": "2026-12-03T10:00:00Z" },
+    { "id": "netinv", "kind": "switch", "file": "switches.csv", "format": "csv", "collectedUtc": "2026-12-02T09:30:00Z" },
+    { "id": "cmdb", "kind": "switch", "file": "cmdb-switches.csv", "format": "csv", "collectedUtc": "2026-12-02T09:30:00Z" },
     { "id": "deps", "kind": "dependency", "file": "deps.json", "format": "json", "collectedUtc": "2026-12-03T10:00:00Z" }
   ],
-  "reconcile": [ { "a": "import:netinv:sw-a", "b": "import:dcim:sw-01", "basis": "serial", "approvedBy": "it-security" } ]
+  "reconcile": [ { "a": "import:netinv:sw-a", "b": "import:cmdb:core-1", "basis": "serial", "approvedBy": "it-security" } ]
 }
 ```
 

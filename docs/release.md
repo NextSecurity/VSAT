@@ -61,7 +61,7 @@ Users verify with `Get-FileHash` (see [offline-package.md](offline-package.md)).
 
 Releases are verified by SHA-256 checksums and by a signed build provenance attestation. The release workflow (`.github/workflows/release.yml`) runs `actions/attest-build-provenance`, pinned by commit SHA, over every file in `./release` after the assets are assembled and before the GitHub release is published, so a failed attestation stops the release. The attestation is signed keyless through Sigstore with the workflow's GitHub OIDC identity and stored by GitHub, not as a release file, so the release still has exactly three files.
 
-No owner key or repository secret is needed: the job requests `id-token: write` and `attestations: write`, and GitHub issues a short-lived certificate for the run. Owner step: none for this public repository.
+No owner key or repository secret is needed: the job requests `id-token: write` and `attestations: write`, and the signing key exists for that run only, bound to its GitHub OIDC identity. Owner step: none for this public repository.
 
 Verify a downloaded file on a connected machine with the GitHub CLI:
 

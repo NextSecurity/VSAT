@@ -36,6 +36,7 @@ The file is generated from the repository by `build/Build-Vsat.ps1`, and the bui
 - **Connects only to the systems you name**, over HTTPS (vCenter, ESXi, NSX), WinRM (Hyper-V) or SSH (KVM). There is no internet access, telemetry, update check or download.
 - **Opens a local web UI** on `127.0.0.1` on a random free port, protected by a per-run token. On Windows it opens the default browser with `Start-Process`. `-Cli` runs without the UI.
 - **Compiles one small C# class** with `Add-Type` for per-endpoint TLS certificate pinning. Its source is in the `src/30-Transport.ps1` section. If application control blocks `Add-Type`, VSAT logs it and continues with normal operating-system certificate validation, without pinning.
+- **Starts `ssh-keygen` only for evidence signing** (`-SignEvidence`, `-VerifyEvidence`, signed attestations): the OpenSSH client already on the machine, by absolute path, from one function in the `src/85-EvidenceSignature.ps1` section. VSAT holds no keys and no crypto code.
 - **Writes only to its output folder** (default `vsat-output/<timestamp>` under the current directory). It changes no registry keys, execution policy, PowerCLI configuration or profile, and installs nothing.
 - **Handles credentials in memory only.** They are prompted, never accepted on the command line, and redacted from logs and outputs.
 

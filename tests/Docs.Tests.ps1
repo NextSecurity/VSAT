@@ -21,12 +21,12 @@ Describe 'Docs stay honest' {
     }
 
     It 'changed docs make no detection or certification claim' {
-        # Lines added since v2.8.0. "certificate" (TLS, attestation) is not a claim, so \bcertif skips it.
-        # Lines naming NSX (existing NSX-detection wording) or "no detection validation" are allowed.
+        # Lines added since v2.8.0. Lines naming NSX (existing NSX-detection wording) or
+        # "no detection validation" are allowed. \bcertif also matches "certificate": reword such lines.
         $null = & git -C $script:Root rev-parse --verify --quiet 'v2.8.0^{commit}' 2>$null
         $LASTEXITCODE | Should -Be 0 -Because 'the v2.8.0 tag must be fetched (actions/checkout fetch-depth: 0)'
         $diff = & git -C $script:Root diff v2.8.0 -U0 -- $script:DocFiles
-        $claim = '(?i)\bdetects\b|detection coverage|\bcertif(?!icate)|\bcompliant\b'
+        $claim = '(?i)\bdetects\b|detection coverage|\bcertif|\bcompliant\b'
         $bad = @($diff | Where-Object { $_ -match '^\+(?!\+\+)' -and $_ -match $claim -and $_ -notmatch 'NSX|no detection validation' })
         $bad | Should -BeNullOrEmpty
     }
