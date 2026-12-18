@@ -134,5 +134,5 @@ test('layout is deterministic: consumers left of what they depend on', () => {
 test('the view file uses no HTML parsing, dynamic code or network APIs', () => {
   const src = readFileSync(file, 'utf8');
   assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|fetch\(|XMLHttpRequest|localStorage/);
-  assert.doesNotMatch(src, /—/);
+  assert.doesNotMatch(src, /\u2014/);
 });
