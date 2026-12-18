@@ -1,0 +1,24 @@
+{
+  "note": "Collected part of the scenario estate, built by tests/Scenario.Tests.ps1 with Add-VsatAsset and Add-VsatRelationship (endpoint ep-lab).",
+  "zones": [
+    { "name": "user", "match": "id:ep-lab:vm-entry" },
+    { "name": "mgmt", "match": "id:ep-lab:h?" },
+    { "name": "mgmt", "match": "id:ep-lab:vc" }
+  ],
+  "assets": [
+    { "id": "ep-lab:vc", "type": "vcenter", "name": "vc01" },
+    { "id": "ep-lab:h1", "type": "host", "name": "esx-1" },
+    { "id": "ep-lab:h2", "type": "host", "name": "esx-2" },
+    { "id": "ep-lab:h3", "type": "host", "name": "esx-3" },
+    { "id": "ep-lab:vm-a", "type": "vm", "name": "app-a" },
+    { "id": "ep-lab:vm-b", "type": "vm", "name": "app-b" },
+    { "id": "ep-lab:vm-c", "type": "vm", "name": "app-c" },
+    { "id": "ep-lab:vm-entry", "type": "vm", "name": "jump-1" }
+  ],
+  "relationships": [
+    { "source": "ep-lab:vm-a", "target": "ep-lab:h1", "type": "runs-on" },
+    { "source": "ep-lab:vm-b", "target": "ep-lab:h2", "type": "runs-on" },
+    { "source": "ep-lab:vm-c", "target": "ep-lab:h3", "type": "runs-on" },
+    { "source": "ep-lab:vm-entry", "target": "ep-lab:h3", "type": "runs-on" }
+  ]
+}

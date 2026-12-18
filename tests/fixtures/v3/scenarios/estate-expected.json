@@ -1,0 +1,216 @@
+{
+  "note": "Derived by hand from estate/ and estate-scenarios.json (not a snapshot of solver output). Entry point for control loss: ep-lab:vm-entry (zone user). Keys are nodeId|kind; the affected set must match exactly. Zoneless targets (import:vaults:vault-3, and import:svc:svc-app, which is high criticality) cannot be placed in any zone, so every rule reads as undecidable for them; a removed rule that may apply leaves them unknown, never possible or known.",
+  "entries": [
+    "ep-lab:vm-entry"
+  ],
+  "scenarios": {
+    "host-ha": {
+      "affected": {
+        "ep-lab:h1|dependency": {
+          "impact": "known"
+        }
+      },
+      "modeledMatch": "declared redundancy group import:rg:rg-ha \\(any\\) keeps ep-lab:vm-a available through ep-lab:h2"
+    },
+    "pdu-a-any": {
+      "affected": {
+        "import:pdus:pdu-a|dependency": {
+          "impact": "known"
+        }
+      },
+      "modeledMatch": "declared redundancy group import:rg:rg-pdu \\(any\\) keeps ep-lab:h2 available through import:pdus:pdu-b"
+    },
+    "both-pdus": {
+      "affected": {
+        "import:pdus:pdu-a|dependency": {
+          "impact": "known"
+        },
+        "import:pdus:pdu-b|dependency": {
+          "impact": "known"
+        },
+        "ep-lab:h2|dependency": {
+          "impact": "known",
+          "redundancy": "none"
+        }
+      },
+      "modeledMatch": "declared redundancy group import:rg:rg-ha \\(any\\) keeps ep-lab:vm-b available through ep-lab:h1"
+    },
+    "undeclared-pair": {
+      "affected": {
+        "import:pdus:pdu-d|dependency": {
+          "impact": "known"
+        },
+        "ep-lab:h3|dependency": {
+          "impact": "possible",
+          "redundancy": "unverified",
+          "alternates": [
+            "import:pdus:pdu-c"
+          ],
+          "reasonMatch": "2 feeds-power providers observed; no redundancy group declared"
+        },
+        "ep-lab:vm-c|dependency": {
+          "impact": "possible",
+          "redundancy": "unverified"
+        },
+        "ep-lab:vm-entry|dependency": {
+          "impact": "possible",
+          "redundancy": "unverified"
+        },
+        "import:svc:svc-app2|dependency": {
+          "impact": "possible",
+          "redundancy": "unverified",
+          "rtoGap": "no RTO declared"
+        }
+      }
+    },
+    "crac": {
+      "affected": {
+        "import:hvac:crac-1|dependency": {
+          "impact": "known"
+        },
+        "ep-lab:h3|dependency": {
+          "impact": "possible",
+          "redundancy": "unknown",
+          "reasonMatch": "pending facility engineer validation"
+        },
+        "ep-lab:vm-c|dependency": {
+          "impact": "possible",
+          "reasonMatch": "pending facility engineer validation"
+        },
+        "ep-lab:vm-entry|dependency": {
+          "impact": "possible",
+          "reasonMatch": "pending facility engineer validation"
+        },
+        "import:svc:svc-app2|dependency": {
+          "impact": "possible",
+          "reasonMatch": "pending facility engineer validation"
+        }
+      }
+    },
+    "declared-edge": {
+      "affected": {
+        "ep-lab:vm-c|dependency": {
+          "impact": "known"
+        },
+        "import:svc:svc-app2|dependency": {
+          "impact": "possible",
+          "redundancy": "unknown",
+          "reasonMatch": "over a declared edge"
+        }
+      }
+    },
+    "idp-loss": {
+      "affected": {
+        "import:svc:svc-idp|dependency": {
+          "impact": "known",
+          "rtoGap": "no RTO declared"
+        },
+        "import:idg:g-admins|dependency": {
+          "impact": "known",
+          "redundancy": "none"
+        },
+        "ep-lab:vc|identity": {
+          "impact": "known",
+          "reasonMatch": "access through import:idg:g-admins \\(identity-group\\) is lost"
+        },
+        "ep-lab:h1|identity": {
+          "impact": "known"
+        }
+      }
+    },
+    "vault-loss": {
+      "affected": {
+        "import:vaults:vault-1|dependency": {
+          "impact": "known"
+        },
+        "ep-lab:vm-a|recovery": {
+          "impact": "known",
+          "reasonMatch": "backed-up-by import:vaults:vault-1 is lost"
+        }
+      }
+    },
+    "mgmt-isolation": {
+      "affected": {
+        "ep-lab:vc|network": {
+          "impact": "possible",
+          "controls": [
+            "import:acl:rule-1"
+          ]
+        },
+        "ep-lab:h1|network": {
+          "impact": "possible",
+          "controls": [
+            "import:acl:rule-1"
+          ],
+          "reasonMatch": "reachable from ep-lab:vm-entry once the control is removed: imported rule 'allow user to mgmt and backup' allows it \\(was deny\\)"
+        },
+        "ep-lab:h2|network": {
+          "impact": "possible"
+        },
+        "ep-lab:h3|network": {
+          "impact": "possible"
+        },
+        "import:vaults:vault-3|network": {
+          "impact": "unknown",
+          "controls": [
+            "import:acl:rule-1"
+          ],
+          "reasonMatch": "the remaining imported policy does not decide it"
+        },
+        "import:svc:svc-app|network": {
+          "impact": "unknown",
+          "controls": [
+            "import:acl:rule-1"
+          ]
+        }
+      }
+    },
+    "backup-access": {
+      "affected": {
+        "import:vaults:vault-1|network": {
+          "impact": "possible",
+          "controls": [
+            "import:acl:rule-2"
+          ]
+        },
+        "import:vaults:vault-3|network": {
+          "impact": "unknown",
+          "controls": [
+            "import:acl:rule-2"
+          ],
+          "reasonMatch": "the remaining imported policy does not decide it"
+        },
+        "import:svc:svc-app|network": {
+          "impact": "unknown",
+          "controls": [
+            "import:acl:rule-2"
+          ]
+        }
+      },
+      "modeledMatch": "1 target\\(s\\) newly reachable and 2 undecided"
+    },
+    "backup-unknown-policy": {
+      "affected": {
+        "import:vaults:vault-2|network": {
+          "impact": "unknown",
+          "controls": [
+            "import:acl:rule-3"
+          ]
+        },
+        "import:vaults:vault-3|network": {
+          "impact": "unknown",
+          "controls": [
+            "import:acl:rule-3"
+          ],
+          "reasonMatch": "the remaining imported policy does not decide it"
+        },
+        "import:svc:svc-app|network": {
+          "impact": "unknown",
+          "controls": [
+            "import:acl:rule-3"
+          ]
+        }
+      }
+    }
+  }
+}

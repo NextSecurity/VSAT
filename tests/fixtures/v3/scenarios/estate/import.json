@@ -1,0 +1,16 @@
+{
+  "format": "vsat-import/1",
+  "sources": [
+    { "id": "zones", "kind": "zone", "file": "zones.csv", "format": "csv", "collectedUtc": "2026-12-15T08:00:00Z", "owner": "net-team" },
+    { "id": "pdus", "kind": "pdu", "file": "pdus.csv", "format": "csv", "collectedUtc": "2026-12-15T08:00:00Z", "owner": "dc-team" },
+    { "id": "hvac", "kind": "hvac", "file": "hvac.csv", "format": "csv", "collectedUtc": "2026-12-15T08:00:00Z", "owner": "facility-team" },
+    { "id": "bmc", "kind": "bmc", "file": "bmc.csv", "format": "csv", "collectedUtc": "2026-12-15T08:00:00Z", "owner": "dc-team" },
+    { "id": "vaults", "kind": "backup-vault", "file": "vaults.csv", "format": "csv", "collectedUtc": "2026-12-15T08:00:00Z", "owner": "backup-team" },
+    { "id": "svc", "kind": "service", "file": "services.json", "format": "json", "collectedUtc": "2026-12-15T08:00:00Z", "owner": "app-team" },
+    { "id": "idg", "kind": "identity-group", "file": "groups.csv", "format": "csv", "collectedUtc": "2026-12-15T08:00:00Z", "owner": "iam-team" },
+    { "id": "fw", "kind": "firewall", "file": "firewalls.csv", "format": "csv", "collectedUtc": "2026-12-15T08:00:00Z", "owner": "net-team" },
+    { "id": "acl", "kind": "firewall-rule", "file": "acl.csv", "format": "csv", "collectedUtc": "2026-12-15T08:00:00Z", "owner": "net-team" },
+    { "id": "rg", "kind": "redundancy-group", "file": "groups-redundancy.csv", "format": "csv", "collectedUtc": "2026-12-15T08:00:00Z", "owner": "dc-team" },
+    { "id": "deps", "kind": "dependency", "file": "deps.json", "format": "json", "collectedUtc": "2026-12-15T08:00:00Z", "owner": "app-team" }
+  ]
+}

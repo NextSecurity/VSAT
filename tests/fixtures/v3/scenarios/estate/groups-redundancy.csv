@@ -1,0 +1,3 @@
+id,mode,members
+rg-ha,any,ep-lab:h1;ep-lab:h2
+rg-pdu,any,import:pdus:pdu-a;import:pdus:pdu-b

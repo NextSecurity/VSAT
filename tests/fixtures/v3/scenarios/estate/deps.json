@@ -1,0 +1,17 @@
+[
+  { "id": "p1", "from": "import:pdus:pdu-a", "to": "ep-lab:h2", "type": "feeds-power" },
+  { "id": "p2", "from": "import:pdus:pdu-b", "to": "ep-lab:h2", "type": "feeds-power" },
+  { "id": "p3", "from": "import:pdus:pdu-c", "to": "ep-lab:h1", "type": "feeds-power" },
+  { "id": "p4", "from": "import:pdus:pdu-c", "to": "ep-lab:h3", "type": "feeds-power" },
+  { "id": "p5", "from": "import:pdus:pdu-d", "to": "ep-lab:h3", "type": "feeds-power" },
+  { "id": "c1", "from": "import:hvac:crac-1", "to": "ep-lab:h3", "type": "cools" },
+  { "id": "m1", "from": "import:bmc:bmc-1", "to": "ep-lab:h3", "type": "manages" },
+  { "id": "s1", "from": "import:svc:svc-app", "to": "ep-lab:vm-a", "type": "depends" },
+  { "id": "s2", "from": "import:svc:svc-app2", "to": "ep-lab:vm-c", "type": "depends", "confidence": "declared" },
+  { "id": "i1", "from": "import:idg:g-admins", "to": "import:svc:svc-idp", "type": "depends" },
+  { "id": "i2", "from": "import:idg:g-admins", "to": "ep-lab:vc", "type": "authorized-for" },
+  { "id": "i3", "from": "import:idg:g-admins", "to": "ep-lab:h1", "type": "authorized-for" },
+  { "id": "b1", "from": "ep-lab:vm-a", "to": "import:vaults:vault-1", "type": "backed-up-by" },
+  { "id": "e1", "from": "import:acl:rule-1", "to": "import:fw:fw-1", "type": "enforces" },
+  { "id": "e2", "from": "import:acl:rule-2", "to": "import:fw:fw-1", "type": "enforces" }
+]

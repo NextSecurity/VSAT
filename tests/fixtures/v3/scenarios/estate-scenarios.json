@@ -1,0 +1,16 @@
+{
+  "format": "vsat-scenario/1",
+  "scenarios": [
+    { "id": "host-ha", "title": "Host esx-1 lost, declared HA group with esx-2", "remove": [ { "nodeId": "ep-lab:h1" } ], "assumptions": [ "esx-2 has capacity for the restarted guests" ] },
+    { "id": "pdu-a-any", "title": "PDU A lost, any group of A and B", "remove": [ { "nodeId": "import:pdus:pdu-a" } ] },
+    { "id": "both-pdus", "title": "PDU A and PDU B lost", "remove": [ { "nodeId": "import:pdus:pdu-a" }, { "nodeId": "import:pdus:pdu-b" } ] },
+    { "id": "undeclared-pair", "title": "PDU D lost, PDU C and D feed esx-3 with no declared group", "remove": [ { "nodeId": "import:pdus:pdu-d" } ] },
+    { "id": "crac", "title": "CRAC 1 lost", "remove": [ { "nodeId": "import:hvac:crac-1" } ] },
+    { "id": "declared-edge", "title": "app-c lost, reports depends on it over a declared edge", "remove": [ { "nodeId": "ep-lab:vm-c" } ] },
+    { "id": "idp-loss", "title": "Identity provider lost", "remove": [ { "nodeId": "import:svc:svc-idp" } ] },
+    { "id": "vault-loss", "title": "Backup vault 1 lost", "remove": [ { "nodeId": "import:vaults:vault-1" } ] },
+    { "id": "mgmt-isolation", "title": "Management isolation lost: deny user to mgmt removed", "remove": [ { "control": "import:acl:rule-1" } ] },
+    { "id": "backup-access", "title": "Backup access control lost: deny user to backup removed", "remove": [ { "control": "import:acl:rule-2" } ] },
+    { "id": "backup-unknown-policy", "title": "Deny user to backup-2 removed; no remaining rule decides backup-2", "remove": [ { "control": "import:acl:rule-3" } ] }
+  ]
+}

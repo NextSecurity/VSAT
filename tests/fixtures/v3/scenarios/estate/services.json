@@ -1,0 +1,5 @@
+[
+  { "id": "svc-app", "name": "orders", "criticality": "high", "rto": "4h", "rpo": "1h" },
+  { "id": "svc-app2", "name": "reports", "criticality": "medium" },
+  { "id": "svc-idp", "name": "identity provider" }
+]

@@ -88,7 +88,9 @@
     is rejected whole and the run exits 2; a -CollectOnly run still exits 0, and the replay of its
     package exits 2. Works with -Cli, -Demo and -CollectOnly.
 .PARAMETER Scenario
-    Scenario file for the offline what-if model. Not available in this build yet.
+    Scenario file (vsat-scenario/1) for the offline what-if model: remove nodes, edges or imported
+    firewall rules and see what is affected (known, possible or unknown). Simulated on the model;
+    no target is contacted. Writes scenarios.json. Works with -Cli, -Demo and -Replay.
 .PARAMETER Plan
     Plan file from an earlier run, checked against this run's evidence. Not available in this build yet.
 .PARAMETER VerifyEvidence
