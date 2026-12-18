@@ -203,7 +203,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:VsatVersion = '2.8.0'
-$script:VsatBuildCommit = 'src-483bd2980eeb0143'
+$script:VsatBuildCommit = 'src-54fdf58fa8698a22'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -9395,6 +9395,8 @@ function Get-VsatRedactedCopy {
     foreach ($x in @(@(Get-VsatProp $Evidence 'import.sources' @()) + @(Get-VsatProp $Evidence 'import.reconcile' @()))) { & $addImport $x }
     # The ATT&CK gap owner (scope key gapOwner) may name a person.
     $go = ([string](Get-VsatProp $Evidence.scope 'gapOwner' '')).Trim(); if ($go) { & $add $go 'person' }
+    # Sign-off reviewers: the scope, and the replayed package's manifest copies (results.evidenceManifest, results.verify).
+    foreach ($s in @(@(Get-VsatProp $Evidence 'scope.signoffs' @()) + @(Get-VsatProp $Results 'evidenceManifest.signoffs' @()) + @(Get-VsatProp $Results 'verify.evidenceManifest.signoffs' @()))) { if ($s -is [System.Collections.IDictionary] -and $s.Contains('reviewer')) { & $add ([string]$s.reviewer) 'person' } }
     foreach ($m in @($Evidence.nsx.discovery.managersDiscovered)) { & $add $m 'nsx' }
     # Blast-radius principals. Normalized keys (ad:example\j.doe, local:ep-kvm01:root) are specific,
     # so they join the global map; so do domain-qualified names (EXAMPLE\x, user@domain). Bare local

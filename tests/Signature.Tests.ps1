@@ -240,6 +240,33 @@ Describe 'Verifying an evidence package (-VerifyEvidence)' {
         Join-Path $out 'verify.json' | Should -Exist
         Join-Path $out 'results.json' | Should -Not -Exist
     }
+
+    It 'keeps a sign-off reviewer out of every redacted output of collect, replay and verify' {
+        $canary = 'Dana Reviewer-Canary-6634'
+        $ev = New-VsatEvidence -Mode fixture
+        Import-VsatFacilityEvidence -Evidence $ev -Path (Join-Path $PSScriptRoot 'fixtures/v3/import/valid')
+        $ev.scope.signoffs = @([ordered]@{ ruleId = 'ESXI-SVC-SSH'; asset = '*'; decision = 'satisfied'; reviewer = $canary; dateUtc = '2026-12-01'; evidenceRef = 'ticket-1' })
+        $collect = Join-Path $script:Base 'rc-collect'
+        $null = Write-VsatOutputs -Evidence $ev -Results (Get-TestResults $ev) -OutputDir $collect -Redact
+        $replay = Join-Path $script:Base 'rc-replay'
+        $null = @(Invoke-VsatMain -A @{ Replay = (Join-Path $collect 'assessment.vsat.zip'); Cli = $true; NoBrowser = $true; Redact = $true; SignEvidence = $script:KeyA; OutputPath = $replay } 6>&1)
+        $verify = Join-Path $script:Base 'rc-verify'
+        $null = @(Invoke-VsatMain -A @{ VerifyEvidence = (Join-Path $replay 'assessment.redacted.vsat.zip'); TrustedSigners = $script:TrustA; Cli = $true; NoBrowser = $true; OutputPath = $verify } 6>&1)
+        # The paths under test are present: the replay copies the manifest's sign-offs, the verify checks them.
+        (ConvertFrom-VsatJson ([IO.File]::ReadAllText((Join-Path $replay 'results.json')))).evidenceManifest.signoffs[0].reviewer | Should -Be $canary
+        $vres = ConvertFrom-VsatJson ([IO.File]::ReadAllText((Join-Path $verify 'results.json')))
+        $vres.verify.outcome | Should -Be 'trusted'
+        @($vres.verify.evidenceManifest.signoffs).Count | Should -Be 1
+        # Every redacted file and zip entry of collect and replay, and every output of the verify run.
+        $files = @(foreach ($d in $collect, $replay) { Get-ChildItem -Recurse -File $d | Where-Object { $_.FullName -like '*redacted*' } }) + @(Get-ChildItem -Recurse -File $verify)
+        $files.Count | Should -BeGreaterThan 10
+        foreach ($f in $files) {
+            $texts = if ($f.Extension -eq '.zip') { foreach ($e in (Get-Entries $f.FullName)) { @{ n = "$($f.Name)!$($e.name)"; t = [Text.Encoding]::UTF8.GetString($e.bytes) } } } else { @{ n = $f.FullName; t = [IO.File]::ReadAllText($f.FullName) } }
+            foreach ($x in $texts) { $x.t | Should -Not -Match ([regex]::Escape($canary)) -Because $x.n }
+        }
+        # The original package keeps the name.
+        [IO.File]::ReadAllText((Join-Path $collect 'evidence-manifest.json')) | Should -Match ([regex]::Escape($canary))
+    }
 }
 
 Describe 'Command line: a signed demo run and its verification' {
