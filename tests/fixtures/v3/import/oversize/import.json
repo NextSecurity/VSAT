@@ -1,0 +1,7 @@
+{
+  "format": "vsat-import/1",
+  "sources": [
+    { "id": "rows", "kind": "passive-asset", "file": "rows.csv", "format": "csv", "collectedUtc": "2026-12-01T08:00:00Z" },
+    { "id": "big", "kind": "passive-asset", "file": "big.json", "format": "json", "collectedUtc": "2026-12-01T08:00:00Z" }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "format": "vsat-import/1",
+  "sources": [
+    { "id": "good", "kind": "site", "file": "good.csv", "format": "csv", "collectedUtc": "2026-12-01T08:00:00Z" },
+    { "id": "badjson", "kind": "switch", "file": "bad.json", "format": "json", "collectedUtc": "2026-12-01T08:00:00Z" },
+    { "id": "ragged", "kind": "rack", "file": "ragged.csv", "format": "csv", "collectedUtc": "2026-12-01T08:00:00Z" },
+    { "id": "deep", "kind": "service", "file": "deep.json", "format": "json", "collectedUtc": "2026-12-01T08:00:00Z" },
+    { "id": "traversal", "kind": "site", "file": "../valid/sites.csv", "format": "csv", "collectedUtc": "2026-12-01T08:00:00Z" },
+    { "id": "absolute", "kind": "site", "file": "/etc/hosts", "format": "csv", "collectedUtc": "2026-12-01T08:00:00Z" },
+    { "id": "noid", "kind": "ups", "file": "noid.csv", "format": "csv", "collectedUtc": "2026-12-01T08:00:00Z" },
+    { "id": "dupid", "kind": "ups", "file": "dupid.csv", "format": "csv", "collectedUtc": "2026-12-01T08:00:00Z" },
+    { "id": "noadapter", "kind": "bmc", "file": "good.csv", "format": "redfish", "collectedUtc": "2026-12-01T08:00:00Z" }
+  ]
+}

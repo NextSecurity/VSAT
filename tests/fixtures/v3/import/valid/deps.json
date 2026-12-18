@@ -1,0 +1,5 @@
+[
+  { "id": "d1", "from": "import:netinv:sw-a", "to": "import:power:pdu-a1", "type": "feeds-power" },
+  { "id": "d2", "from": "import:netinv:sw-a", "to": "import:power:pdu-b1", "type": "feeds-power" },
+  { "id": "d3", "from": "import:netinv:sw-b", "to": "import:dcim:site-a" }
+]

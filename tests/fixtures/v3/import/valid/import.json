@@ -1,0 +1,12 @@
+{
+  "format": "vsat-import/1",
+  "sources": [
+    { "id": "dcim", "kind": "site", "file": "sites.csv", "format": "csv", "collectedUtc": "2026-12-01T08:00:00Z", "owner": "owner-canary-4417", "approvedBy": "approver-canary-5512" },
+    { "id": "netinv", "kind": "switch", "file": "switches.json", "format": "json", "collectedUtc": "2026-12-02T09:30:00Z", "owner": "facilities.canary@example.com", "approvedBy": "approver-canary-5512" },
+    { "id": "power", "kind": "pdu", "file": "power/pdus.csv", "format": "csv", "collectedUtc": "2026-12-03T10:00:00Z", "owner": "owner-canary-4417" },
+    { "id": "deps", "kind": "dependency", "file": "deps.json", "format": "json", "collectedUtc": "2026-12-03T10:00:00Z", "owner": "owner-canary-4417", "approvedBy": "approver-canary-5512" }
+  ],
+  "reconcile": [
+    { "a": "import:netinv:sw-a", "b": "import:dcim:site-a", "basis": "serial", "approvedBy": "approver-canary-5512" }
+  ]
+}

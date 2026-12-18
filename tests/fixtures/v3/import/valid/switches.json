@@ -1,0 +1,4 @@
+[
+  { "id": "sw-a", "name": "core-sw", "ip": "10.20.0.1", "serial": "SN-CANARY-90817", "site": "site-a", "validUntil": "2027-06-30T00:00:00Z", "contact": "netops.canary@example.com" },
+  { "id": "sw-b", "name": "core-sw", "ip": "10.20.0.1", "serial": "SN-CANARY-90818", "site": "site-a", "owner": "record-owner-canary-7710" }
+]

@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vsat-import-1.json",
+  "title": "VSAT import manifest (vsat-import/1)",
+  "description": "import.json in the -ImportEvidence folder. Each source names one file holding records of one kind. CSV files have a header row; JSON files hold an array of record objects. Every record needs an id that is unique in its file. Files are read offline; a file that breaks a limit or holds a secret is rejected whole.",
+  "type": "object",
+  "required": ["format", "sources"],
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": "vsat-import/1" },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "file", "format", "collectedUtc"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+          "kind": { "$ref": "#/$defs/kind" },
+          "file": { "type": "string", "description": "Path relative to the import folder; no '..', no absolute path, no link." },
+          "format": { "enum": ["csv", "json", "netbox", "redfish"] },
+          "collectedUtc": { "type": "string", "format": "date-time" },
+          "owner": { "type": "string" },
+          "approvedBy": { "type": "string" }
+        }
+      }
+    },
+    "reconcile": {
+      "type": "array",
+      "description": "Operator-approved pairs that name the same thing. Stored for the twin layer; VSAT never merges records on IP address or name.",
+      "items": {
+        "type": "object",
+        "required": ["a", "b", "basis", "approvedBy"],
+        "additionalProperties": false,
+        "properties": {
+          "a": { "type": "string" },
+          "b": { "type": "string" },
+          "basis": { "enum": ["uuid", "serial"] },
+          "approvedBy": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "kind": {
+      "enum": ["site", "zone", "conduit", "rack", "switch", "firewall", "firewall-rule", "route", "bmc", "identity-group", "identity-member", "backup-vault", "backup-job", "ups", "pdu", "generator", "hvac", "bms", "dcim-device", "service", "dependency", "redundancy-group", "attestation", "passive-asset", "observed-flow"]
+    },
+    "record": {
+      "type": "object",
+      "description": "One row or object. Kinds dependency and observed-flow become evidence relationships (from, to: an evidence asset ID such as import:<sourceId>:<recordId>); every other kind becomes an asset import:<sourceId>:<id> of type <kind>.",
+      "required": ["id"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 4096 },
+        "name": { "type": "string" },
+        "site": { "type": "string" },
+        "owner": { "type": "string" },
+        "validUntil": { "type": "string", "format": "date-time" },
+        "from": { "type": "string" },
+        "to": { "type": "string" },
+        "type": { "enum": ["depends", "runs-on", "connects", "routes", "enforces", "manages", "stores", "feeds-power", "cools", "backed-up-by", "authorized-for", "observed-flow"] }
+      }
+    }
+  },
+  "x-vsat-limits": { "maxFiles": 64, "maxBytesPerFile": 33554432, "maxRowsPerFile": 200000, "maxJsonDepth": 32, "maxFieldLength": 4096 }
+}

@@ -458,6 +458,22 @@ function Get-VsatRedactedCopy {
         if ($a.props.Contains('fqdn')) { & $add ([string]$a.props.fqdn) 'fqdn' }
         if ($a.facts.Contains('permissions') -and $a.facts.permissions.value) { foreach ($p in @($a.facts.permissions.value)) { & $add ([string]$p.principal) 'principal' } }
     }
+    # Imported records (src/59-ImportFacility.ps1): people, record IDs and serial numbers, on assets,
+    # relationships and the import manifest copy. E-mail addresses anywhere go through $emailRx below.
+    $addImport = {
+        param($p)
+        if ($p -isnot [System.Collections.IDictionary]) { return }
+        foreach ($k in 'recordId', 'sourceRecordId') { if ($p.Contains($k)) { & $add ([string]$p[$k]) 'record' } }
+        foreach ($k in 'owner', 'approvedBy', 'attestedBy') { if ($p.Contains($k)) { & $add ([string]$p[$k]) 'person' } }
+        foreach ($k in 'serial', 'serialNumber', 'SerialNumber') { if ($p.Contains($k)) { & $add ([string]$p[$k]) 'serial' } }
+    }
+    foreach ($a in $Evidence.assets) {
+        if (-not $a.Contains('provenance')) { continue }
+        & $addImport $a.provenance
+        & $addImport (Get-VsatProp $a 'facts.import.value' $null)
+    }
+    foreach ($r in $Evidence.relationships) { if ($r.props -is [System.Collections.IDictionary] -and $r.props.Contains('recordId')) { & $addImport $r.props; & $addImport $r.props.record } }
+    foreach ($x in @(@(Get-VsatProp $Evidence 'import.sources' @()) + @(Get-VsatProp $Evidence 'import.reconcile' @()))) { & $addImport $x }
     foreach ($m in @($Evidence.nsx.discovery.managersDiscovered)) { & $add $m 'nsx' }
     # Blast-radius principals. Normalized keys (ad:example\j.doe, local:ep-kvm01:root) are specific,
     # so they join the global map; so do domain-qualified names (EXAMPLE\x, user@domain). Bare local
@@ -485,7 +501,9 @@ function Get-VsatRedactedCopy {
     $ipRx = [regex]::new('\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b')
     $macRx = [regex]::new('(?i)\b([0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b')
     $uuidRx = [regex]::new('(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b')
-    $ctx = @{ map = $map; ipMap = $ipMap; nameRx = $nameRx; ipRx = $ipRx; macRx = $macRx; uuidRx = $uuidRx }
+    # Starts only at the beginning of a run and never backtracks, so it stays linear on long strings.
+    $emailRx = [regex]::new('(?<![A-Za-z0-9._%+-])(?>[A-Za-z0-9._%+-]+)@(?>[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)')
+    $ctx = @{ map = $map; ipMap = $ipMap; nameRx = $nameRx; ipRx = $ipRx; macRx = $macRx; uuidRx = $uuidRx; emailRx = $emailRx; emailMap = @{} }
     $ev = Invoke-VsatRedactValue -Value $Evidence -Ctx $ctx
     $res = Invoke-VsatRedactValue -Value $Results -Ctx $ctx
     if ($bare.Count) { Protect-VsatRedactBlastPrincipals -Blast (Get-VsatProp $res 'analysis.blastRadius' $null) -Ransomware (Get-VsatProp $res 'analysis.ransomware' $null) -Bare $bare }
@@ -546,6 +564,15 @@ function Protect-VsatRedactString {
         })
     $t = $Ctx.macRx.Replace($t, '00:00:5e:00:53:00')
     $t = $Ctx.uuidRx.Replace($t, [System.Text.RegularExpressions.MatchEvaluator] { param($m) '00000000-0000-4000-8000-' + (Get-VsatSha256 -Text $m.Value.ToLowerInvariant()).Substring(0, 12) })
+    if ($t.IndexOf('@') -ge 0) {
+        $t = $Ctx.emailRx.Replace($t, [System.Text.RegularExpressions.MatchEvaluator] {
+                param($m)
+                if ($m.Value -notmatch '\.[A-Za-z]{2,}$') { return $m.Value }
+                $k = $m.Value.ToLowerInvariant()
+                if (-not $Ctx.emailMap.ContainsKey($k)) { $Ctx.emailMap[$k] = 'person-{0:d4}@example.invalid' -f ($Ctx.emailMap.Count + 1) }
+                $Ctx.emailMap[$k]
+            })
+    }
     return $t
 }
 

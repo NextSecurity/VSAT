@@ -82,8 +82,9 @@
     IEC 62443-3-3) as CSV and offline HTML, the sign-off and exception registers, a copy of the
     evidence package and a manifest with hashes and the receipt code. Works with -Demo and -Replay.
 .PARAMETER ImportEvidence
-    Folder with import.json and the inventory exports it lists (facility, network, identity,
-    backup), read offline. Not available in this build yet.
+    Folder with import.json (format vsat-import/1) and the inventory exports it lists (facility,
+    network, identity, backup) as CSV or JSON, read offline. A file that is malformed, too large
+    or holds a secret is rejected whole and the run exits 2. Works with -Cli, -Demo and -CollectOnly.
 .PARAMETER Scenario
     Scenario file for the offline what-if model. Not available in this build yet.
 .PARAMETER Plan

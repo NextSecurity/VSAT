@@ -1,0 +1,3 @@
+id,name,rack,serialNumber,note
+pdu-a1,PDU A1,rack-1,SN-CANARY-55120,=1+1
+pdu-b1,PDU B1,rack-1,SN-CANARY-55121,@SUM(A1)

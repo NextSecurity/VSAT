@@ -26,6 +26,8 @@ $script:VsatDomains = @(
     [ordered]@{ id = 'ransomware-readiness'; name = 'Ransomware readiness (backup systems)'; mandatory = $false; platform = 'cross-platform'; collectors = @(); assetTypes = @() }
     # Accelerator isolation and AI storage across every platform; never mandatory.
     [ordered]@{ id = 'ai-infra'; name = 'AI / GPU infrastructure'; mandatory = $false; platform = 'cross-platform'; collectors = @(); assetTypes = @() }
+    # -ImportEvidence files (src/59-ImportFacility.ps1); mandatory only when an import was asked for.
+    [ordered]@{ id = 'facility-import'; name = 'Facility and inventory imports'; mandatory = $false; platform = 'cross-platform'; collectors = @(); assetTypes = @() }
 )
 
 function Update-VsatNsxDiscovery {
@@ -175,6 +177,11 @@ function Get-VsatCoverage {
             if ($missing.Count) { $d.state = 'PARTIAL'; $d.label = 'PARTIAL: RANSOMWARE READINESS'; $d.missing = @($missing) }
             else { $d.label = 'RANSOMWARE READINESS ASSESSED' }
             $d.detail = "$(@($bk | Where-Object { $_.type -in $script:VsatRwVmTypes }).Count) backup VM(s) in scope; $($checks.total) check result(s)."
+            $domains.Add($d); continue
+        }
+        if ($def.id -eq 'facility-import') {
+            $c = Get-VsatImportCoverage -Evidence $Evidence
+            foreach ($k in 'state', 'mandatory', 'label', 'detail', 'evidence', 'missing') { $d[$k] = $c[$k] }
             $domains.Add($d); continue
         }
         if ($def.id -eq 'ai-infra') {
