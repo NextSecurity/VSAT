@@ -203,7 +203,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:VsatVersion = '3.0.0'
-$script:VsatBuildCommit = 'src-3bc52102da55af13'
+$script:VsatBuildCommit = 'src-c0270ab770691e9b'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -9429,7 +9429,7 @@ function Get-VsatRedactedCopy {
         param($p)
         if ($p -isnot [System.Collections.IDictionary]) { return }
         foreach ($k in 'recordId', 'sourceRecordId') { if ($p.Contains($k)) { & $add ([string]$p[$k]) 'record' } }
-        foreach ($k in 'owner', 'approvedBy', 'attestedBy') { if ($p.Contains($k)) { & $add ([string]$p[$k]) 'person' } }
+        foreach ($k in 'owner', 'approvedBy', 'attestedBy', 'contact') { if ($p.Contains($k)) { & $add ([string]$p[$k]) 'person' } }
         foreach ($k in 'serial', 'serialNumber', 'SerialNumber') { if ($p.Contains($k)) { & $add ([string]$p[$k]) 'serial' } }
     }
     foreach ($a in $Evidence.assets) {
@@ -9443,6 +9443,8 @@ function Get-VsatRedactedCopy {
     $go = ([string](Get-VsatProp $Evidence.scope 'gapOwner' '')).Trim(); if ($go) { & $add $go 'person' }
     # Sign-off reviewers: the scope, and the replayed package's manifest copies (results.evidenceManifest, results.verify).
     foreach ($s in @(@(Get-VsatProp $Evidence 'scope.signoffs' @()) + @(Get-VsatProp $Results 'evidenceManifest.signoffs' @()) + @(Get-VsatProp $Results 'verify.evidenceManifest.signoffs' @()))) { if ($s -is [System.Collections.IDictionary] -and $s.Contains('reviewer')) { & $add ([string]$s.reviewer) 'person' } }
+    # Exception owners and approvers (results copy them into findings and the exception register from this scope).
+    foreach ($x in @(Get-VsatProp $Evidence 'scope.exceptions' @())) { if ($x) { foreach ($k in 'owner', 'approver') { & $add ([string](Get-VsatProp $x $k '')).Trim() 'person' } } }
     foreach ($m in @($Evidence.nsx.discovery.managersDiscovered)) { & $add $m 'nsx' }
     # Blast-radius principals. Normalized keys (ad:example\j.doe, local:ep-kvm01:root) are specific,
     # so they join the global map; so do domain-qualified names (EXAMPLE\x, user@domain). Bare local

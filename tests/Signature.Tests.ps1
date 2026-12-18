@@ -267,6 +267,33 @@ Describe 'Verifying an evidence package (-VerifyEvidence)' {
         # The original package keeps the name.
         [IO.File]::ReadAllText((Join-Path $collect 'evidence-manifest.json')) | Should -Match ([regex]::Escape($canary))
     }
+
+    It 'keeps exception owners, approvers and import contacts out of every redacted output of collect and replay' {
+        $canaries = 'Omar Owner-Canary-7712', 'Ada Approver-Canary-8823', 'Cy Contact-Canary-9934'
+        $ev = New-VsatEvidence -Mode fixture
+        Import-VsatFacilityEvidence -Evidence $ev -Path (Join-Path $PSScriptRoot 'fixtures/v3/import/valid')
+        $ev.scope.exceptions = @([ordered]@{ ruleId = 'ESXI-SVC-SSH'; asset = '*'; owner = $canaries[0]; approver = $canaries[1]; rationale = 'jump host'; expires = '2099-01-01' })
+        # An import record's free-text contact (the fixture's is an e-mail, which the e-mail pass already covers).
+        $rec = @($ev.assets | Where-Object { $_.facts.Contains('import') -and $_.facts.import.value.Contains('contact') })[0]
+        $rec.facts.import.value.contact = $canaries[2]
+        $collect = Join-Path $script:Base 'rx-collect'
+        $null = Write-VsatOutputs -Evidence $ev -Results (Get-TestResults $ev) -OutputDir $collect -Redact
+        $replay = Join-Path $script:Base 'rx-replay'
+        $null = @(Invoke-VsatMain -A @{ Replay = (Join-Path $collect 'assessment.vsat.zip'); Cli = $true; NoBrowser = $true; Redact = $true; OutputPath = $replay } 6>&1)
+        # The paths under test are present: findings and the exception register carry the owner and approver.
+        $res = ConvertFrom-VsatJson ([IO.File]::ReadAllText((Join-Path $replay 'results.json')))
+        @($res.compliance.exceptions)[0].owner | Should -Be $canaries[0]
+        @($res.compliance.exceptions)[0].approver | Should -Be $canaries[1]
+        $files = @(foreach ($d in $collect, $replay) { Get-ChildItem -Recurse -File $d | Where-Object { $_.FullName -like '*redacted*' } })
+        $files.Count | Should -BeGreaterThan 10
+        foreach ($f in $files) {
+            $texts = if ($f.Extension -eq '.zip') { foreach ($e in (Get-Entries $f.FullName)) { @{ n = "$($f.Name)!$($e.name)"; t = [Text.Encoding]::UTF8.GetString($e.bytes) } } } else { @{ n = $f.FullName; t = [IO.File]::ReadAllText($f.FullName) } }
+            foreach ($x in $texts) { foreach ($c in $canaries) { $x.t | Should -Not -Match ([regex]::Escape($c)) -Because $x.n } }
+        }
+        # The original package keeps the names.
+        $orig = [IO.File]::ReadAllText((Join-Path $collect 'evidence.json'))
+        foreach ($c in $canaries) { $orig | Should -Match ([regex]::Escape($c)) }
+    }
 }
 
 Describe 'Command line: a signed demo run and its verification' {
