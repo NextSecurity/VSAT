@@ -370,7 +370,7 @@ function Read-VsatPackage {
     $full = (Resolve-Path -LiteralPath $Path).ProviderPath
     if ($full -match '\.json$') {
         $txt = [System.IO.File]::ReadAllText($full)
-        try { $ev = ConvertFrom-VsatJson $txt } catch { throw 'evidence.json is not valid JSON.' }
+        try { $ev = ConvertFrom-VsatJson $txt } catch { throw 'The evidence file is not valid JSON.' }
         $script:VsatPackageProvenance = @{ evidence = $ev; provenance = [ordered]@{ state = 'legacy-unsigned' } }
         return [ordered]@{ evidence = $ev; integrity = 'not-verified (plain evidence.json)'; manifest = $null; entries = [string[]]@(); provenance = $script:VsatPackageProvenance.provenance }
     }

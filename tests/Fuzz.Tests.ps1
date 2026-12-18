@@ -124,6 +124,7 @@ $r
             $h = $script:Ps.BeginInvoke()
             if (-not $h.AsyncWaitHandle.WaitOne($script:CaseTimeoutMs)) {
                 [void]$script:Ps.BeginStop($null, $null)
+                $script:Hung = $true   # a case stuck in .NET code ignores the stop; Dispose would wait for it
                 $bad.Add("case ${i}: no result within $($script:CaseTimeoutMs) ms (hang); later cases not run")
                 break
             }
@@ -148,7 +149,7 @@ $r
 }
 
 AfterAll {
-    if ($script:Ps) { $script:Ps.Dispose() }
+    if ($script:Ps -and -not $script:Hung) { $script:Ps.Dispose() }
 }
 
 Describe 'Parser fuzzing (Task 18, R82)' {
