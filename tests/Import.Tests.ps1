@@ -298,6 +298,8 @@ Describe 'Native adapters (NetBox, Redfish)' {
         $sys.facts.import.value.uuid | Should -Be '4c4c4544-0042-3510-8051-b4c04f4a3533'
         $sys.facts.import.value.biosVersion | Should -Be '2.3.5'
         (Get-NativeAsset $script:Redfish 'import:rf:chassis-System.Embedded.1').facts.import.value.serial | Should -Be 'CH-CANARY-2206'
+        # Redfish Name is a fixed label ('Computer System Chassis'), never an asset name.
+        (Get-NativeAsset $script:Redfish 'import:rf:chassis-System.Embedded.1').name | Should -Be 'import:rf:chassis-System.Embedded.1'
         # Evidence keeps the 2.x name: manages bmc -> system (the twin reads it as managed-by, C4).
         # Links from both sides (ManagerForServers and ManagedBy) give one edge each.
         $rel = @($script:Redfish.relationships | Where-Object { $_.provenance -eq 'import:rf' })
@@ -334,6 +336,7 @@ Describe 'Native adapters (NetBox, Redfish)' {
         @{ case = 'a NetBox list shorter than its count'; fmt = 'netbox'; body = '{ "dcim/sites": { "count": 3, "next": null, "results": [ { "id": 1, "name": "a" } ] } }'; msg = '1 of 3' }
         @{ case = 'a NetBox list the adapter does not read'; fmt = 'netbox'; body = '{ "dcim/interfaces": { "count": 0, "next": null, "results": [] } }'; msg = 'dcim/interfaces' }
         @{ case = 'a password in NetBox custom fields'; fmt = 'netbox'; body = '{ "dcim/sites": { "count": 1, "next": null, "results": [ { "id": 1, "name": "a", "custom_fields": { "password": "hunter2-canary" } } ] } }'; msg = "field 'password'" }
+        @{ case = 'a password key spelled with JSON escapes'; fmt = 'redfish'; body = '{ "Managers": { "Members": [ { "@odata.id": "/redfish/v1/Managers/1", "Oem": { "pass\u0077ord": "hunter2-canary" } } ] } }'; msg = "field 'password'" }
         @{ case = 'a NetBox array instead of an export object'; fmt = 'netbox'; body = '[ { "id": 1 } ]'; msg = 'not a netbox export' }
         @{ case = 'a Redfish collection that is not expanded'; fmt = 'redfish'; body = '{ "Systems": { "Members@odata.count": 1, "Members": [ { "@odata.id": "/redfish/v1/Systems/1" } ] } }'; msg = 'not expanded' }
         @{ case = 'a Redfish collection shorter than its count'; fmt = 'redfish'; body = '{ "Managers": { "Members@odata.count": 2, "Members": [ { "@odata.id": "/redfish/v1/Managers/1", "Id": "1" } ] } }'; msg = '1 of 2' }
@@ -389,6 +392,28 @@ Describe 'Facility import scale' -Tag 'Slow' {
         Write-Host ("30 MiB import: {0} records in {1:n1} s on {2} {3}" -f $i, $sw.Elapsed.TotalSeconds, $PSVersionTable.PSEdition, $PSVersionTable.PSVersion)
         (Get-ImportCollector $ev 'big').status | Should -Be 'ok'
         (Get-ImportCollector $ev 'big').objectCount | Should -Be $i
+        $sw.Elapsed.TotalSeconds | Should -BeLessThan 120
+    }
+    It 'imports a 30 MiB NetBox export within 120 s' {
+        $d = Join-Path $TestDrive 'scale-netbox'
+        New-Item -ItemType Directory -Path $d | Out-Null
+        [IO.File]::WriteAllText((Join-Path $d 'import.json'), '{ "format": "vsat-import/1", "sources": [ { "id": "nb", "kind": "dcim-device", "file": "nb.json", "format": "netbox", "collectedUtc": "2026-12-01T00:00:00Z" } ] }')
+        $sb = [Text.StringBuilder]::new()
+        $i = 0
+        while ($sb.Length -lt 30MB) {
+            if ($i) { [void]$sb.Append(',') }
+            $i++
+            [void]$sb.Append('{"id":').Append($i).Append(',"url":"https://nb.example/api/dcim/devices/').Append($i).Append('/","name":"dev-').Append($i).Append('","device_type":{"id":4,"manufacturer":{"id":2,"name":"Acme","slug":"acme"},"model":"R760"},"role":{"id":1,"name":"Server","slug":"server"},"serial":"SN').Append($i).Append('","site":{"id":1,"name":"Site A"},"rack":{"id":1,"name":"R01"},"status":{"value":"active","label":"Active"},"custom_fields":{}}')
+        }
+        [IO.File]::WriteAllText((Join-Path $d 'nb.json'), '{ "dcim/devices": { "count": ' + $i + ', "next": null, "results": [' + $sb.ToString() + '] } }')
+        $sb = $null
+        $ev = Get-TestEvidence
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        Import-VsatFacilityEvidence -Evidence $ev -Path $d
+        $sw.Stop()
+        Write-Host ("30 MiB NetBox import: {0} devices in {1:n1} s on {2} {3}" -f $i, $sw.Elapsed.TotalSeconds, $PSVersionTable.PSEdition, $PSVersionTable.PSVersion)
+        (Get-ImportCollector $ev 'nb').status | Should -Be 'ok'
+        (Get-ImportCollector $ev 'nb').objectCount | Should -Be $i
         $sw.Elapsed.TotalSeconds | Should -BeLessThan 120
     }
 }

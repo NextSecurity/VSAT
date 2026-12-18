@@ -191,7 +191,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:VsatVersion = '2.8.0'
-$script:VsatBuildCommit = 'src-e9ebac2799ae3d38'
+$script:VsatBuildCommit = 'src-3b2be16e8faeecfe'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -3046,18 +3046,36 @@ function ConvertFrom-VsatImportCsv {
 }
 
 function ConvertFrom-VsatImportNativeJson {
-    # A NetBox or Redfish export is one JSON object. Checked whole for secrets first, so a password
-    # in a field the adapter drops (custom fields, Oem) still rejects the file.
+    # A NetBox or Redfish export is one JSON object, kept as ConvertFrom-Json objects (a hashtable
+    # copy of a 30 MiB export costs minutes). Checked whole for secrets first, so a password in a
+    # field the adapter drops (custom fields, Oem) still rejects the file.
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Text, [Parameter(Mandatory)][string]$Format, [Parameter(Mandatory)][string[]]$Keys)
     if (-not (Test-VsatImportJsonDepth $Text)) { throw "JSON nesting is deeper than $($script:VsatImportLimits.maxDepth) levels" }
     $o = $null
-    if ($Text.TrimStart([char]0xFEFF, ' ', "`t", "`r", "`n").StartsWith('{')) { try { $o = ConvertFrom-VsatJson $Text } catch { $o = $null } }
-    if ($o -isnot [System.Collections.IDictionary]) { throw "not a $Format export: expected one JSON object keyed by $($Keys -join ', ')" }
-    $other = @($o.Keys | Where-Object { $_ -notin $Keys })
+    if ($Text.TrimStart([char]0xFEFF, ' ', "`t", "`r", "`n").StartsWith('{')) { try { $o = $Text | ConvertFrom-Json -ErrorAction Stop } catch { $o = $null } }
+    if ($o -isnot [System.Management.Automation.PSCustomObject]) { throw "not a $Format export: expected one JSON object keyed by $($Keys -join ', ')" }
+    $names = @($o.PSObject.Properties | ForEach-Object { $_.Name })
+    $other = @($names | Where-Object { $_ -notin $Keys })
     if ($other.Count) { throw "the $Format export holds $($other[0]), which this build does not read (it reads $($Keys -join ', '))" }
-    if (-not $o.Count) { throw "not a $Format export: none of $($Keys -join ', ') is present" }
-    $p = Test-VsatImportRecordValue -Value $o -Name '' -SecretsOnly
-    if ($p) { throw $p }
+    if (-not $names.Count) { throw "not a $Format export: none of $($Keys -join ', ') is present" }
+    # Same rule as Test-VsatImportRecordValue (a secret-named field with a value), as a loop: one
+    # function call per value is the slow part on large files. Walked only when the text could hold
+    # such a key: a plain secret-named key, or any \u escape (a key can be spelled with escapes).
+    $keyRx = '(?i)"(?:' + ($script:VsatImportSecretField -replace '^\^\(\?i:|\)\$$', '') + ')"\s*:'
+    if ($Text -notmatch $keyRx -and $Text.IndexOf('\u') -lt 0) { return $o }
+    $secretKey = @{}
+    $stack = [System.Collections.Generic.Stack[object]]::new()
+    $stack.Push(@('', $o))
+    while ($stack.Count) {
+        $e = $stack.Pop()
+        $name = $e[0]; $v = $e[1]
+        if ($null -eq $v) { continue }
+        if ($v -is [System.Management.Automation.PSCustomObject]) { foreach ($p in $v.PSObject.Properties) { $stack.Push(@($p.Name, $p.Value)) }; continue }
+        if (-not $secretKey.ContainsKey($name)) { $secretKey[$name] = $name -match $script:VsatImportSecretField }
+        if ($v -is [string]) { if ($v -and $secretKey[$name]) { throw "field '$name' holds a value (secrets are never imported)" }; continue }
+        if ($v -is [System.Collections.IList]) { foreach ($i in $v) { $stack.Push(@($name, $i)) }; continue }
+        if ($secretKey[$name]) { throw "field '$name' holds a value (secrets are never imported)" }
+    }
     return $o
 }
 
@@ -3071,59 +3089,58 @@ $script:VsatNetBoxRoleKinds = @('switch', 'firewall', 'ups', 'pdu', 'generator',
 function ConvertFrom-VsatNetBoxExport {
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Json, [string]$SourceId = 'netbox')
     $x = ConvertFrom-VsatImportNativeJson -Text $Json -Format 'netbox' -Keys $script:VsatNetBoxLists
-    # {id, ...} -> '<prefix>-<id>'; {value, label} -> value.
-    $ref = { param($o, [string]$Prefix) if ($o -is [System.Collections.IDictionary] -and $null -ne $o['id']) { "$Prefix-$($o['id'])" } else { $null } }
-    $val = { param($o) if ($o -is [System.Collections.IDictionary]) { $o['value'] } else { $o } }
+    $obj = [System.Management.Automation.PSCustomObject]
     $list = {
         param([string]$Path)
-        if (-not $x.Contains($Path)) { return }
-        $l = $x[$Path]
-        if ($l -isnot [System.Collections.IDictionary] -or -not $l.Contains('results')) { throw "$Path is not a NetBox list response (no results array)" }
-        $items = @(foreach ($i in $l['results']) { $i })
-        if ($l['next']) { throw "$Path is one page of a longer list (next is set); export it with ?limit=0" }
-        if ($l.Contains('count') -and [string]$l['count'] -ne [string]$items.Count) { throw "$Path holds $($items.Count) of $($l['count']) objects; export it with ?limit=0" }
-        foreach ($i in $items) { if ($i -isnot [System.Collections.IDictionary] -or $null -eq $i['id']) { throw "$Path holds an entry without id" } }
+        $l = $x.$Path
+        if ($null -eq $l) { return }
+        if ($l -isnot $obj -or $null -eq $l.PSObject.Properties['results']) { throw "$Path is not a NetBox list response (no results array)" }
+        $items = @(foreach ($i in $l.results) { $i })
+        if ($l.next) { throw "$Path is one page of a longer list (next is set); export it with ?limit=0" }
+        if ($null -ne $l.PSObject.Properties['count'] -and [string]$l.count -ne [string]$items.Count) { throw "$Path holds $($items.Count) of $($l.count) objects; export it with ?limit=0" }
+        foreach ($i in $items) { if ($i -isnot $obj -or $null -eq $i.id) { throw "$Path holds an entry without id" } }
         $items
     }
-    foreach ($o in (& $list 'dcim/sites')) { [ordered]@{ kind = 'site'; id = "site-$($o['id'])"; name = $o['name']; status = (& $val $o['status']) } }
+    # Plain property chains (null when a level is missing; no strict mode), no helper calls: this
+    # loop runs once per object of a file of up to 32 MiB. References {id, ...} become
+    # '<type>-<id>'; choice fields {value, label} become value.
+    foreach ($o in (& $list 'dcim/sites')) { [ordered]@{ kind = 'site'; id = "site-$($o.id)"; name = $o.name; status = $o.status.value } }
     foreach ($o in (& $list 'dcim/racks')) {
-        [ordered]@{ kind = 'rack'; id = "rack-$($o['id'])"; name = $o['name']; site = (& $ref $o['site'] 'site'); status = (& $val $o['status']); serial = $o['serial']; uHeight = $o['u_height'] }
+        [ordered]@{ kind = 'rack'; id = "rack-$($o.id)"; name = $o.name; site = $(if ($null -ne $o.site.id) { "site-$($o.site.id)" }); status = $o.status.value; serial = $o.serial; uHeight = $o.u_height }
     }
     foreach ($o in (& $list 'dcim/devices')) {
         # NetBox 4 names it role, NetBox 3 device_role.
-        $role = if ($o['role']) { $o['role'] } else { $o['device_role'] }
-        $slug = if ($role -is [System.Collections.IDictionary]) { [string]$role['slug'] } else { $null }
+        $slug = if ($o.role) { [string]$o.role.slug } else { [string]$o.device_role.slug }
         [ordered]@{
-            kind = $(if ($slug -in $script:VsatNetBoxRoleKinds) { $slug } else { 'dcim-device' }); id = "device-$($o['id'])"; name = $o['name']
-            site = (& $ref $o['site'] 'site'); rack = (& $ref $o['rack'] 'rack'); position = $o['position']; status = (& $val $o['status']); role = $slug
-            manufacturer = (Get-VsatProp $o 'device_type.manufacturer.name'); model = (Get-VsatProp $o 'device_type.model'); platform = (Get-VsatProp $o 'platform.name')
-            serial = $o['serial']; primaryIp = (Get-VsatProp $o 'primary_ip.address')
+            kind = $(if ($slug -in $script:VsatNetBoxRoleKinds) { $slug } else { 'dcim-device' }); id = "device-$($o.id)"; name = $o.name
+            site = $(if ($null -ne $o.site.id) { "site-$($o.site.id)" }); rack = $(if ($null -ne $o.rack.id) { "rack-$($o.rack.id)" }); position = $o.position; status = $o.status.value; role = $(if ($slug) { $slug })
+            manufacturer = $o.device_type.manufacturer.name; model = $o.device_type.model; platform = $o.platform.name; serial = $o.serial; primaryIp = $o.primary_ip.address
         }
     }
     foreach ($o in (& $list 'dcim/power-feeds')) {
         [ordered]@{
-            kind = 'power-feed'; id = "power-feed-$($o['id'])"; name = $o['name']; powerPanel = (& $ref $o['power_panel'] 'power-panel'); rack = (& $ref $o['rack'] 'rack')
-            status = (& $val $o['status']); feedType = (& $val $o['type']); supply = (& $val $o['supply']); phase = (& $val $o['phase']); voltage = $o['voltage']; amperage = $o['amperage']
+            kind = 'power-feed'; id = "power-feed-$($o.id)"; name = $o.name; powerPanel = $(if ($null -ne $o.power_panel.id) { "power-panel-$($o.power_panel.id)" }); rack = $(if ($null -ne $o.rack.id) { "rack-$($o.rack.id)" })
+            status = $o.status.value; feedType = $o.type.value; supply = $o.supply.value; phase = $o.phase.value; voltage = $o.voltage; amperage = $o.amperage
         }
     }
     foreach ($o in (& $list 'dcim/power-ports')) {
         # A connected port is a feeds-power edge from the feed, or from the PDU that owns the outlet,
         # to the port's device. NetBox 3.3+ lists connected_endpoints, older versions one endpoint.
-        $eps = @(if ($o.Contains('connected_endpoints')) { foreach ($e in $o['connected_endpoints']) { $e } } elseif ($o['connected_endpoint']) { $o['connected_endpoint'] })
+        $many = $null -ne $o.PSObject.Properties['connected_endpoints']
+        $eps = @(if ($many) { foreach ($e in $o.connected_endpoints) { if ($null -ne $e) { $e } } } elseif ($o.connected_endpoint) { $o.connected_endpoint })
         if (-not $eps.Count) { continue }
-        $type = if ($o.Contains('connected_endpoints_type')) { [string]$o['connected_endpoints_type'] } else { [string]$o['connected_endpoint_type'] }
-        $to = & $ref $o['device'] 'device'
-        if (-not $to) { throw "dcim/power-ports: port $($o['id']) names no device" }
+        $type = if ($many) { [string]$o.connected_endpoints_type } else { [string]$o.connected_endpoint_type }
+        if ($null -eq $o.device.id) { throw "dcim/power-ports: port $($o.id) names no device" }
         for ($i = 0; $i -lt $eps.Count; $i++) {
-            $from = switch ($type) { 'dcim.powerfeed' { & $ref $eps[$i] 'power-feed' } 'dcim.poweroutlet' { & $ref $eps[$i]['device'] 'device' } default { throw "dcim/power-ports: port $($o['id']) is connected to '$type', not a power feed or outlet" } }
-            if (-not $from) { throw "dcim/power-ports: port $($o['id']) has an endpoint without id" }
-            [ordered]@{ kind = 'dependency'; id = "power-port-$($o['id'])$(if ($eps.Count -gt 1) { "-$($i + 1)" })"; from = "import:${SourceId}:$from"; to = "import:${SourceId}:$to"; type = 'feeds-power'; port = $o['name'] }
+            $fromId = switch ($type) { 'dcim.powerfeed' { "power-feed-$($eps[$i].id)" } 'dcim.poweroutlet' { "device-$($eps[$i].device.id)" } default { throw "dcim/power-ports: port $($o.id) is connected to '$type', not a power feed or outlet" } }
+            if ($fromId -match '-$') { throw "dcim/power-ports: port $($o.id) has an endpoint without id" }
+            [ordered]@{ kind = 'dependency'; id = "power-port-$($o.id)$(if ($eps.Count -gt 1) { "-$($i + 1)" })"; from = "import:${SourceId}:$fromId"; to = "import:${SourceId}:device-$($o.device.id)"; type = 'feeds-power'; port = $o.name }
         }
     }
     foreach ($o in (& $list 'ipam/prefixes')) {
         # NetBox 4.2 replaced prefix.site with a scope.
-        $site = if ($o['site']) { & $ref $o['site'] 'site' } elseif ($o['scope_type'] -eq 'dcim.site' -and $null -ne $o['scope_id']) { "site-$($o['scope_id'])" } else { $null }
-        [ordered]@{ kind = 'prefix'; id = "prefix-$($o['id'])"; name = $o['prefix']; site = $site; vlan = (Get-VsatProp $o 'vlan.vid'); status = (& $val $o['status']); role = (Get-VsatProp $o 'role.slug') }
+        $site = if ($null -ne $o.site.id) { "site-$($o.site.id)" } elseif ($o.scope_type -eq 'dcim.site' -and $null -ne $o.scope_id) { "site-$($o.scope_id)" } else { $null }
+        [ordered]@{ kind = 'prefix'; id = "prefix-$($o.id)"; name = $o.prefix; site = $site; vlan = $o.vlan.vid; status = $o.status.value; role = $o.role.slug }
     }
 }
 
@@ -3143,49 +3160,53 @@ function Get-VsatRedfishRecordId {
 function ConvertFrom-VsatRedfishExport {
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Json, [string]$SourceId = 'redfish')
     $x = ConvertFrom-VsatImportNativeJson -Text $Json -Format 'redfish' -Keys @($script:VsatRedfishCollections.Keys)
+    $obj = [System.Management.Automation.PSCustomObject]
     $members = @{}
     foreach ($c in @($script:VsatRedfishCollections.Keys)) {
-        if (-not $x.Contains($c)) { $members[$c] = @(); continue }
-        $col = $x[$c]
-        if ($col -isnot [System.Collections.IDictionary] -or -not $col.Contains('Members')) { throw "$c is not a Redfish collection (no Members)" }
-        $m = @(foreach ($i in $col['Members']) { $i })
-        if ($col.Contains('Members@odata.count') -and [string]$col['Members@odata.count'] -ne [string]$m.Count) { throw "$c holds $($m.Count) of $($col['Members@odata.count']) members; export the whole collection" }
+        $col = $x.$c
+        if ($null -eq $col) { $members[$c] = @(); continue }
+        if ($col -isnot $obj -or $null -eq $col.PSObject.Properties['Members']) { throw "$c is not a Redfish collection (no Members)" }
+        $m = @(foreach ($i in $col.Members) { $i })
+        $count = $col.PSObject.Properties['Members@odata.count']
+        if ($null -ne $count -and [string]$count.Value -ne [string]$m.Count) { throw "$c holds $($m.Count) of $($count.Value) members; export the whole collection" }
         foreach ($i in $m) {
-            if ($i -isnot [System.Collections.IDictionary] -or -not $i['@odata.id']) { throw "$c holds a member without @odata.id" }
-            if ($i.Count -lt 2) { throw "$c is not expanded (members are links only); export it with `$expand" }
-            if ((Get-VsatRedfishRecordId $i['@odata.id']) -notlike "$($script:VsatRedfishCollections[$c])-*") { throw "$c holds $($i['@odata.id']), which is not one of its members" }
+            if ($i -isnot $obj -or -not $i.'@odata.id') { throw "$c holds a member without @odata.id" }
+            if (@($i.PSObject.Properties).Count -lt 2) { throw "$c is not expanded (members are links only); export it with `$expand" }
+            if ((Get-VsatRedfishRecordId $i.'@odata.id') -notlike "$($script:VsatRedfishCollections[$c])-*") { throw "$c holds $($i.'@odata.id'), which is not one of its members" }
         }
         $members[$c] = $m
     }
-    $links = { param($o, [string]$Name) @(foreach ($l in @(Get-VsatProp $o "Links.$Name" @())) { if ($l -is [System.Collections.IDictionary] -and $l['@odata.id']) { Get-VsatRedfishRecordId $l['@odata.id'] } }) | Where-Object { $_ } }
+    $links = { param($o, [string]$Name) @(foreach ($l in @(Get-VsatProp $o "Links.$Name" @())) { if ($l -is $obj -and $l.'@odata.id') { Get-VsatRedfishRecordId $l.'@odata.id' } }) | Where-Object { $_ } }
+    # Name is left out: it is a fixed label ('System', 'Manager') that -Redact would then replace
+    # everywhere in the report. Without a host name the asset is named by its ID.
     $status = { param($o) [ordered]@{ health = (Get-VsatProp $o 'Status.Health'); state = (Get-VsatProp $o 'Status.State') } }
     # manages edges, deduplicated: a manager lists what it manages, and each system or chassis lists its managers.
     $edges = [ordered]@{}
     foreach ($o in $members['Managers']) {
-        $id = Get-VsatRedfishRecordId $o['@odata.id']
+        $id = Get-VsatRedfishRecordId $o.'@odata.id'
         foreach ($t in @(@(& $links $o 'ManagerForServers') + @(& $links $o 'ManagerForChassis'))) { $edges["$id>$t"] = @($id, $t) }
         # Host name, MAC and IPv4 of the manager's own interfaces (FQDN is left out: redaction maps
         # names, not domains).
-        $nics = @(foreach ($n in @(Get-VsatProp $o 'EthernetInterfaces.Members' @())) { if ($n -is [System.Collections.IDictionary] -and $n.Count -gt 1) { $n } })
-        $hostName = @($nics | ForEach-Object { [string]$_['HostName'] } | Where-Object { $_ })[0]
+        $nics = @(foreach ($n in @(Get-VsatProp $o 'EthernetInterfaces.Members' @())) { if ($n -is $obj -and @($n.PSObject.Properties).Count -gt 1) { $n } })
+        $hostName = @($nics | ForEach-Object { [string]$_.HostName } | Where-Object { $_ })[0]
         [ordered]@{
-            kind = 'bmc'; id = $id; name = $(if ($hostName) { $hostName } else { $o['Name'] }); managerType = $o['ManagerType']; model = $o['Model']
-            firmwareVersion = $o['FirmwareVersion']; uuid = $o['UUID']; serial = $o['SerialNumber']; status = (& $status $o)
-            network = @(foreach ($n in $nics) { [ordered]@{ macAddress = $n['MACAddress']; ipv4 = @(foreach ($a in @($n['IPv4Addresses'])) { if ($a -is [System.Collections.IDictionary] -and $a['Address']) { [string]$a['Address'] } }) } })
+            kind = 'bmc'; id = $id; name = $hostName; managerType = $o.ManagerType; model = $o.Model
+            firmwareVersion = $o.FirmwareVersion; uuid = $o.UUID; serial = $o.SerialNumber; status = (& $status $o)
+            network = @(foreach ($n in $nics) { [ordered]@{ macAddress = $n.MACAddress; ipv4 = @(foreach ($a in @($n.IPv4Addresses)) { if ($a -is $obj -and $a.Address) { [string]$a.Address } }) } })
         }
     }
     foreach ($o in $members['Systems']) {
-        $id = Get-VsatRedfishRecordId $o['@odata.id']
+        $id = Get-VsatRedfishRecordId $o.'@odata.id'
         foreach ($m in (& $links $o 'ManagedBy')) { $edges["$m>$id"] = @($m, $id) }
         [ordered]@{
-            kind = 'dcim-device'; id = $id; name = $(if ($o['HostName']) { $o['HostName'] } else { $o['Name'] }); redfishType = 'ComputerSystem'
-            manufacturer = $o['Manufacturer']; model = $o['Model']; serial = $o['SerialNumber']; uuid = $o['UUID']; biosVersion = $o['BiosVersion']; powerState = $o['PowerState']; status = (& $status $o)
+            kind = 'dcim-device'; id = $id; name = $o.HostName; redfishType = 'ComputerSystem'
+            manufacturer = $o.Manufacturer; model = $o.Model; serial = $o.SerialNumber; uuid = $o.UUID; biosVersion = $o.BiosVersion; powerState = $o.PowerState; status = (& $status $o)
         }
     }
     foreach ($o in $members['Chassis']) {
-        $id = Get-VsatRedfishRecordId $o['@odata.id']
+        $id = Get-VsatRedfishRecordId $o.'@odata.id'
         foreach ($m in (& $links $o 'ManagedBy')) { $edges["$m>$id"] = @($m, $id) }
-        [ordered]@{ kind = 'dcim-device'; id = $id; name = $o['Name']; redfishType = 'Chassis'; chassisType = $o['ChassisType']; manufacturer = $o['Manufacturer']; model = $o['Model']; serial = $o['SerialNumber']; status = (& $status $o) }
+        [ordered]@{ kind = 'dcim-device'; id = $id; redfishType = 'Chassis'; chassisType = $o.ChassisType; manufacturer = $o.Manufacturer; model = $o.Model; serial = $o.SerialNumber; status = (& $status $o) }
     }
     # Evidence keeps the 2.x relationship name: manages, BMC -> system (the twin reads it as managed-by).
     foreach ($e in $edges.Values) { [ordered]@{ kind = 'dependency'; id = "manages-$($e[0])-$($e[1])"; from = "import:${SourceId}:$($e[0])"; to = "import:${SourceId}:$($e[1])"; type = 'manages' } }
@@ -3194,20 +3215,19 @@ function ConvertFrom-VsatRedfishExport {
 function Test-VsatImportRecordValue {
     # Returns the first problem in a record value (secret-named field with a value, field too
     # long), or $null. Walks nested objects and arrays.
-    # -SecretsOnly: native exports are checked whole before unmapped fields (comments) are dropped.
-    param($Value, [string]$Name, [switch]$SecretsOnly)
+    param($Value, [string]$Name)
     if ($null -eq $Value) { return $null }
     if ($Value -is [string]) {
-        if (-not $SecretsOnly -and $Value.Length -gt $script:VsatImportLimits.maxField) { return "field '$Name' is longer than $($script:VsatImportLimits.maxField) characters" }
+        if ($Value.Length -gt $script:VsatImportLimits.maxField) { return "field '$Name' is longer than $($script:VsatImportLimits.maxField) characters" }
         if ($Value -and $Name -match $script:VsatImportSecretField) { return "field '$Name' holds a value (secrets are never imported)" }
         return $null
     }
     if ($Value -is [System.Collections.IDictionary]) {
-        foreach ($k in $Value.Keys) { $p = Test-VsatImportRecordValue -Value $Value[$k] -Name ([string]$k) -SecretsOnly:$SecretsOnly; if ($p) { return $p } }
+        foreach ($k in $Value.Keys) { $p = Test-VsatImportRecordValue -Value $Value[$k] -Name ([string]$k); if ($p) { return $p } }
         return $null
     }
     if ($Value -is [System.Collections.IEnumerable]) {
-        foreach ($i in $Value) { $p = Test-VsatImportRecordValue -Value $i -Name $Name -SecretsOnly:$SecretsOnly; if ($p) { return $p } }
+        foreach ($i in $Value) { $p = Test-VsatImportRecordValue -Value $i -Name $Name; if ($p) { return $p } }
         return $null
     }
     if ($Name -match $script:VsatImportSecretField) { return "field '$Name' holds a value (secrets are never imported)" }
@@ -19089,9 +19109,9 @@ $script:VsatEmbedded = [ordered]@{
   "additionalProperties": false,
   "minProperties": 1,
   "properties": {
-    "Managers": { "$ref": "#/$defs/collection", "x-vsat-map": "kind bmc: name (first interface HostName, else Name), managerType, model, firmwareVersion, uuid, serial, status {health, state}, network [{macAddress, ipv4[]}]" },
-    "Systems": { "$ref": "#/$defs/collection", "x-vsat-map": "kind dcim-device, redfishType ComputerSystem: name (HostName, else Name), manufacturer, model, serial, uuid, biosVersion, powerState, status" },
-    "Chassis": { "$ref": "#/$defs/collection", "x-vsat-map": "kind dcim-device, redfishType Chassis: name, chassisType, manufacturer, model, serial, status" }
+    "Managers": { "$ref": "#/$defs/collection", "x-vsat-map": "kind bmc: name (first interface HostName, else the record ID), managerType, model, firmwareVersion, uuid, serial, status {health, state}, network [{macAddress, ipv4[]}]" },
+    "Systems": { "$ref": "#/$defs/collection", "x-vsat-map": "kind dcim-device, redfishType ComputerSystem: name (HostName, else the record ID), manufacturer, model, serial, uuid, biosVersion, powerState, status" },
+    "Chassis": { "$ref": "#/$defs/collection", "x-vsat-map": "kind dcim-device, redfishType Chassis: named by its record ID; chassisType, manufacturer, model, serial, status" }
   },
   "x-vsat-edges": "Manager Links.ManagerForServers and ManagerForChassis, and System or Chassis Links.ManagedBy, become one manages relationship each, manager -> system or chassis (evidence keeps the 2.x name manages; the twin reads it as managed-by).",
   "$defs": {
