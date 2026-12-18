@@ -57,6 +57,8 @@
         "site": { "type": "string" },
         "owner": { "type": "string" },
         "validUntil": { "type": "string", "format": "date-time" },
+        "mode": { "enum": ["all", "any"], "description": "redundancy-group: all members needed (all) or one is enough (any). Required for that kind." },
+        "members": { "type": ["array", "string"], "items": { "type": "string" }, "description": "redundancy-group: component IDs; in CSV one cell separated by ';'. Required for that kind." },
         "from": { "type": "string" },
         "to": { "type": "string" },
         "type": { "enum": ["depends", "runs-on", "connects", "routes", "enforces", "manages", "stores", "feeds-power", "cools", "backed-up-by", "authorized-for", "observed-flow"] }

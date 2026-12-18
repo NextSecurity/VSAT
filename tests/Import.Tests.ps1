@@ -151,6 +151,24 @@ Describe 'Facility import (vsat-import/1)' {
         $d.mandatory | Should -BeTrue
     }
 
+    It 'stores redundancy groups in the shape Get-VsatImpact reads' {
+        $ev = Get-TestEvidence
+        $pnic = @(Get-VsatImpact -Context (New-VsatRuleContext -Evidence $ev -ProfileName standard) | Where-Object { $_.redundancy -eq 'unverified' -and $_.componentType -eq 'pnic' })[0].component
+        $d = Join-Path $TestDrive 'rg'
+        New-Item -ItemType Directory -Path $d | Out-Null
+        [IO.File]::WriteAllText((Join-Path $d 'import.json'), '{ "format": "vsat-import/1", "sources": [ { "id": "dcim", "kind": "redundancy-group", "file": "rg.csv", "format": "csv", "collectedUtc": "2026-12-01T00:00:00Z" }, { "id": "bad", "kind": "redundancy-group", "file": "bad.csv", "format": "csv", "collectedUtc": "2026-12-01T00:00:00Z" } ] }')
+        [IO.File]::WriteAllText((Join-Path $d 'rg.csv'), "id,mode,members`nrg-any,Any,`"$pnic; import:dcim:other`"`n")
+        [IO.File]::WriteAllText((Join-Path $d 'bad.csv'), "id,mode,members`nrg-x,some,a;b`n")
+        Import-VsatFacilityEvidence -Evidence $ev -Path $d
+        $g = @($ev.assets | Where-Object { $_.id -eq 'import:dcim:rg-any' })[0]
+        $g.type | Should -Be 'redundancy-group'
+        $g.facts.import.value.mode | Should -Be 'any'
+        @($g.facts.import.value.members) | Should -Be @($pnic, 'import:dcim:other')
+        (Get-ImportCollector $ev 'bad').error | Should -Match 'needs mode all or any'
+        $p = @(Get-VsatImpact -Context (New-VsatRuleContext -Evidence $ev -ProfileName standard) | Where-Object { $_.component -eq $pnic })[0]
+        $p.redundancy | Should -Be 'redundant'
+    }
+
     It 'never merges two records on IP or name' {
         $sw = @(Get-ImportAssets $script:Valid 'netinv')
         @($sw | ForEach-Object { $_.id } | Select-Object -Unique).Count | Should -Be 2

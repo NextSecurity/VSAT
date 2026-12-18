@@ -189,7 +189,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:VsatVersion = '2.8.0'
-$script:VsatBuildCommit = 'src-7734c8e7baa37d6d'
+$script:VsatBuildCommit = 'src-489810a1bc1c2ba2'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -3133,6 +3133,15 @@ function Read-VsatImportSource {
                 elseif ($null -ne $v) { $problem = Test-VsatImportRecordValue -Value $v -Name ([string]$k); if ($problem) { throw "record ${n}: $problem" } }
             }
             if ($r['validUntil']) { try { $null = ConvertTo-VsatImportUtc $r['validUntil'] } catch { throw "record ${n}: validUntil $($_.Exception.Message)" } }
+            if ($Source.kind -eq 'redundancy-group') {
+                # Read by Get-VsatImpact (Task 9a) and the twin: facts.import.value.mode 'all'|'any' and
+                # .members, an array of component IDs (a CSV cell lists them separated by ';').
+                $r['mode'] = ([string]$r['mode']).Trim().ToLowerInvariant()
+                if ($r['mode'] -notin @('all', 'any')) { throw "record ${n}: a redundancy-group needs mode all or any" }
+                if ($r['members'] -is [string]) { $r['members'] = @(([string]$r['members']).Split(';') | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
+                $r['members'] = @(@($r['members']) | Where-Object { $_ -is [string] -and $_ })
+                if (-not $r['members'].Count) { throw "record ${n}: a redundancy-group needs members" }
+            }
             if ($Source.kind -in $script:VsatImportEdgeKinds) {
                 if (-not $r['from'] -or -not $r['to']) { throw "record ${n}: a $($Source.kind) needs from and to" }
                 if ($Source.kind -eq 'dependency' -and $r['type'] -and [string]$r['type'] -notin $relTypes) { throw "record ${n}: unknown dependency type '$($r['type'])'" }
@@ -13833,6 +13842,8 @@ $script:VsatEmbedded = [ordered]@{
         "site": { "type": "string" },
         "owner": { "type": "string" },
         "validUntil": { "type": "string", "format": "date-time" },
+        "mode": { "enum": ["all", "any"], "description": "redundancy-group: all members needed (all) or one is enough (any). Required for that kind." },
+        "members": { "type": ["array", "string"], "items": { "type": "string" }, "description": "redundancy-group: component IDs; in CSV one cell separated by ';'. Required for that kind." },
         "from": { "type": "string" },
         "to": { "type": "string" },
         "type": { "enum": ["depends", "runs-on", "connects", "routes", "enforces", "manages", "stores", "feeds-power", "cools", "backed-up-by", "authorized-for", "observed-flow"] }
