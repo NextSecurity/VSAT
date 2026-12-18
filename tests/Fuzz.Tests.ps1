@@ -20,7 +20,7 @@ BeforeAll {
         ('"' + ('A' * 5000) + '"'), '"\u0000"', '"\ud800"', '"password"', '"redundancy-group"', '"vsat-scenario/1"', '"vsat-evidence-manifest/1"')
     $script:FuzzKeys = @('"id"', '"kind"', '"password"', '"results"', '"count"', '"next"', '"Members"', '"Members@odata.count"', '"@odata.id"', '"Links"', '"format"', '"files"',
         '"scenarios"', '"remove"', '"nodeId"', '"control"', '"edgeKind"', '"members"', '"mode"', '"from"', '"to"', '"type"', '""', '"__proto__"', '"sha256"', '"name"', '"digests"')
-    $script:FuzzChars = @('{', '}', '[', ']', '"', ',', ':', '\', '\u', [string][char]0, [string][char]0xFEFF, [string][char]0xD800, [string][char]0x202E, "`r`n", "`n", "`r", '=cmd|', '../', ';', 'é', '1e999', 'null')
+    $script:FuzzChars = @('{', '}', '[', ']', '"', ',', ':', '\', '\u', [string][char]0, [string][char]0xFEFF, [string][char]0xD800, [string][char]0x202E, "`r`n", "`n", "`r", '=cmd|', '../', ';', [string][char]0xE9, '1e999', 'null')
     $script:TokenRx = [regex]'"(?:[^"\\]|\\.)*"(\s*:)?|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\btrue\b|\bfalse\b|\bnull\b'
     function Get-FuzzMutant {
         # One to three mutations: replace a JSON value or key token (weighted: keeps the input
@@ -255,6 +255,18 @@ Describe 'Parser fuzzing (Task 18, R82)' {
             @{ path = $zipPath; seed = ($i -eq 0); mustFail = [bool]$must; why = "$must (entries: $(@($entries | ForEach-Object { $_[0] }) -join ', ')$(if ($corrupt) { '; zip bytes changed' })$(if ($sig) { '; .sig present' }))" }
         }
         @(Invoke-FuzzTarget 'package' 7 -Make $make) | Should -BeNullOrEmpty
+    }
+    It 'hashes an empty zip entry (fuzz finding: the verifier threw on one)' {
+        Get-VsatSha256 -Bytes ([byte[]]@()) | Should -Be 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+    }
+    It 'reports a damaged zip and a non-JSON evidence.json as VSAT errors (fuzz finding)' {
+        $bad = Join-Path $TestDrive 'damaged.vsat.zip'
+        [IO.File]::WriteAllBytes($bad, [byte[]](80, 75, 3, 4, 1, 2, 3))
+        { Read-VsatPackage -Path $bad } | Should -Throw 'Package is not a readable zip file*'
+        $nj = Join-Path $TestDrive 'nojson.vsat.zip'
+        Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
+        $z = [IO.Compression.ZipFile]::Open($nj, 'Create'); $w = [IO.StreamWriter]::new($z.CreateEntry('evidence.json').Open()); $w.Write('{"a":'); $w.Dispose(); $z.Dispose()
+        { Read-VsatPackage -Path $nj } | Should -Throw 'Package entry evidence.json is not valid JSON.'
     }
     It 'writes nothing outside TestDrive' -Skip:(-not $script:GitOk) {
         ((& git -C $script:RepoRoot status --porcelain --untracked-files=all) -join "`n") | Should -Be $script:GitBefore

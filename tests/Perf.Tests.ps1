@@ -63,6 +63,10 @@ Describe 'Benchmark: 10 000 assets, 100 000 twin edges (R81)' -Tag 'Perf' -Skip:
         $sc = Invoke-VsatScenario -Twin $twin -Blast $blast -Scenario $scenario -Evidence $ev
         & $step 'scenario'
         $peakStages = & $peak
+        # Rule evaluation alone (the pipeline's first and, at this size, largest step), then released.
+        $findingCount = @((Invoke-VsatRules -Evidence $ev -ProfileName 'standard').findings).Count
+        & $step 'rules'
+        [GC]::Collect()
 
         # The whole analysis as a run does it: rules, graph, blast radius, twin, scenario, ATT&CK coverage.
         $script:VsatScenarioRun = @{ evidence = $ev; file = [ordered]@{ format = 'vsat-scenario/1'; sha256 = 'synthetic'; scenarios = @($scenario) } }
@@ -76,7 +80,7 @@ Describe 'Benchmark: 10 000 assets, 100 000 twin edges (R81)' -Tag 'Perf' -Skip:
         $perf = [ordered]@{
             format = 'vsat-perf/1'
             runner = [ordered]@{ os = [Environment]::OSVersion.VersionString; psEdition = $PSVersionTable.PSEdition; psVersion = $PSVersionTable.PSVersion.ToString(); cpuCount = [Environment]::ProcessorCount; memoryBytes = $memory }
-            estate = [ordered]@{ seed = 20261217; assets = $ev.assets.Count; relationships = $ev.relationships.Count; twinNodes = $twin.totals.nodes; twinEdges = $twin.totals.edges; graphNodes = $graph.nodes.Count; graphEdges = $graph.edges.Count; crowns = @($graph.crowns).Count }
+            estate = [ordered]@{ seed = 20261217; assets = $ev.assets.Count; relationships = $ev.relationships.Count; twinNodes = $twin.totals.nodes; twinEdges = $twin.totals.edges; graphNodes = $graph.nodes.Count; graphEdges = $graph.edges.Count; crowns = @($graph.crowns).Count; findings = $findingCount }
             seconds = $sec
             planSumSeconds = $planSum
             workingSetBytes = [ordered]@{ start = $wsStart; afterGenerate = $wsGenerated; peakAfterStages = $peakStages; peakAfterPipeline = $peakAll; peakSource = $(if ($mem.reported) { 'PeakWorkingSet64' } else { 'sampled after each step (the OS reports no peak)' }) }
