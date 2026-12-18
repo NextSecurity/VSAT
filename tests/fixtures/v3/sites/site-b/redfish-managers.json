@@ -1,0 +1,3 @@
+[
+  { "id": "bmc-1", "name": "hv01-idrac", "site": "site-b", "uuid": "4c4c4544-0042-3010-8051-b7c04f4e3332", "serial": "SN-B-1", "managerNetwork": "oob-b", "firmwareVersion": "7.10.30.00" }
+]

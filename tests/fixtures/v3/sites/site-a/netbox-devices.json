@@ -1,0 +1,5 @@
+[
+  { "id": "sw-1", "name": "tor-1", "site": "site-a", "rack": "r1", "serial": "SN-A-100" },
+  { "id": "sw-2", "name": "tor-2", "site": "site-a", "rack": "r2", "serial": "SN-A-200" },
+  { "id": "sw-3", "name": "tor-1-spare", "site": "site-a", "rack": "r2", "serial": "SN-A-100" }
+]

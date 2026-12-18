@@ -1,0 +1,11 @@
+{
+  "format": "vsat-import/1",
+  "sources": [
+    { "id": "rf", "kind": "bmc", "file": "redfish-managers.json", "format": "json", "collectedUtc": "2026-12-09T07:00:00Z", "owner": "hw-team-b" },
+    { "id": "ups", "kind": "ups", "file": "dcim-ups.csv", "format": "csv", "collectedUtc": "2026-12-09T07:00:00Z", "owner": "facility-b" },
+    { "id": "pdus", "kind": "pdu", "file": "dcim-pdus.csv", "format": "csv", "collectedUtc": "2026-12-09T07:00:00Z", "owner": "facility-b" },
+    { "id": "hvac", "kind": "hvac", "file": "dcim-cooling.csv", "format": "csv", "collectedUtc": "2026-12-09T07:00:00Z", "owner": "facility-b" },
+    { "id": "rg", "kind": "redundancy-group", "file": "redundancy.csv", "format": "csv", "collectedUtc": "2026-12-09T07:00:00Z", "owner": "facility-b", "approvedBy": "facility-lead-b" },
+    { "id": "deps", "kind": "dependency", "file": "deps.json", "format": "json", "collectedUtc": "2026-12-09T07:00:00Z", "owner": "facility-b" }
+  ]
+}

@@ -1,0 +1,8 @@
+[
+  { "id": "c1", "from": "ep-kvm01:vm/6a1f0e2c-0000-4000-8000-000000000001", "to": "import:backup:vault-1", "type": "backed-up-by" },
+  { "id": "c2", "from": "import:idg:g-ot-admins", "to": "import:bms:bms-1", "type": "authorized-for" },
+  { "id": "c3", "from": "import:idm:m-1", "to": "ep-kvm01:host", "type": "authorized-for" },
+  { "id": "c4", "from": "import:gen:gen-1", "to": "ep-kvm01:host", "type": "feeds-power" },
+  { "id": "c5", "from": "import:conduits:c-1", "to": "import:bms:bms-1", "type": "routes" },
+  { "id": "c6", "from": "ep-kvm01:host", "to": "import:bms:bms-1", "type": "authorized-for" }
+]

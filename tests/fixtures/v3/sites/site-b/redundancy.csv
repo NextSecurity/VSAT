@@ -1,0 +1,3 @@
+id,mode,members
+rg-pdu,any,import:pdus:pdu-a;import:pdus:pdu-b
+rg-feed,all,import:pdus:pdu-a;import:pdus:pdu-c

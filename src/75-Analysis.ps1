@@ -29,7 +29,8 @@ function Invoke-VsatCorrelation {
             $addr = $t.Substring(8).ToLowerInvariant()
             if ($vcByAddr.ContainsKey($addr)) { $r.target = $vcByAddr[$addr] } else { $unmatchedCm.Add($t.Substring(8)); continue }
         }
-        if (-not $idx.ContainsKey($r.source) -or -not $idx.ContainsKey($r.target)) { $dropped++; continue }
+        # Imported relationships keep an unknown end: the twin shows it as unknown (missing dependency).
+        if ((-not $idx.ContainsKey($r.source) -or -not $idx.ContainsKey($r.target)) -and -not ([string]$r.provenance).StartsWith('import:')) { $dropped++; continue }
         $keep.Add($r)
     }
     # VDS-backed NSX segments: dvPortgroup.segmentId carries the NSX policy path.

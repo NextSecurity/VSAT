@@ -1,0 +1,18 @@
+{
+  "format": "vsat-import/1",
+  "sources": [
+    { "id": "nb-sites", "kind": "site", "file": "netbox-sites.json", "format": "json", "collectedUtc": "2026-12-10T08:00:00Z", "owner": "dc-team-a", "approvedBy": "facility-lead-a" },
+    { "id": "nb-racks", "kind": "rack", "file": "netbox-racks.csv", "format": "csv", "collectedUtc": "2026-12-10T08:00:00Z", "owner": "dc-team-a" },
+    { "id": "nb-devices", "kind": "switch", "file": "netbox-devices.json", "format": "json", "collectedUtc": "2026-12-10T08:00:00Z", "owner": "net-team-a" },
+    { "id": "nb-power", "kind": "pdu", "file": "netbox-power.csv", "format": "csv", "collectedUtc": "2026-12-10T08:00:00Z", "owner": "dc-team-a" },
+    { "id": "dcim", "kind": "pdu", "file": "dcim-pdus.csv", "format": "csv", "collectedUtc": "2026-12-11T08:00:00Z", "owner": "dc-team-a" },
+    { "id": "fw", "kind": "firewall", "file": "firewalls.json", "format": "json", "collectedUtc": "2026-12-12T08:00:00Z", "owner": "net-team-a" },
+    { "id": "acl", "kind": "firewall-rule", "file": "acl.csv", "format": "csv", "collectedUtc": "2026-12-12T08:00:00Z", "owner": "net-team-a" },
+    { "id": "svc", "kind": "service", "file": "services.json", "format": "json", "collectedUtc": "2026-12-12T08:00:00Z", "owner": "app-owner-a", "approvedBy": "cio-a" },
+    { "id": "deps", "kind": "dependency", "file": "deps.json", "format": "json", "collectedUtc": "2026-12-12T08:00:00Z", "owner": "app-owner-a" },
+    { "id": "flows", "kind": "observed-flow", "file": "flows.csv", "format": "csv", "collectedUtc": "2026-12-12T08:00:00Z", "owner": "net-team-a" }
+  ],
+  "reconcile": [
+    { "a": "import:nb-power:pdu-a", "b": "import:dcim:dcim-pdu-a", "basis": "serial", "approvedBy": "facility-lead-a" }
+  ]
+}

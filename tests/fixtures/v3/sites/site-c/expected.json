@@ -1,0 +1,17 @@
+{
+  "description": "Site C: KVM (tests/fixtures/kvm-collector.txt) in a Purdue level 2 zone plus zones, a conduit, a BMS, a backup vault and job, identity groups and members, a generator, dependencies and one observed flow. KVM twin: 6 asset nodes, 4 edges (3 runs-on, 1 connects as depends-on).",
+  "base": "kvm",
+  "scopeZones": [ { "name": "ot-l2", "match": "type:kvm-host", "purdueLevel": 2 } ],
+  "nodes": 15,
+  "edges": 10,
+  "nodeKinds": { "zone": 2, "conduit": 1, "bms": 1, "backup-vault": 1, "backup-job": 1, "identity-group": 1, "identity-member": 1, "generator": 1 },
+  "nodeStatus": { "observed": 6, "imported": 9 },
+  "edgeKinds": { "runs-on": 3, "depends-on": 1, "backed-up-by": 1, "authorized-for": 2, "feeds-power": 1, "routes": 1, "observed-flow": 1 },
+  "edgeStatus": { "observed": 4, "imported": 6 },
+  "gaps": { "authorization-not-from-identity": 1 },
+  "conflicts": 0,
+  "merged": {},
+  "redundancyGroups": 0,
+  "services": 0,
+  "zones": { "ot-l2": 2 }
+}

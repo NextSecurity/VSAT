@@ -1,0 +1,9 @@
+[
+  { "id": "b1", "from": "import:ups:ups-1", "to": "import:pdus:pdu-a", "type": "feeds-power" },
+  { "id": "b2", "from": "import:ups:ups-1", "to": "import:pdus:pdu-b", "type": "feeds-power" },
+  { "id": "b3", "from": "import:pdus:pdu-a", "to": "ep-hv01:host", "type": "feeds-power" },
+  { "id": "b4", "from": "import:pdus:pdu-b", "to": "ep-hv01:host", "type": "feeds-power" },
+  { "id": "b5", "from": "import:hvac:crac-1", "to": "ep-hv01:host", "type": "cools" },
+  { "id": "b6", "from": "import:rf:bmc-1", "to": "ep-hv01:host", "type": "manages" },
+  { "id": "b7", "from": "ep-hv01:host", "to": "import:rf:bmc-1", "type": "depends", "confidence": "declared" }
+]

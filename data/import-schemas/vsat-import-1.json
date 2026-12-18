@@ -61,6 +61,7 @@
         "members": { "type": ["array", "string"], "items": { "type": "string" }, "description": "redundancy-group: component IDs; in CSV one cell separated by ';'. Required for that kind." },
         "from": { "type": "string" },
         "to": { "type": "string" },
+        "confidence": { "enum": ["declared"], "description": "dependency: 'declared' marks an edge the owner asserts but no export backs; the twin labels it declared, not imported." },
         "type": { "enum": ["depends", "runs-on", "connects", "routes", "enforces", "manages", "stores", "feeds-power", "cools", "backed-up-by", "authorized-for", "observed-flow"] }
       }
     }

@@ -1,0 +1,4 @@
+[
+  { "id": "svc-erp", "name": "ERP", "criticality": "high", "rto": "4h", "rpo": "1h" },
+  { "id": "svc-web", "name": "Web shop", "criticality": "medium" }
+]

@@ -1,0 +1,3 @@
+[
+  { "id": "bms-1", "name": "chiller-bms", "site": "site-c", "zone": "ot-l2" }
+]

@@ -1,0 +1,13 @@
+[
+  { "id": "d1", "from": "import:svc:svc-erp", "to": "ep-vc01:vm-217" },
+  { "id": "d2", "from": "import:svc:svc-erp", "to": "ep-vc01:vm-207", "type": "depends" },
+  { "id": "d3", "from": "import:svc:svc-web", "to": "ep-vc01:vm-201" },
+  { "id": "d4", "from": "import:svc:svc-erp", "to": "import:nb-devices:ldap-01" },
+  { "id": "d5", "from": "import:nb-power:pdu-a", "to": "ep-vc01:host-10", "type": "feeds-power" },
+  { "id": "d6", "from": "import:dcim:dcim-pdu-a", "to": "ep-vc01:host-20", "type": "feeds-power" },
+  { "id": "d7", "from": "import:nb-power:pdu-b", "to": "ep-vc01:host-10", "type": "feeds-power" },
+  { "id": "d8", "from": "import:fw:fw-1", "to": "import:nb-devices:sw-1", "type": "routes" },
+  { "id": "d9", "from": "import:acl:rule-1", "to": "import:fw:fw-1", "type": "enforces" },
+  { "id": "d10", "from": "import:acl:rule-2", "to": "import:fw:fw-1", "type": "enforces" },
+  { "id": "d11", "from": "import:nb-devices:sw-1", "to": "ep-vc01:host-10", "type": "authorized-for" }
+]

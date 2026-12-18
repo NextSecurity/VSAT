@@ -1,0 +1,15 @@
+{
+  "description": "Site B: Hyper-V (tests/fixtures/hyperv-collector.json) plus Redfish-shaped BMC records, DCIM UPS, PDUs and cooling, two redundancy groups and power, cooling and management dependencies. Redfish data is written in the canonical vsat-import/1 shape. Hyper-V twin: 11 asset nodes, 14 edges (7 runs-on, 7 connects as depends-on).",
+  "base": "hyperv",
+  "nodes": 18,
+  "edges": 21,
+  "nodeKinds": { "bmc": 1, "ups": 1, "pdu": 2, "hvac": 1, "redundancy-group": 2 },
+  "nodeStatus": { "observed": 11, "imported": 7 },
+  "edgeKinds": { "runs-on": 7, "depends-on": 8, "feeds-power": 4, "cools": 1, "managed-by": 1 },
+  "edgeStatus": { "observed": 14, "imported": 6, "declared": 1 },
+  "gaps": { "unknown-member": 1 },
+  "conflicts": 0,
+  "merged": {},
+  "redundancyGroups": 2,
+  "services": 0
+}

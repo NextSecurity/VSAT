@@ -1,0 +1,15 @@
+{
+  "description": "Site A: VMware (demo evidence) plus NetBox-shaped sites, racks, devices and power, a DCIM PDU list, a firewall with its ACL, services, dependencies and one observed flow. NetBox data is written in the canonical vsat-import/1 shape. Counts are derived by hand from the files: demo twin 107 asset nodes, 1 unknown node, 104 edges (68 depends-on, 22 runs-on, 8 managed-by, 6 routes, 1 of them to the unknown node).",
+  "base": "demo",
+  "nodes": 122,
+  "edges": 115,
+  "nodeKinds": { "site": 1, "rack": 2, "switch": 3, "pdu": 2, "firewall": 1, "firewall-rule": 2, "service": 2, "unknown": 2 },
+  "nodeStatus": { "observed": 107, "imported": 13, "unknown": 2 },
+  "edgeKinds": { "depends-on": 72, "runs-on": 22, "managed-by": 8, "routes": 7, "feeds-power": 3, "enforces": 2, "observed-flow": 1 },
+  "edgeStatus": { "observed": 103, "imported": 10, "unknown": 2 },
+  "gaps": { "missing-dependency": 2, "authorization-not-from-identity": 1 },
+  "conflicts": 1,
+  "merged": { "import:nb-power:pdu-a": ["import:dcim:dcim-pdu-a"] },
+  "redundancyGroups": 0,
+  "services": 2
+}

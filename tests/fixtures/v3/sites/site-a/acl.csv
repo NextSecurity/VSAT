@@ -1,0 +1,3 @@
+id,name,action,from,to,port
+rule-1,allow web,allow,any,web,443
+rule-2,deny mgmt,deny,any,mgmt,any

@@ -1,0 +1,15 @@
+{
+  "format": "vsat-import/1",
+  "sources": [
+    { "id": "zones", "kind": "zone", "file": "zones.csv", "format": "csv", "collectedUtc": "2026-12-08T06:00:00Z", "owner": "ot-team-c" },
+    { "id": "conduits", "kind": "conduit", "file": "conduits.csv", "format": "csv", "collectedUtc": "2026-12-08T06:00:00Z", "owner": "ot-team-c" },
+    { "id": "bms", "kind": "bms", "file": "bms.json", "format": "json", "collectedUtc": "2026-12-08T06:00:00Z", "owner": "facility-c" },
+    { "id": "backup", "kind": "backup-vault", "file": "vaults.json", "format": "json", "collectedUtc": "2026-12-08T06:00:00Z", "owner": "backup-team-c" },
+    { "id": "jobs", "kind": "backup-job", "file": "jobs.csv", "format": "csv", "collectedUtc": "2026-12-08T06:00:00Z", "owner": "backup-team-c" },
+    { "id": "idg", "kind": "identity-group", "file": "groups.csv", "format": "csv", "collectedUtc": "2026-12-08T06:00:00Z", "owner": "iam-c" },
+    { "id": "idm", "kind": "identity-member", "file": "members.csv", "format": "csv", "collectedUtc": "2026-12-08T06:00:00Z", "owner": "iam-c" },
+    { "id": "gen", "kind": "generator", "file": "generators.csv", "format": "csv", "collectedUtc": "2026-12-08T06:00:00Z", "owner": "facility-c" },
+    { "id": "deps", "kind": "dependency", "file": "deps.json", "format": "json", "collectedUtc": "2026-12-08T06:00:00Z", "owner": "ot-team-c" },
+    { "id": "flows", "kind": "observed-flow", "file": "flows.csv", "format": "csv", "collectedUtc": "2026-12-08T06:00:00Z", "owner": "ot-team-c" }
+  ]
+}
