@@ -390,7 +390,7 @@ function Read-VsatPackage {
             if ($e.CompressedLength -gt 0 -and ($e.Length / [double]$e.CompressedLength) -gt $script:VsatZipLimits.MaxRatio) { throw "Package entry $n exceeds the compression ratio limit." }
             $total += $e.Length
             if ($total -gt $script:VsatZipLimits.MaxTotalBytes) { throw 'Package exceeds the total size limit.' }
-            if ($n -in @('evidence.json', 'manifest.json')) { $wanted[$n] = $e }
+            if ($n -in @('evidence.json', 'manifest.json', 'evidence-manifest.json')) { $wanted[$n] = $e }
         }
         if (-not $wanted.ContainsKey('evidence.json')) { throw 'Package does not contain evidence.json.' }
         $read = { param($entry) Read-VsatZipEntryBytes $entry }
@@ -411,7 +411,14 @@ function Read-VsatPackage {
         if ([string]$ev.schemaVersion -notmatch '^(2|3)\.') { throw "Unsupported evidence schema version '$($ev.schemaVersion)'." }
         # A package without evidence-manifest.json (2.x, or a v3 -CollectOnly package) is legacy.
         $state = if ($seen.ContainsKey('evidence-manifest.json')) { 'manifest-unsigned' } else { 'legacy-unsigned' }
-        $script:VsatPackageProvenance = @{ evidence = $ev; provenance = [ordered]@{ state = $state } }
+        # The package's own evidence manifest, for the report's Evidence page. Not checked here
+        # (-VerifyEvidence checks it); one that does not parse is noted, never fatal to the replay.
+        $em = $null
+        if ($wanted.ContainsKey('evidence-manifest.json')) {
+            try { $em = ConvertFrom-VsatJson ([System.Text.Encoding]::UTF8.GetString((& $read $wanted['evidence-manifest.json']))) } catch { $em = $null }
+            if (-not ($em -is [System.Collections.IDictionary]) -or [string]$em['format'] -ne $script:VsatEvidenceManifestFormat) { $em = [ordered]@{ status = 'unreadable'; note = "evidence-manifest.json in this package is not a $($script:VsatEvidenceManifestFormat) file." } }
+        }
+        $script:VsatPackageProvenance = @{ evidence = $ev; provenance = [ordered]@{ state = $state }; evidenceManifest = $em }
         return [ordered]@{ evidence = $ev; integrity = $integrity; manifest = $manifest; entries = [string[]]@($zip.Entries | ForEach-Object { $_.FullName }); provenance = $script:VsatPackageProvenance.provenance }
     }
     finally { $zip.Dispose() }

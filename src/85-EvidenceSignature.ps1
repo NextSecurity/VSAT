@@ -77,13 +77,18 @@ function Write-VsatEvidenceManifest {
 }
 
 # results.provenance on a replay: legacy-unsigned (no evidence manifest), manifest-unsigned
-# (evidence manifest, no signature checked); Task 13 sets signed. Fresh runs carry none.
+# (evidence manifest, no signature checked); Task 13 sets signed. Fresh runs carry none, and no
+# results.evidenceManifest either (results.json cannot list its own digest).
 $script:VsatAnalyzers.Add(@{
         name = 'provenance'; order = 0
         run = {
             param($Evidence, $Results)
             $p = $script:VsatPackageProvenance
-            if ($p -and [object]::ReferenceEquals($p.evidence, $Evidence)) { $Results.provenance = $p.provenance }
+            if ($p -and [object]::ReferenceEquals($p.evidence, $Evidence)) {
+                $Results.provenance = $p.provenance
+                # A replay may carry the input package's manifest: it describes that package, so no cycle.
+                if ($p.evidenceManifest) { $Results.evidenceManifest = $p.evidenceManifest }
+            }
         }
     })
 

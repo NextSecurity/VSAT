@@ -1,0 +1,31 @@
+/* VSAT evidence view (v3 Task 17). Report tokens only, so both themes keep their contrast.
+   A state is always a word; the color and border only repeat it. */
+.ev-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-bottom: 16px; }
+.ev-grid > .card + .card { margin-top: 0; }
+.ev-grid-2 { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); margin-top: 16px; }
+.ev-block h2, .ev-grid h2 { margin: 0 0 8px; font-size: 1rem; }
+.ev-block p { margin: 8px 0 0; font-size: .88rem; color: var(--text-2); }
+.ev-head { margin: 0; }
+.ev-state { display: inline-block; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border-strong); font-size: .82rem; font-weight: 700; color: var(--text); background: var(--surface-2); overflow-wrap: anywhere; }
+.ev-ok { color: var(--ok); background: var(--ok-bg); border-color: var(--ok); }
+.ev-warn { color: var(--warn); background: var(--warn-bg); border-color: var(--warn-border); }
+.ev-bad { color: var(--bad); background: var(--bad-bg); border-color: var(--bad-border); }
+.ev-info { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); }
+.ev-neutral { color: var(--text-2); background: var(--surface-2); border-style: dashed; }
+.ev-kv { margin-top: 10px; }
+.ev-hash { overflow-wrap: anywhere; word-break: break-all; font-size: .8rem; }
+.ev-problems { margin: 8px 0 0; padding-left: 18px; font-size: .86rem; }
+.ev-problems li { margin: 4px 0; overflow-wrap: anywhere; }
+.ev-statement { margin: 0 0 16px; padding: 10px 14px; border-left: 3px solid var(--border-strong); color: var(--text-2); font-size: .88rem; max-width: 80ch; }
+.ev-source { margin: 0 0 10px; font-size: .88rem; color: var(--text-2); }
+.ev-manifest h3 { margin: 16px 0 8px; font-size: .9rem; }
+.ev-table td { vertical-align: top; }
+.ev-table:focus-visible, .ev-cmd:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.ev-files { margin-top: 14px; }
+.ev-files summary { cursor: pointer; font-weight: 600; font-size: .9rem; padding: 6px 0; min-height: 24px; }
+.ev-files summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-sm); }
+.ev-steps { margin: 8px 0 0; padding-left: 20px; }
+.ev-steps li { margin: 0 0 14px; }
+.ev-steps p { margin: 0 0 6px; font-size: .88rem; }
+.ev-cmd { margin: 0; padding: 10px 12px; overflow-x: auto; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: .82rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .ev-kv { grid-template-columns: 1fr; } .ev-kv dd { margin-bottom: 6px; } }

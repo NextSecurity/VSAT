@@ -146,4 +146,53 @@ Describe 'Canonical evidence manifest (vsat-evidence-manifest/1)' {
         (Get-TestResults (New-VsatEvidence -Mode fixture)).Contains('provenance') | Should -BeFalse
         (Read-VsatPackage -Path (Join-Path $PSScriptRoot 'fixtures/compat-2.8/assessment.vsat.zip')).provenance.state | Should -Be 'legacy-unsigned'
     }
+
+    It 'copies the replayed package''s evidence manifest into results, never into a fresh run''s' {
+        # Not circular for a replay: the manifest describes the input package, not this run's files.
+        $pkg = Read-VsatPackage -Path (Join-Path $script:Run.out 'assessment.vsat.zip')
+        $res = Get-TestResults (ConvertTo-VsatLiveEvidence $pkg.evidence)
+        $res.evidenceManifest.format | Should -Be 'vsat-evidence-manifest/1'
+        foreach ($k in 'rawEvidence', 'normalizedFacts', 'results', 'catalog', 'rules') { $res.evidenceManifest.digests[$k] | Should -Be $script:Em.digests[$k] -Because $k }
+        @($res.evidenceManifest.files.name) | Should -Be @($script:Em.files.name)
+        (Get-TestResults (New-VsatEvidence -Mode fixture)).Contains('evidenceManifest') | Should -BeFalse
+        $legacy = Read-VsatPackage -Path (Join-Path $PSScriptRoot 'fixtures/compat-2.8/assessment.vsat.zip')
+        (Get-TestResults (ConvertTo-VsatLiveEvidence $legacy.evidence)).Contains('evidenceManifest') | Should -BeFalse
+    }
+
+    It 'replays a package whose evidence manifest does not parse, and says so' {
+        $dir = Join-Path $TestDrive 'bad-em'
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        foreach ($n in $script:Zip.Keys) { [IO.File]::WriteAllBytes((Join-Path $dir $n), $script:Zip[$n]) }
+        [IO.File]::WriteAllText((Join-Path $dir 'evidence-manifest.json'), '{not json')
+        $zip = Join-Path $TestDrive 'bad-em.zip'
+        [System.IO.Compression.ZipFile]::CreateFromDirectory($dir, $zip)
+        $pkg = Read-VsatPackage -Path $zip
+        $res = Get-TestResults (ConvertTo-VsatLiveEvidence $pkg.evidence)
+        $res.evidenceManifest.status | Should -Be 'unreadable'
+        $res.evidenceManifest.Contains('digests') | Should -BeFalse
+    }
+
+    It 'keeps asset names out of the redacted copy of a replay' {
+        $pkg = Read-VsatPackage -Path (Join-Path $script:Run.out 'assessment.vsat.zip')
+        $ev = ConvertTo-VsatLiveEvidence $pkg.evidence
+        $res = Get-TestResults $ev
+        $res.Contains('evidenceManifest') | Should -BeTrue
+        $out = Join-Path $TestDrive 'replay-redact'
+        Write-VsatOutputs -Evidence $ev -Results $res -OutputDir $out -Redact | Out-Null
+        $red = Get-ZipEntries (Join-Path $out 'assessment.redacted.vsat.zip')
+        $all = (@($red.Values | ForEach-Object { Get-Text $_ }) -join "`n")
+        $names = @($script:Run.ev.assets | ForEach-Object { [string]$_.name } | Where-Object { $_.Length -ge 3 } | Select-Object -Unique)
+        foreach ($n in $names) { $all | Should -Not -Match ([regex]::Escape($n)) -Because $n }
+    }
+}
+
+Describe 'Evidence report view (assets/report/views/evidence.js)' {
+    It 'is embedded after the VsatViews hook, with its own stylesheet' {
+        $js = Get-VsatEmbeddedText 'assets/report/report.js'
+        $hook = $js.IndexOf('window.VsatViews = ')
+        $reg = $js.IndexOf("window.VsatViews.register('evidence', 'Evidence'")
+        $hook | Should -BeGreaterThan -1
+        $reg | Should -BeGreaterThan $hook
+        Get-VsatEmbeddedText 'assets/report/report.css' | Should -Match '\.ev-state \{'
+    }
 }

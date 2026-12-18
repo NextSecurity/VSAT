@@ -1,0 +1,820 @@
+{
+  "fresh": {
+    "status": {
+      "label": "COMPLETE: FINDINGS PRESENT"
+    }
+  },
+  "replay": {
+    "status": {
+      "label": "COMPLETE: FINDINGS PRESENT"
+    },
+    "provenance": {
+      "state": "manifest-unsigned"
+    },
+    "evidenceManifest": {
+      "accessRestriction": "owner-only; share the redacted package",
+      "classification": "sensitive infrastructure map",
+      "collectionFailures": [],
+      "createdUtc": "2026-12-18T07:43:17Z",
+      "digests": {
+        "catalog": "e424efd822e2a79d8fa35840ffe380547bc639b50cfa1e31adc470a722c78352",
+        "normalizedFacts": "de8184d90a27d9eb9dceed2084d8003569e006dafc8923adfbec1dbc2e9de709",
+        "rawEvidence": "929a2800481e327f70745e12345cdf0cb790f9dc7eb819b47c4b409b990c85b2",
+        "results": "5f96a2b31595a71fc02ac5f7860b79e580724d4585b171fc7b5e4cc04c2adb38",
+        "rules": "508ffdec05ce4222d13f8d6029e9577a59a672d15285d23bc65fc87dffdf53e0"
+      },
+      "files": [
+        {
+          "bytes": 238201,
+          "name": "evidence.json",
+          "role": "raw-evidence",
+          "sha256": "929a2800481e327f70745e12345cdf0cb790f9dc7eb819b47c4b409b990c85b2"
+        },
+        {
+          "bytes": 5610718,
+          "name": "results.json",
+          "role": "results",
+          "sha256": "5f96a2b31595a71fc02ac5f7860b79e580724d4585b171fc7b5e4cc04c2adb38"
+        },
+        {
+          "bytes": 1883342,
+          "name": "report.html",
+          "role": "report",
+          "sha256": "a088c0869441c125a808aa06f13c06d037b214b1562b1aa9c41670a44f3e1203"
+        },
+        {
+          "bytes": 7251,
+          "name": "attack-layer.json",
+          "role": "output",
+          "sha256": "2a8e6ad6ef8e2a07ef24d853c9fcdf0c3cd334c27b29c4241e4a9a8ece59c837"
+        },
+        {
+          "bytes": 762716,
+          "name": "findings.csv",
+          "role": "output",
+          "sha256": "4a315d1304e17476ff041c10c4d912e6a4d2f2d19e1b2c353c3a3dd1daea00e1"
+        },
+        {
+          "bytes": 35887,
+          "name": "worklist.csv",
+          "role": "output",
+          "sha256": "23cb2c825b647ba327de050df7a0c7b23ae1733845fb7247a4c01bcfd311d3cc"
+        },
+        {
+          "bytes": 2444,
+          "name": "changes.csv",
+          "role": "output",
+          "sha256": "3976a9a81d1e133351b82348e13ffd1a0a8668ac36f52b60810ec9b11488f078"
+        },
+        {
+          "bytes": 224,
+          "name": "collection.log",
+          "role": "log",
+          "sha256": "3b4f86640a09dabafdaa663b6a272ed4e16c0c90f4e61c87b9875838501e87da"
+        },
+        {
+          "bytes": 83635,
+          "name": "twin.json",
+          "role": "output",
+          "sha256": "d1764df1bd2e1196811e8819303567734ad7e9d9a0a835ac979b4d606576cf60"
+        },
+        {
+          "bytes": 60,
+          "name": "verify.json",
+          "role": "output",
+          "sha256": "bca492615a565f394e400050348cbc19f67b65e732d5434c1fc0d449d307668a"
+        },
+        {
+          "bytes": 3557,
+          "name": "manifest.json",
+          "role": "package-manifest",
+          "sha256": "bcfa5a88ae40fd682fe3fc925c450e90239468ed71812994178a29d6ee757d21"
+        }
+      ],
+      "format": "vsat-evidence-manifest/1",
+      "runId": "49842239-452e-4965-a567-8b03b9fed912",
+      "signoffs": [],
+      "tool": {
+        "buildCommit": "src-dd04ae9aeea6d73a",
+        "name": "VSAT",
+        "version": "2.8.0"
+      }
+    }
+  },
+  "trusted": {
+    "status": {
+      "label": "COMPLETE: FINDINGS PRESENT"
+    },
+    "provenance": {
+      "state": "signed",
+      "signature": "trusted",
+      "signerFingerprint": "SHA256:3mDWJD3YH6BAUGK+DM6TICgUI6r/efcGvcao0CXEmKc",
+      "signedUtc": "2026-12-18T07:43:38Z"
+    },
+    "evidenceManifest": {
+      "accessRestriction": "owner-only; share the redacted package",
+      "classification": "sensitive infrastructure map",
+      "collectionFailures": [],
+      "createdUtc": "2026-12-18T07:43:37Z",
+      "digests": {
+        "catalog": "e424efd822e2a79d8fa35840ffe380547bc639b50cfa1e31adc470a722c78352",
+        "normalizedFacts": "de8184d90a27d9eb9dceed2084d8003569e006dafc8923adfbec1dbc2e9de709",
+        "rawEvidence": "932ab47b3455e0a25968b5cffdf3801f3530786abeb676da38ae049826a1ce1e",
+        "results": "2b54c757ed1d7fd1d8f187c3901a77dfb446c2c4501dad93440ac176d925c638",
+        "rules": "508ffdec05ce4222d13f8d6029e9577a59a672d15285d23bc65fc87dffdf53e0"
+      },
+      "files": [
+        {
+          "bytes": 238376,
+          "name": "evidence.json",
+          "role": "raw-evidence",
+          "sha256": "932ab47b3455e0a25968b5cffdf3801f3530786abeb676da38ae049826a1ce1e"
+        },
+        {
+          "bytes": 5614004,
+          "name": "results.json",
+          "role": "results",
+          "sha256": "2b54c757ed1d7fd1d8f187c3901a77dfb446c2c4501dad93440ac176d925c638"
+        },
+        {
+          "bytes": 1885815,
+          "name": "report.html",
+          "role": "report",
+          "sha256": "08c4794045578b06939aa63d5961117266b3d48856f003274f88ac83fec1c14b"
+        },
+        {
+          "bytes": 7251,
+          "name": "attack-layer.json",
+          "role": "output",
+          "sha256": "2a8e6ad6ef8e2a07ef24d853c9fcdf0c3cd334c27b29c4241e4a9a8ece59c837"
+        },
+        {
+          "bytes": 762716,
+          "name": "findings.csv",
+          "role": "output",
+          "sha256": "4a315d1304e17476ff041c10c4d912e6a4d2f2d19e1b2c353c3a3dd1daea00e1"
+        },
+        {
+          "bytes": 35887,
+          "name": "worklist.csv",
+          "role": "output",
+          "sha256": "23cb2c825b647ba327de050df7a0c7b23ae1733845fb7247a4c01bcfd311d3cc"
+        },
+        {
+          "bytes": 2444,
+          "name": "changes.csv",
+          "role": "output",
+          "sha256": "3976a9a81d1e133351b82348e13ffd1a0a8668ac36f52b60810ec9b11488f078"
+        },
+        {
+          "bytes": 356,
+          "name": "collection.log",
+          "role": "log",
+          "sha256": "3f500c60450806bd412c14a365dcdbbbb1c88e15074cda4cebc69e89baf9929a"
+        },
+        {
+          "bytes": 83635,
+          "name": "twin.json",
+          "role": "output",
+          "sha256": "d1764df1bd2e1196811e8819303567734ad7e9d9a0a835ac979b4d606576cf60"
+        },
+        {
+          "bytes": 60,
+          "name": "verify.json",
+          "role": "output",
+          "sha256": "bca492615a565f394e400050348cbc19f67b65e732d5434c1fc0d449d307668a"
+        },
+        {
+          "bytes": 3557,
+          "name": "manifest.json",
+          "role": "package-manifest",
+          "sha256": "500594a426f9e838c95fe0eab4e984f8be6b2704b9ef5c25765d4d5741645056"
+        }
+      ],
+      "format": "vsat-evidence-manifest/1",
+      "runId": "49842239-452e-4965-a567-8b03b9fed912",
+      "signoffs": [],
+      "tool": {
+        "buildCommit": "src-dd04ae9aeea6d73a",
+        "name": "VSAT",
+        "version": "2.8.0"
+      }
+    },
+    "verify": {
+      "format": "vsat-verify/1",
+      "verifiedUtc": "2026-12-18T07:43:41Z",
+      "package": "assessment.vsat.zip",
+      "packageSha256": "ca9692757e45e3690f11609071b82ce9d51353ab12e545685c90bc47e227a3cc",
+      "receipt": "VSAT-SAB9-4XBY-8QHP-J3RH",
+      "outcome": "trusted",
+      "exitCode": 0,
+      "integrity": {
+        "state": "ok",
+        "checkedFiles": 11,
+        "problems": [],
+        "digests": {
+          "normalizedFacts": "same",
+          "catalog": "same",
+          "rules": "same",
+          "note": "normalizedFacts is recomputed from evidence.json; catalog and rules are compared with this VSAT build."
+        }
+      },
+      "signature": {
+        "state": "trusted",
+        "fingerprint": "SHA256:3mDWJD3YH6BAUGK+DM6TICgUI6r/efcGvcao0CXEmKc",
+        "keyType": "ED25519",
+        "principal": "test-signer",
+        "signedUtc": "2026-12-18T07:43:38Z",
+        "timeSource": "signer clock (asserted, not trusted)",
+        "statementSha256": "f74e368b85f2ad6a5b8f3b65fa6db6aff11908dfb142d11bf93b6078d657f629",
+        "verifyTimeUtc": "2026-12-18T07:43:37Z",
+        "trustedSigners": true,
+        "reason": null
+      },
+      "assessmentStatus": "COMPLETE: FINDINGS PRESENT",
+      "evidenceManifest": {
+        "accessRestriction": "owner-only; share the redacted package",
+        "classification": "sensitive infrastructure map",
+        "collectionFailures": [],
+        "createdUtc": "2026-12-18T07:43:37Z",
+        "digests": {
+          "catalog": "e424efd822e2a79d8fa35840ffe380547bc639b50cfa1e31adc470a722c78352",
+          "normalizedFacts": "de8184d90a27d9eb9dceed2084d8003569e006dafc8923adfbec1dbc2e9de709",
+          "rawEvidence": "932ab47b3455e0a25968b5cffdf3801f3530786abeb676da38ae049826a1ce1e",
+          "results": "2b54c757ed1d7fd1d8f187c3901a77dfb446c2c4501dad93440ac176d925c638",
+          "rules": "508ffdec05ce4222d13f8d6029e9577a59a672d15285d23bc65fc87dffdf53e0"
+        },
+        "files": [
+          {
+            "bytes": 238376,
+            "name": "evidence.json",
+            "role": "raw-evidence",
+            "sha256": "932ab47b3455e0a25968b5cffdf3801f3530786abeb676da38ae049826a1ce1e"
+          },
+          {
+            "bytes": 5614004,
+            "name": "results.json",
+            "role": "results",
+            "sha256": "2b54c757ed1d7fd1d8f187c3901a77dfb446c2c4501dad93440ac176d925c638"
+          },
+          {
+            "bytes": 1885815,
+            "name": "report.html",
+            "role": "report",
+            "sha256": "08c4794045578b06939aa63d5961117266b3d48856f003274f88ac83fec1c14b"
+          },
+          {
+            "bytes": 7251,
+            "name": "attack-layer.json",
+            "role": "output",
+            "sha256": "2a8e6ad6ef8e2a07ef24d853c9fcdf0c3cd334c27b29c4241e4a9a8ece59c837"
+          },
+          {
+            "bytes": 762716,
+            "name": "findings.csv",
+            "role": "output",
+            "sha256": "4a315d1304e17476ff041c10c4d912e6a4d2f2d19e1b2c353c3a3dd1daea00e1"
+          },
+          {
+            "bytes": 35887,
+            "name": "worklist.csv",
+            "role": "output",
+            "sha256": "23cb2c825b647ba327de050df7a0c7b23ae1733845fb7247a4c01bcfd311d3cc"
+          },
+          {
+            "bytes": 2444,
+            "name": "changes.csv",
+            "role": "output",
+            "sha256": "3976a9a81d1e133351b82348e13ffd1a0a8668ac36f52b60810ec9b11488f078"
+          },
+          {
+            "bytes": 356,
+            "name": "collection.log",
+            "role": "log",
+            "sha256": "3f500c60450806bd412c14a365dcdbbbb1c88e15074cda4cebc69e89baf9929a"
+          },
+          {
+            "bytes": 83635,
+            "name": "twin.json",
+            "role": "output",
+            "sha256": "d1764df1bd2e1196811e8819303567734ad7e9d9a0a835ac979b4d606576cf60"
+          },
+          {
+            "bytes": 60,
+            "name": "verify.json",
+            "role": "output",
+            "sha256": "bca492615a565f394e400050348cbc19f67b65e732d5434c1fc0d449d307668a"
+          },
+          {
+            "bytes": 3557,
+            "name": "manifest.json",
+            "role": "package-manifest",
+            "sha256": "500594a426f9e838c95fe0eab4e984f8be6b2704b9ef5c25765d4d5741645056"
+          }
+        ],
+        "format": "vsat-evidence-manifest/1",
+        "runId": "49842239-452e-4965-a567-8b03b9fed912",
+        "signoffs": [],
+        "tool": {
+          "buildCommit": "src-dd04ae9aeea6d73a",
+          "name": "VSAT",
+          "version": "2.8.0"
+        }
+      },
+      "timestamp": null,
+      "note": "A signature proves the package is unchanged since signing and that the signer held the key. It says nothing about whether the assessment is complete or the source systems reported truthfully."
+    }
+  },
+  "selfAsserted": {
+    "status": {
+      "label": "COMPLETE: FINDINGS PRESENT"
+    },
+    "provenance": {
+      "state": "signed",
+      "signature": "self-asserted",
+      "signerFingerprint": "SHA256:3mDWJD3YH6BAUGK+DM6TICgUI6r/efcGvcao0CXEmKc",
+      "signedUtc": "2026-12-18T07:43:38Z"
+    },
+    "evidenceManifest": {
+      "accessRestriction": "owner-only; share the redacted package",
+      "classification": "sensitive infrastructure map",
+      "collectionFailures": [],
+      "createdUtc": "2026-12-18T07:43:37Z",
+      "digests": {
+        "catalog": "e424efd822e2a79d8fa35840ffe380547bc639b50cfa1e31adc470a722c78352",
+        "normalizedFacts": "de8184d90a27d9eb9dceed2084d8003569e006dafc8923adfbec1dbc2e9de709",
+        "rawEvidence": "932ab47b3455e0a25968b5cffdf3801f3530786abeb676da38ae049826a1ce1e",
+        "results": "2b54c757ed1d7fd1d8f187c3901a77dfb446c2c4501dad93440ac176d925c638",
+        "rules": "508ffdec05ce4222d13f8d6029e9577a59a672d15285d23bc65fc87dffdf53e0"
+      },
+      "files": [
+        {
+          "bytes": 238376,
+          "name": "evidence.json",
+          "role": "raw-evidence",
+          "sha256": "932ab47b3455e0a25968b5cffdf3801f3530786abeb676da38ae049826a1ce1e"
+        },
+        {
+          "bytes": 5614004,
+          "name": "results.json",
+          "role": "results",
+          "sha256": "2b54c757ed1d7fd1d8f187c3901a77dfb446c2c4501dad93440ac176d925c638"
+        },
+        {
+          "bytes": 1885815,
+          "name": "report.html",
+          "role": "report",
+          "sha256": "08c4794045578b06939aa63d5961117266b3d48856f003274f88ac83fec1c14b"
+        },
+        {
+          "bytes": 7251,
+          "name": "attack-layer.json",
+          "role": "output",
+          "sha256": "2a8e6ad6ef8e2a07ef24d853c9fcdf0c3cd334c27b29c4241e4a9a8ece59c837"
+        },
+        {
+          "bytes": 762716,
+          "name": "findings.csv",
+          "role": "output",
+          "sha256": "4a315d1304e17476ff041c10c4d912e6a4d2f2d19e1b2c353c3a3dd1daea00e1"
+        },
+        {
+          "bytes": 35887,
+          "name": "worklist.csv",
+          "role": "output",
+          "sha256": "23cb2c825b647ba327de050df7a0c7b23ae1733845fb7247a4c01bcfd311d3cc"
+        },
+        {
+          "bytes": 2444,
+          "name": "changes.csv",
+          "role": "output",
+          "sha256": "3976a9a81d1e133351b82348e13ffd1a0a8668ac36f52b60810ec9b11488f078"
+        },
+        {
+          "bytes": 356,
+          "name": "collection.log",
+          "role": "log",
+          "sha256": "3f500c60450806bd412c14a365dcdbbbb1c88e15074cda4cebc69e89baf9929a"
+        },
+        {
+          "bytes": 83635,
+          "name": "twin.json",
+          "role": "output",
+          "sha256": "d1764df1bd2e1196811e8819303567734ad7e9d9a0a835ac979b4d606576cf60"
+        },
+        {
+          "bytes": 60,
+          "name": "verify.json",
+          "role": "output",
+          "sha256": "bca492615a565f394e400050348cbc19f67b65e732d5434c1fc0d449d307668a"
+        },
+        {
+          "bytes": 3557,
+          "name": "manifest.json",
+          "role": "package-manifest",
+          "sha256": "500594a426f9e838c95fe0eab4e984f8be6b2704b9ef5c25765d4d5741645056"
+        }
+      ],
+      "format": "vsat-evidence-manifest/1",
+      "runId": "49842239-452e-4965-a567-8b03b9fed912",
+      "signoffs": [],
+      "tool": {
+        "buildCommit": "src-dd04ae9aeea6d73a",
+        "name": "VSAT",
+        "version": "2.8.0"
+      }
+    },
+    "verify": {
+      "format": "vsat-verify/1",
+      "verifiedUtc": "2026-12-18T07:44:00Z",
+      "package": "assessment.vsat.zip",
+      "packageSha256": "ca9692757e45e3690f11609071b82ce9d51353ab12e545685c90bc47e227a3cc",
+      "receipt": "VSAT-SAB9-4XBY-8QHP-J3RH",
+      "outcome": "self-asserted",
+      "exitCode": 2,
+      "integrity": {
+        "state": "ok",
+        "checkedFiles": 11,
+        "problems": [],
+        "digests": {
+          "normalizedFacts": "same",
+          "catalog": "same",
+          "rules": "same",
+          "note": "normalizedFacts is recomputed from evidence.json; catalog and rules are compared with this VSAT build."
+        }
+      },
+      "signature": {
+        "state": "self-asserted",
+        "fingerprint": "SHA256:3mDWJD3YH6BAUGK+DM6TICgUI6r/efcGvcao0CXEmKc",
+        "keyType": "ED25519",
+        "principal": null,
+        "signedUtc": "2026-12-18T07:43:38Z",
+        "timeSource": "signer clock (asserted, not trusted)",
+        "statementSha256": "f74e368b85f2ad6a5b8f3b65fa6db6aff11908dfb142d11bf93b6078d657f629",
+        "verifyTimeUtc": "2026-12-18T07:43:37Z",
+        "trustedSigners": false,
+        "reason": null
+      },
+      "assessmentStatus": "COMPLETE: FINDINGS PRESENT",
+      "evidenceManifest": {
+        "accessRestriction": "owner-only; share the redacted package",
+        "classification": "sensitive infrastructure map",
+        "collectionFailures": [],
+        "createdUtc": "2026-12-18T07:43:37Z",
+        "digests": {
+          "catalog": "e424efd822e2a79d8fa35840ffe380547bc639b50cfa1e31adc470a722c78352",
+          "normalizedFacts": "de8184d90a27d9eb9dceed2084d8003569e006dafc8923adfbec1dbc2e9de709",
+          "rawEvidence": "932ab47b3455e0a25968b5cffdf3801f3530786abeb676da38ae049826a1ce1e",
+          "results": "2b54c757ed1d7fd1d8f187c3901a77dfb446c2c4501dad93440ac176d925c638",
+          "rules": "508ffdec05ce4222d13f8d6029e9577a59a672d15285d23bc65fc87dffdf53e0"
+        },
+        "files": [
+          {
+            "bytes": 238376,
+            "name": "evidence.json",
+            "role": "raw-evidence",
+            "sha256": "932ab47b3455e0a25968b5cffdf3801f3530786abeb676da38ae049826a1ce1e"
+          },
+          {
+            "bytes": 5614004,
+            "name": "results.json",
+            "role": "results",
+            "sha256": "2b54c757ed1d7fd1d8f187c3901a77dfb446c2c4501dad93440ac176d925c638"
+          },
+          {
+            "bytes": 1885815,
+            "name": "report.html",
+            "role": "report",
+            "sha256": "08c4794045578b06939aa63d5961117266b3d48856f003274f88ac83fec1c14b"
+          },
+          {
+            "bytes": 7251,
+            "name": "attack-layer.json",
+            "role": "output",
+            "sha256": "2a8e6ad6ef8e2a07ef24d853c9fcdf0c3cd334c27b29c4241e4a9a8ece59c837"
+          },
+          {
+            "bytes": 762716,
+            "name": "findings.csv",
+            "role": "output",
+            "sha256": "4a315d1304e17476ff041c10c4d912e6a4d2f2d19e1b2c353c3a3dd1daea00e1"
+          },
+          {
+            "bytes": 35887,
+            "name": "worklist.csv",
+            "role": "output",
+            "sha256": "23cb2c825b647ba327de050df7a0c7b23ae1733845fb7247a4c01bcfd311d3cc"
+          },
+          {
+            "bytes": 2444,
+            "name": "changes.csv",
+            "role": "output",
+            "sha256": "3976a9a81d1e133351b82348e13ffd1a0a8668ac36f52b60810ec9b11488f078"
+          },
+          {
+            "bytes": 356,
+            "name": "collection.log",
+            "role": "log",
+            "sha256": "3f500c60450806bd412c14a365dcdbbbb1c88e15074cda4cebc69e89baf9929a"
+          },
+          {
+            "bytes": 83635,
+            "name": "twin.json",
+            "role": "output",
+            "sha256": "d1764df1bd2e1196811e8819303567734ad7e9d9a0a835ac979b4d606576cf60"
+          },
+          {
+            "bytes": 60,
+            "name": "verify.json",
+            "role": "output",
+            "sha256": "bca492615a565f394e400050348cbc19f67b65e732d5434c1fc0d449d307668a"
+          },
+          {
+            "bytes": 3557,
+            "name": "manifest.json",
+            "role": "package-manifest",
+            "sha256": "500594a426f9e838c95fe0eab4e984f8be6b2704b9ef5c25765d4d5741645056"
+          }
+        ],
+        "format": "vsat-evidence-manifest/1",
+        "runId": "49842239-452e-4965-a567-8b03b9fed912",
+        "signoffs": [],
+        "tool": {
+          "buildCommit": "src-dd04ae9aeea6d73a",
+          "name": "VSAT",
+          "version": "2.8.0"
+        }
+      },
+      "timestamp": null,
+      "note": "A signature proves the package is unchanged since signing and that the signer held the key. It says nothing about whether the assessment is complete or the source systems reported truthfully."
+    }
+  },
+  "unsigned": {
+    "status": {
+      "label": "COMPLETE: FINDINGS PRESENT"
+    },
+    "provenance": {
+      "state": "manifest-unsigned"
+    },
+    "evidenceManifest": {
+      "accessRestriction": "owner-only; share the redacted package",
+      "classification": "sensitive infrastructure map",
+      "collectionFailures": [],
+      "createdUtc": "2026-12-18T07:43:17Z",
+      "digests": {
+        "catalog": "e424efd822e2a79d8fa35840ffe380547bc639b50cfa1e31adc470a722c78352",
+        "normalizedFacts": "de8184d90a27d9eb9dceed2084d8003569e006dafc8923adfbec1dbc2e9de709",
+        "rawEvidence": "929a2800481e327f70745e12345cdf0cb790f9dc7eb819b47c4b409b990c85b2",
+        "results": "5f96a2b31595a71fc02ac5f7860b79e580724d4585b171fc7b5e4cc04c2adb38",
+        "rules": "508ffdec05ce4222d13f8d6029e9577a59a672d15285d23bc65fc87dffdf53e0"
+      },
+      "files": [
+        {
+          "bytes": 238201,
+          "name": "evidence.json",
+          "role": "raw-evidence",
+          "sha256": "929a2800481e327f70745e12345cdf0cb790f9dc7eb819b47c4b409b990c85b2"
+        },
+        {
+          "bytes": 5610718,
+          "name": "results.json",
+          "role": "results",
+          "sha256": "5f96a2b31595a71fc02ac5f7860b79e580724d4585b171fc7b5e4cc04c2adb38"
+        },
+        {
+          "bytes": 1883342,
+          "name": "report.html",
+          "role": "report",
+          "sha256": "a088c0869441c125a808aa06f13c06d037b214b1562b1aa9c41670a44f3e1203"
+        },
+        {
+          "bytes": 7251,
+          "name": "attack-layer.json",
+          "role": "output",
+          "sha256": "2a8e6ad6ef8e2a07ef24d853c9fcdf0c3cd334c27b29c4241e4a9a8ece59c837"
+        },
+        {
+          "bytes": 762716,
+          "name": "findings.csv",
+          "role": "output",
+          "sha256": "4a315d1304e17476ff041c10c4d912e6a4d2f2d19e1b2c353c3a3dd1daea00e1"
+        },
+        {
+          "bytes": 35887,
+          "name": "worklist.csv",
+          "role": "output",
+          "sha256": "23cb2c825b647ba327de050df7a0c7b23ae1733845fb7247a4c01bcfd311d3cc"
+        },
+        {
+          "bytes": 2444,
+          "name": "changes.csv",
+          "role": "output",
+          "sha256": "3976a9a81d1e133351b82348e13ffd1a0a8668ac36f52b60810ec9b11488f078"
+        },
+        {
+          "bytes": 224,
+          "name": "collection.log",
+          "role": "log",
+          "sha256": "3b4f86640a09dabafdaa663b6a272ed4e16c0c90f4e61c87b9875838501e87da"
+        },
+        {
+          "bytes": 83635,
+          "name": "twin.json",
+          "role": "output",
+          "sha256": "d1764df1bd2e1196811e8819303567734ad7e9d9a0a835ac979b4d606576cf60"
+        },
+        {
+          "bytes": 60,
+          "name": "verify.json",
+          "role": "output",
+          "sha256": "bca492615a565f394e400050348cbc19f67b65e732d5434c1fc0d449d307668a"
+        },
+        {
+          "bytes": 3557,
+          "name": "manifest.json",
+          "role": "package-manifest",
+          "sha256": "bcfa5a88ae40fd682fe3fc925c450e90239468ed71812994178a29d6ee757d21"
+        }
+      ],
+      "format": "vsat-evidence-manifest/1",
+      "runId": "49842239-452e-4965-a567-8b03b9fed912",
+      "signoffs": [],
+      "tool": {
+        "buildCommit": "src-dd04ae9aeea6d73a",
+        "name": "VSAT",
+        "version": "2.8.0"
+      }
+    },
+    "verify": {
+      "format": "vsat-verify/1",
+      "verifiedUtc": "2026-12-18T07:44:40Z",
+      "package": "assessment.vsat.zip",
+      "packageSha256": "cebc7c49f4100cf86ff00f6be3bee14a8e0f02d5799d4445f9743e4b2d14bcc9",
+      "receipt": "VSAT-STY7-RJFM-206F-GVZG",
+      "outcome": "unsigned",
+      "exitCode": 2,
+      "integrity": {
+        "state": "ok",
+        "checkedFiles": 11,
+        "problems": [],
+        "digests": {
+          "normalizedFacts": "same",
+          "catalog": "same",
+          "rules": "same",
+          "note": "normalizedFacts is recomputed from evidence.json; catalog and rules are compared with this VSAT build."
+        }
+      },
+      "signature": {
+        "state": "absent",
+        "fingerprint": null,
+        "keyType": null,
+        "principal": null,
+        "signedUtc": null,
+        "timeSource": null,
+        "statementSha256": null,
+        "verifyTimeUtc": null,
+        "trustedSigners": false,
+        "reason": null
+      },
+      "assessmentStatus": "COMPLETE: FINDINGS PRESENT",
+      "evidenceManifest": {
+        "accessRestriction": "owner-only; share the redacted package",
+        "classification": "sensitive infrastructure map",
+        "collectionFailures": [],
+        "createdUtc": "2026-12-18T07:43:17Z",
+        "digests": {
+          "catalog": "e424efd822e2a79d8fa35840ffe380547bc639b50cfa1e31adc470a722c78352",
+          "normalizedFacts": "de8184d90a27d9eb9dceed2084d8003569e006dafc8923adfbec1dbc2e9de709",
+          "rawEvidence": "929a2800481e327f70745e12345cdf0cb790f9dc7eb819b47c4b409b990c85b2",
+          "results": "5f96a2b31595a71fc02ac5f7860b79e580724d4585b171fc7b5e4cc04c2adb38",
+          "rules": "508ffdec05ce4222d13f8d6029e9577a59a672d15285d23bc65fc87dffdf53e0"
+        },
+        "files": [
+          {
+            "bytes": 238201,
+            "name": "evidence.json",
+            "role": "raw-evidence",
+            "sha256": "929a2800481e327f70745e12345cdf0cb790f9dc7eb819b47c4b409b990c85b2"
+          },
+          {
+            "bytes": 5610718,
+            "name": "results.json",
+            "role": "results",
+            "sha256": "5f96a2b31595a71fc02ac5f7860b79e580724d4585b171fc7b5e4cc04c2adb38"
+          },
+          {
+            "bytes": 1883342,
+            "name": "report.html",
+            "role": "report",
+            "sha256": "a088c0869441c125a808aa06f13c06d037b214b1562b1aa9c41670a44f3e1203"
+          },
+          {
+            "bytes": 7251,
+            "name": "attack-layer.json",
+            "role": "output",
+            "sha256": "2a8e6ad6ef8e2a07ef24d853c9fcdf0c3cd334c27b29c4241e4a9a8ece59c837"
+          },
+          {
+            "bytes": 762716,
+            "name": "findings.csv",
+            "role": "output",
+            "sha256": "4a315d1304e17476ff041c10c4d912e6a4d2f2d19e1b2c353c3a3dd1daea00e1"
+          },
+          {
+            "bytes": 35887,
+            "name": "worklist.csv",
+            "role": "output",
+            "sha256": "23cb2c825b647ba327de050df7a0c7b23ae1733845fb7247a4c01bcfd311d3cc"
+          },
+          {
+            "bytes": 2444,
+            "name": "changes.csv",
+            "role": "output",
+            "sha256": "3976a9a81d1e133351b82348e13ffd1a0a8668ac36f52b60810ec9b11488f078"
+          },
+          {
+            "bytes": 224,
+            "name": "collection.log",
+            "role": "log",
+            "sha256": "3b4f86640a09dabafdaa663b6a272ed4e16c0c90f4e61c87b9875838501e87da"
+          },
+          {
+            "bytes": 83635,
+            "name": "twin.json",
+            "role": "output",
+            "sha256": "d1764df1bd2e1196811e8819303567734ad7e9d9a0a835ac979b4d606576cf60"
+          },
+          {
+            "bytes": 60,
+            "name": "verify.json",
+            "role": "output",
+            "sha256": "bca492615a565f394e400050348cbc19f67b65e732d5434c1fc0d449d307668a"
+          },
+          {
+            "bytes": 3557,
+            "name": "manifest.json",
+            "role": "package-manifest",
+            "sha256": "bcfa5a88ae40fd682fe3fc925c450e90239468ed71812994178a29d6ee757d21"
+          }
+        ],
+        "format": "vsat-evidence-manifest/1",
+        "runId": "49842239-452e-4965-a567-8b03b9fed912",
+        "signoffs": [],
+        "tool": {
+          "buildCommit": "src-dd04ae9aeea6d73a",
+          "name": "VSAT",
+          "version": "2.8.0"
+        }
+      },
+      "timestamp": null,
+      "note": "A signature proves the package is unchanged since signing and that the signer held the key. It says nothing about whether the assessment is complete or the source systems reported truthfully."
+    }
+  },
+  "legacyVerify": {
+    "status": {
+      "label": "COMPLETE: FINDINGS PRESENT"
+    },
+    "provenance": {
+      "state": "legacy-unsigned"
+    },
+    "verify": {
+      "format": "vsat-verify/1",
+      "verifiedUtc": "2026-12-18T07:44:19Z",
+      "package": "assessment.vsat.zip",
+      "packageSha256": "4caf1d95e74543e57616058b8a4d89a0a20222032a9a2f5c5fcf07dc7a8ff5cc",
+      "receipt": "VSAT-9JQH-V5F7-8N1Y-AXGP",
+      "outcome": "legacy",
+      "exitCode": 2,
+      "integrity": {
+        "state": "legacy",
+        "checkedFiles": 8,
+        "problems": [],
+        "digests": null
+      },
+      "signature": {
+        "state": "absent",
+        "fingerprint": null,
+        "keyType": null,
+        "principal": null,
+        "signedUtc": null,
+        "timeSource": null,
+        "statementSha256": null,
+        "verifyTimeUtc": null,
+        "trustedSigners": false,
+        "reason": null
+      },
+      "assessmentStatus": "COMPLETE: FINDINGS PRESENT",
+      "evidenceManifest": null,
+      "timestamp": null,
+      "note": "A signature proves the package is unchanged since signing and that the signer held the key. It says nothing about whether the assessment is complete or the source systems reported truthfully."
+    }
+  },
+  "legacyReplay": {
+    "status": {
+      "label": "COMPLETE: FINDINGS PRESENT"
+    },
+    "provenance": {
+      "state": "legacy-unsigned"
+    }
+  }
+}
