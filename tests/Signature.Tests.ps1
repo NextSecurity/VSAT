@@ -96,7 +96,8 @@ Describe 'Signing an evidence package (-SignEvidence)' {
             $t = [IO.File]::ReadAllText($f.FullName)
             $t.Contains($script:KeyA) | Should -BeFalse -Because $f.Name
             $t.Contains('signer-a') | Should -BeFalse -Because $f.Name
-            $t | Should -Not -Match 'PRIVATE KEY'
+            # The PEM marker, case-sensitive: ATT&CK coverage names technique T1552.004 'Private Keys'.
+            $t | Should -Not -MatchExactly 'PRIVATE KEY'
             foreach ($b in $body) { $t.Contains($b) | Should -BeFalse -Because $f.Name }
         }
         (Get-Text $script:SignOut) -join "`n" | Should -Not -Match ([regex]::Escape($script:KeyA))

@@ -458,7 +458,197 @@ Describe 'ATT&CK in results' {
     }
 }
 
-Describe 'attack-layer.json output' {
+Describe 'ATT&CK coverage engine and per-domain layers' {
+    BeforeAll {
+        $script:R = Get-TestResults (Get-XplatEvidence)
+        $script:Cov = $script:R.attack.coverage
+        $script:ByKey = @{}; foreach ($t in $script:Cov.techniques) { $script:ByKey["$($t.domain)/$($t.id)"] = $t }
+        # Results with an ICS exposure hit on an open path (T0859 on an admin-of hop into a Purdue L2 host)
+        # and the same hop's enterprise primary, so both layers have content.
+        $edge = [ordered]@{ id = 'e1'; kind = 'admin-of'; source = 'ad:x'; target = 'h1'; attack = [ordered]@{ technique = 'T1078.002' }
+            attackMappings = @([ordered]@{ id = 'MAP-ADMIN-DOMAIN'; technique = 'T1078.002'; domain = 'enterprise-attack'; mappingType = 'exposure'; status = 'proposed' }, [ordered]@{ id = 'MAP-ICS-ADMIN'; technique = 'T0859'; domain = 'ics-attack'; mappingType = 'exposure'; status = 'proposed' })
+            attackNeedsEvidence = @() }
+        $script:IcsR = [ordered]@{ run = [ordered]@{ id = 'ics-run' }; status = [ordered]@{ label = 'COMPLETE' }; findings = @(); rules = @(); assets = @([ordered]@{ id = 'h1'; type = 'host'; purdueLevel = 2 })
+            analysis = [ordered]@{ blastRadius = [ordered]@{ edges = @($edge); paths = @([ordered]@{ id = 'p1'; edgeIds = @('e1') }) } } }
+        function Test-LayerContract($L, [string]$Domain, [string]$SourceKey) {
+            [string]$L.name | Should -Not -BeNullOrEmpty
+            $L.domain | Should -Be $Domain
+            $L.versions.layer | Should -Be '4.5'
+            [version]$L.versions.navigator | Should -BeGreaterOrEqual ([version]'4.9.0')
+            $L.versions.attack | Should -Be (($script:Cat.source[$SourceKey].version -split '\.')[0])
+            foreach ($t in $L.techniques) {
+                $t.techniqueID | Should -Match '^T\d{4}(\.\d{3})?$'
+                $script:Cat.techniques[$t.techniqueID].domain | Should -Be $Domain -Because "$($t.techniqueID) is in the $Domain layer"
+                Test-AttackUsable $t.techniqueID | Should -BeTrue
+                $t.enabled | Should -BeTrue; $t.score | Should -BeOfType [int]; $t.score | Should -BeGreaterThan 0
+                [string]$t.comment | Should -Not -BeNullOrEmpty
+            }
+            $ids = @($L.techniques | ForEach-Object { $_.techniqueID }); ($ids | Select-Object -Unique).Count | Should -Be $ids.Count
+            @($L.gradient.colors).Count | Should -BeGreaterOrEqual 2
+            $L.gradient.maxValue | Should -BeGreaterThan $L.gradient.minValue
+            foreach ($li in $L.legendItems) { [string]$li.label | Should -Not -BeNullOrEmpty; $li.color | Should -Match '^#[0-9a-fA-F]{6}$' }
+            { ConvertTo-VsatJson $L | ConvertFrom-Json } | Should -Not -Throw
+        }
+    }
+    It 'filters each layer by catalog domain: every ICS layer ID has domain ics-attack, no enterprise layer ID is ICS' {
+        $e = New-VsatAttackLayer -Results $script:IcsR -Domain 'enterprise-attack'
+        $i = New-VsatAttackLayer -Results $script:IcsR -Domain 'ics-attack'
+        @($e.techniques.techniqueID) | Should -Be @('T1078.002')
+        @($i.techniques.techniqueID) | Should -Be @('T0859')
+        foreach ($t in $i.techniques) { $script:Cat.techniques[$t.techniqueID].domain | Should -Be 'ics-attack' }
+        # ICS 20.1 holds T1-numbered techniques (T1691, T1695): the domain decides, never the ID pattern.
+        $script:Cat.techniques['T1691'].domain | Should -Be 'ics-attack'
+        foreach ($l in $e, (New-VsatAttackLayer -Results $script:R)) { foreach ($t in $l.techniques) { $script:Cat.techniques[$t.techniqueID].domain | Should -Be 'enterprise-attack' } }
+    }
+    It 'both layers meet the Navigator layer format 4.5 contract' {
+        Test-LayerContract (New-VsatAttackLayer -Results $script:R -Domain 'enterprise-attack') 'enterprise-attack' 'enterprise'
+        Test-LayerContract (New-VsatAttackLayer -Results $script:IcsR -Domain 'ics-attack') 'ics-attack' 'ics'
+        # A run with no OT context has an empty ICS layer, still valid.
+        $empty = New-VsatAttackLayer -Results $script:R -Domain 'ics-attack'
+        @($empty.techniques).Count | Should -Be 0
+        Test-LayerContract $empty 'ics-attack' 'ics'
+    }
+    It 'both layer descriptions say proposed and no detection validation' {
+        foreach ($d in 'enterprise-attack', 'ics-attack') {
+            $l = New-VsatAttackLayer -Results $script:R -Domain $d
+            $l.description | Should -Match '\bproposed\b'
+            $l.description | Should -Match 'no detection validation'
+            $l.description | Should -Not -Match '\bdetects\b|detection coverage'
+            @($l.metadata | Where-Object { $_.value -match '\bproposed\b' }).Count | Should -BeGreaterThan 0
+        }
+    }
+    It 'coverage shows numerator and denominator for all four measures per domain' {
+        foreach ($d in 'enterprise-attack', 'ics-attack') {
+            foreach ($m in 'catalogCompleteness', 'reviewedMappings', 'applicableAssessed', 'unknown') {
+                $p = $script:Cov.summary[$d][$m]
+                $p.numerator | Should -BeOfType [int] -Because "$d $m"
+                $p.denominator | Should -BeOfType [int] -Because "$d $m"
+                $p.numerator | Should -BeLessOrEqual $p.denominator -Because "$d $m"
+                [string]$p.label | Should -Not -BeNullOrEmpty
+            }
+        }
+        @($script:Cov.summary.Keys) | Should -Not -Contain 'atlas'
+        @($script:Cov.techniques | Where-Object { $_.domain -notin 'enterprise-attack', 'ics-attack' }) | Should -BeNullOrEmpty
+    }
+    It 'catalog completeness is the catalog size recorded at import (706/706 and 104/104 in 20.1)' {
+        foreach ($d in 'enterprise-attack', 'ics-attack') {
+            $c = $script:Cov.summary[$d].catalogCompleteness
+            $c.denominator | Should -Be ([int]$script:Cat.domains[$d].activeTechniques)
+            $c.numerator | Should -Be @($script:Cov.techniques | Where-Object { $_.domain -eq $d }).Count
+            $c.label | Should -Match 'catalog size'
+            $c.label | Should -Not -Match 'coverage'
+        }
+        $script:Cov.summary['enterprise-attack'].catalogCompleteness.numerator | Should -Be 706
+        $script:Cov.summary['ics-attack'].catalogCompleteness.numerator | Should -Be 104
+    }
+    It 'reviewed mappings count the records as they are (proposed until efij reviews them)' {
+        $recs = @(Get-VsatAttackMappings)
+        foreach ($d in 'enterprise-attack', 'ics-attack') {
+            $mine = @($recs | Where-Object { $_.domain -eq $d })
+            $script:Cov.summary[$d].reviewedMappings.denominator | Should -Be $mine.Count
+            $script:Cov.summary[$d].reviewedMappings.numerator | Should -Be @($mine | Where-Object { $_.status -in 'reviewed', 'verified' }).Count
+        }
+    }
+    It 'derives applicability, assessability and control evidence from edges and findings' {
+        # T1078.002: an exposure hit on an admin-of hop (xplat lab) and mitigating rules evaluated.
+        $t = $script:ByKey['enterprise-attack/T1078.002']
+        $t.applicability | Should -Be 'applicable'
+        $t.assessability | Should -Be 'automated'
+        @($t.mappings) | Should -Contain 'MAP-ADMIN-DOMAIN'
+        # T1021.004: mitigated by ESXI-SVC-SSH, which has findings in the demo lab.
+        $ssh = $script:ByKey['enterprise-attack/T1021.004']
+        $ssh.applicability | Should -Be 'applicable'
+        $ssh.controlEvidence | Should -BeIn 'pass', 'fail', 'mixed'
+        # An ICS technique with a mapping and no Purdue level 0-3 anywhere: not applicable, with the reason.
+        $ics = $script:ByKey['ics-attack/T0859']
+        $ics.applicability | Should -Be 'not-applicable'
+        $ics.applicabilityReason | Should -Match 'Purdue'
+        # A technique no VSAT record maps: unknown, unassessed, with the default gap.
+        $none = $script:ByKey['ics-attack/T1691']
+        $none.applicability | Should -Be 'unknown'
+        $none.assessability | Should -Be 'unassessed'
+        $none.gap.reason | Should -Be 'no VSAT assessment route'
+        $none.gap.owner | Should -Be 'assessment operator'
+    }
+    It 'with OT context an ICS hit is applicable' {
+        $c = Get-VsatAttackCoverage -Results $script:IcsR
+        $t = @($c.techniques | Where-Object { $_.domain -eq 'ics-attack' -and $_.id -eq 'T0859' })[0]
+        $t.applicability | Should -Be 'applicable'
+        $t.controlEvidence | Should -Be 'unknown'
+        $t.gap.owner | Should -Be 'assessment operator'
+        [string]$t.gap.reason | Should -Not -BeNullOrEmpty
+    }
+    It 'every applicable technique has a mapping, and every unknown one a gap with owner and reason' {
+        foreach ($t in $script:Cov.techniques) {
+            if ($t.applicability -eq 'applicable') { @($t.mappings).Count | Should -BeGreaterThan 0 -Because $t.key }
+            if ($t.applicability -eq 'unknown' -or ($t.applicability -eq 'applicable' -and $t.controlEvidence -eq 'unknown')) {
+                [string]$t.gap.owner | Should -Not -BeNullOrEmpty -Because $t.key
+                [string]$t.gap.reason | Should -Not -BeNullOrEmpty -Because $t.key
+            }
+            [string]$t.gap.owner | Should -Not -Be 'unassigned'
+        }
+    }
+    It 'takes the gap owner from the scope key gapOwner' {
+        $r2 = [ordered]@{}; foreach ($k in $script:IcsR.Keys) { $r2[$k] = $script:IcsR[$k] }
+        $r2.scope = [ordered]@{ gapOwner = 'OT security lead' }
+        $t = @((Get-VsatAttackCoverage -Results $r2).techniques | Where-Object { $_.id -eq 'T1691' })[0]
+        $t.gap.owner | Should -Be 'OT security lead'
+        (New-VsatScope ([pscustomobject]@{ gapOwner = 'OT security lead' })).gapOwner | Should -Be 'OT security lead'
+    }
+    It 'uses Needs Evidence gaps from the edges as the gap reason' {
+        $e = [ordered]@{ id = 'e9'; kind = 'mgmt-reach'; source = 'x'; target = 'h9'; attack = $null; attackMappings = @()
+            attackNeedsEvidence = @([ordered]@{ mappingId = 'MAP-MGMT-SSH'; technique = 'T1021.004'; assetId = 'h9'; missingFact = 'services'; status = 'not-observed'; explanation = 'T1021.004 is not asserted: services of h9 (not-observed)' }) }
+        $r = [ordered]@{ findings = @(); rules = @(); assets = @(); analysis = [ordered]@{ blastRadius = [ordered]@{ edges = @($e); paths = @() } } }
+        $t = @((Get-VsatAttackCoverage -Results $r).techniques | Where-Object { $_.id -eq 'T1021.004' })[0]
+        $t.applicability | Should -Be 'unknown'
+        $t.gap.reason | Should -Match 'not asserted'
+    }
+    It 'reads every graph edge, not only the exported ones, when the analyzer passes the graph' {
+        $e = [ordered]@{ id = 'e5'; kind = 'admin-of'; source = 'ad:y'; target = 'h5'; attack = $null; attackNeedsEvidence = @()
+            attackMappings = @([ordered]@{ id = 'MAP-ADMIN-DOMAIN'; technique = 'T1078.002'; domain = 'enterprise-attack'; mappingType = 'exposure'; status = 'proposed' }) }
+        $r = [ordered]@{ findings = @(); rules = @(); assets = @(); analysis = [ordered]@{ blastRadius = [ordered]@{ edges = @(); paths = @() } } }
+        $pick = { param($c) @($c.techniques | Where-Object { $_.id -eq 'T1078.002' })[0].applicability }
+        & $pick (Get-VsatAttackCoverage -Results $r) | Should -Be 'unknown'
+        & $pick (Get-VsatAttackCoverage -Results $r -Graph @{ edges = @{ e5 = $e } }) | Should -Be 'applicable'
+    }
+    It 'redacts a gap owner name in the redacted copy' {
+        $ev = Get-TestEvidence
+        $ev.scope.gapOwner = 'Owner Canary 7731'
+        $res = Get-TestResults $ev
+        @($res.attack.coverage.techniques | Where-Object { $_.gap -and $_.gap.owner -eq 'Owner Canary 7731' }).Count | Should -BeGreaterThan 0
+        $red = Get-VsatRedactedCopy -Evidence $ev -Results $res
+        (ConvertTo-VsatJson $red.results -Compress) | Should -Not -Match 'Owner Canary 7731'
+        (ConvertTo-VsatJson $red.evidence -Compress) | Should -Not -Match 'Owner Canary 7731'
+    }
+    It 'never claims detection validation' {
+        @($script:Cov.techniques | Where-Object { $_.detectionValidation -ne 'not-assessed' }) | Should -BeNullOrEmpty
+        $script:Cov.statement | Should -Match 'no detection validation'
+    }
+    It 'logs present do not mean detection' {
+        # The lab forwards syslog (a log fact), yet no technique gets telemetry present or a validated detection.
+        @($script:R.assets | Where-Object { $_.factStatus.Contains('syslog') }).Count | Should -BeGreaterThan 0
+        @($script:Cov.techniques | Where-Object { $_.telemetry -eq 'present' }) | Should -BeNullOrEmpty
+        # Telemetry requirements come from detection strategies: missing = named data components, no fact records them.
+        $t = $script:ByKey['enterprise-attack/T1078']
+        $t.telemetry | Should -Be 'missing'
+        @($t.dataComponents).Count | Should -BeGreaterThan 0
+        foreach ($dc in $t.dataComponents) { [string]$script:Cov.catalog.dataComponents[$dc] | Should -Not -BeNullOrEmpty }
+        $t.detectionValidation | Should -Be 'not-assessed'
+    }
+    It 'carries tactic order and names so the report needs no catalog' {
+        @($script:Cov.catalog.domains['ics-attack'].tactics).Count | Should -Be @($script:Cat.domains['ics-attack'].tactics).Count
+        $t = $script:ByKey['enterprise-attack/T1078.002']
+        $t.name | Should -Be $script:Cat.techniques['T1078.002'].name
+        $t.parent | Should -Be 'T1078'
+        @($t.tactics) | Should -Contain 'initial-access'
+    }
+    It 'is deterministic' {
+        (ConvertTo-VsatJson (Get-VsatAttackCoverage -Results $script:R)) | Should -Be (ConvertTo-VsatJson (Get-VsatAttackCoverage -Results $script:R))
+        (ConvertTo-VsatJson (New-VsatAttackLayer -Results $script:IcsR -Domain 'ics-attack')) | Should -Be (ConvertTo-VsatJson (New-VsatAttackLayer -Results $script:IcsR -Domain 'ics-attack'))
+    }
+}
+
+Describe 'ATT&CK output files' {
     BeforeAll {
         $script:Out = Join-Path ([IO.Path]::GetTempPath()) ('vsat-attack-' + [guid]::NewGuid().ToString('N'))
         $ev = Get-TestEvidence
@@ -466,17 +656,28 @@ Describe 'attack-layer.json output' {
         $script:Files = Write-VsatOutputs -Evidence $ev -Results $res -OutputDir $script:Out
     }
     AfterAll { Remove-Item -Recurse -Force $script:Out -ErrorAction SilentlyContinue }
-    It 'writes attack-layer.json, lists it in the manifest and packs it in the zip' {
-        $p = Join-Path $script:Out 'attack-layer.json'
-        $p | Should -Exist
-        $script:Files | Should -Contain 'attack-layer.json'
-        $l = Get-Content -Raw $p | ConvertFrom-Json
-        $l.versions.layer | Should -Be '4.5'
+    It 'writes all four files, lists them in the manifest and packs them in the zip' {
         $m = Get-Content -Raw (Join-Path $script:Out 'manifest.json') | ConvertFrom-Json
-        $f = @($m.files | Where-Object name -eq 'attack-layer.json')[0]
-        $f.sha256 | Should -Be (Get-VsatSha256 -Path $p)
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $z = [IO.Compression.ZipFile]::OpenRead((Join-Path $script:Out 'assessment.vsat.zip'))
-        try { @($z.Entries | ForEach-Object { $_.FullName }) | Should -Contain 'attack-layer.json' } finally { $z.Dispose() }
+        try { $entries = @($z.Entries | ForEach-Object { $_.FullName }) } finally { $z.Dispose() }
+        foreach ($n in 'attack-layer.json', 'attack-enterprise-layer.json', 'attack-ics-layer.json', 'attack-coverage.json') {
+            $p = Join-Path $script:Out $n
+            $p | Should -Exist
+            $script:Files | Should -Contain $n
+            @($m.files | Where-Object name -eq $n)[0].sha256 | Should -Be (Get-VsatSha256 -Path $p) -Because $n
+            $entries | Should -Contain $n
+        }
+        (Get-Content -Raw (Join-Path $script:Out 'attack-ics-layer.json') | ConvertFrom-Json).domain | Should -Be 'ics-attack'
+        $c = Get-Content -Raw (Join-Path $script:Out 'attack-coverage.json') | ConvertFrom-Json
+        $c.summary.'enterprise-attack'.catalogCompleteness.denominator | Should -Be 706
+    }
+    It 'attack-layer.json equals attack-enterprise-layer.json' {
+        (Get-VsatSha256 -Path (Join-Path $script:Out 'attack-layer.json')) | Should -Be (Get-VsatSha256 -Path (Join-Path $script:Out 'attack-enterprise-layer.json'))
+    }
+    It 'stores the coverage the report view reads in results' {
+        $r = Get-Content -Raw (Join-Path $script:Out 'results.json') | ConvertFrom-Json
+        $r.attack.coverage.summary.'ics-attack'.catalogCompleteness.denominator | Should -Be 104
+        @($r.attack.coverage.techniques).Count | Should -Be 810
     }
 }

@@ -104,6 +104,9 @@ function New-VsatScope {
             }
         }
     }
+    # v3: who owns ATT&CK coverage gaps (D10); absent means the default 'assessment operator'.
+    $g = if ($Scope) { ([string](Get-VsatProp $Scope 'gapOwner' '')).Trim() } else { '' }
+    if ($g) { $s.gapOwner = $g.Substring(0, [Math]::Min(200, $g.Length)) }
     $s.endpoints = New-VsatList $s.endpoints
     return $s
 }
@@ -118,7 +121,7 @@ function Merge-VsatScopeOverrides {
     # ignored as if the key were absent.
     param([Parameter(Mandatory)]$Scope, [Parameter(Mandatory)][System.Collections.IDictionary]$EvidenceScope)
     if (-not $Scope) { return }
-    foreach ($k in @('exclusions', 'nativeVlans', 'authorizedNetflowCollectors', 'authorizedSyslogTargets', 'criticalAssets', 'zones', 'exceptions')) {
+    foreach ($k in @('exclusions', 'nativeVlans', 'authorizedNetflowCollectors', 'authorizedSyslogTargets', 'criticalAssets', 'zones', 'exceptions', 'gapOwner')) {
         $v = Get-VsatProp $Scope $k
         if ($null -ne $v) { $EvidenceScope[$k] = $v }
     }

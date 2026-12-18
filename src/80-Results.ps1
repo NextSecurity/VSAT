@@ -494,6 +494,8 @@ function Get-VsatRedactedCopy {
     }
     foreach ($r in $Evidence.relationships) { if ($r.props -is [System.Collections.IDictionary] -and $r.props.Contains('recordId')) { & $addImport $r.props; & $addImport $r.props.record } }
     foreach ($x in @(@(Get-VsatProp $Evidence 'import.sources' @()) + @(Get-VsatProp $Evidence 'import.reconcile' @()))) { & $addImport $x }
+    # The ATT&CK gap owner (scope key gapOwner) may name a person.
+    $go = ([string](Get-VsatProp $Evidence.scope 'gapOwner' '')).Trim(); if ($go) { & $add $go 'person' }
     foreach ($m in @($Evidence.nsx.discovery.managersDiscovered)) { & $add $m 'nsx' }
     # Blast-radius principals. Normalized keys (ad:example\j.doe, local:ep-kvm01:root) are specific,
     # so they join the global map; so do domain-qualified names (EXAMPLE\x, user@domain). Bare local

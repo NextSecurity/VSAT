@@ -172,15 +172,16 @@ function Get-VsatAttackForEdge {
 $script:VsatEdgeAttackHook = { param($Edge, $Graph) Get-VsatAttackEdgeResult -Edge $Edge -Graph $Graph }
 
 function New-VsatAttackLayer {
-    # ATT&CK Navigator layer (format 4.5, enterprise-attack). Score per technique = open Blast Radius
-    # paths with a hop labelled with it + FAIL findings whose rule mitigates it. Techniques with score 0
-    # are omitted, and so are ATLAS (AML.*) IDs, which the enterprise Navigator does not know.
-    param([Parameter(Mandatory)]$Results)
+    # ATT&CK Navigator layer (format 4.5) for one ATT&CK domain. Score per technique = open Blast Radius
+    # paths with a hop whose exposure mappings name it + FAIL findings whose rule mitigates it.
+    # Techniques with score 0 are omitted. A technique belongs to the layer by its catalog domain, never by
+    # its ID pattern (ICS 20.1 holds T1-numbered techniques); ATLAS is not an ATT&CK domain and never appears.
+    param([Parameter(Mandatory)]$Results, [ValidateSet('enterprise-attack', 'ics-attack')][string]$Domain = 'enterprise-attack')
     $cat = Get-VsatAttackCatalog
     $hits = @{}
     $add = {
         param([string]$tid, [string]$kind, [string]$id)
-        if (-not $tid -or -not $id -or $tid -notmatch '^T\d{4}(\.\d{3})?$' -or -not (Test-VsatAttackTechniqueUsable $tid)) { return }
+        if (-not $tid -or -not $id -or -not $cat.techniques.Contains($tid) -or [string]$cat.techniques[$tid].domain -ne $Domain -or -not (Test-VsatAttackTechniqueUsable $tid)) { return }
         if (-not $hits.ContainsKey($tid)) { $hits[$tid] = @{ paths = [System.Collections.Generic.List[string]]::new(); findings = [System.Collections.Generic.List[string]]::new() } }
         $l = $hits[$tid][$kind]
         if (-not $l.Contains($id)) { $l.Add($id) }
@@ -192,8 +193,11 @@ function New-VsatAttackLayer {
             if (-not $p) { continue }
             foreach ($eid in @($p.edgeIds)) {
                 $e = $eb[[string]$eid]
-                $at = if ($e) { Get-VsatProp $e 'attack' $null } else { $null }
+                if (-not $e) { continue }
+                # The 2.x primary label is the first exposure match; attackMappings holds every group's match.
+                $at = Get-VsatProp $e 'attack' $null
                 if ($at) { & $add ([string](Get-VsatProp $at 'technique' '')) 'paths' ([string]$p.id) }
+                foreach ($m in @(Get-VsatProp $e 'attackMappings' @())) { if ($m -and [string]$m.mappingType -eq 'exposure') { & $add ([string]$m.technique) 'paths' ([string]$p.id) } }
             }
         }
     }
@@ -216,14 +220,18 @@ function New-VsatAttackLayer {
         if ($h.findings.Count) { $parts.Add("$($h.findings.Count) failing control(s): $(@($h.findings | Select-Object -First 5) -join ', ')$(if ($h.findings.Count -gt 5) { ", +$($h.findings.Count - 5) more" })") }
         [ordered]@{ techniqueID = $tid; score = [int]$score; comment = "$(Get-VsatAttackTechniqueName $tid). $($parts -join '; ')."; enabled = $true }
     }
-    $ver = [string]$cat.source.enterprise.version
+    $srcKey = if ($Domain -eq 'ics-attack') { 'ics' } else { 'enterprise' }
+    $label = if ($Domain -eq 'ics-attack') { 'ICS' } else { 'Enterprise' }
+    $ver = [string]$cat.source[$srcKey].version
+    $recs = @(Get-VsatAttackMappings | Where-Object { [string]$_.domain -eq $Domain })
+    $reviewed = @($recs | Where-Object { [string]$_.status -in @('reviewed', 'verified') }).Count
     $run = Get-VsatProp $Results 'run' $null
     $runId = [string](Get-VsatProp $run 'id' '')
     return [ordered]@{
-        name = "VSAT $(if ($runId) { $runId } else { 'assessment' })"
+        name = "VSAT $(if ($runId) { $runId } else { 'assessment' })$(if ($Domain -eq 'ics-attack') { ' ICS' })"
         versions = [ordered]@{ attack = ($ver -split '\.')[0]; navigator = $script:VsatAttackNavigatorVersion; layer = $script:VsatAttackLayerVersion }
-        domain = 'enterprise-attack'
-        description = "VSAT $script:VsatVersion ($([string](Get-VsatProp $Results 'status.label' ''))). Score = open Blast Radius attack paths that use the technique + failing VSAT controls that mitigate it. Technique IDs from the pinned MITRE ATT&CK Enterprise $ver catalog; mappings are VSAT proposals until reviewed."
+        domain = $Domain
+        description = "VSAT $script:VsatVersion ($([string](Get-VsatProp $Results 'status.label' ''))). Configuration audit, no detection validation. Score = open Blast Radius attack paths that use the technique + failing VSAT controls that mitigate it. Technique IDs from the pinned MITRE ATT&CK $label $ver catalog. Every mapping is proposed by VSAT until reviewed ($reviewed of $($recs.Count) $label mapping records reviewed)."
         sorting = 3
         layout = [ordered]@{ layout = 'side'; showID = $true; showName = $true; showAggregateScores = $false; countUnscored = $false; aggregateFunction = 'max'; expandedSubtechniques = 'annotated' }
         hideDisabled = $false
@@ -236,7 +244,8 @@ function New-VsatAttackLayer {
         metadata = @(
             [ordered]@{ name = 'Generated by'; value = "VSAT $script:VsatVersion" }
             [ordered]@{ name = 'Run'; value = $(if ($runId) { $runId } else { 'n/a' }) }
-            [ordered]@{ name = 'ATT&CK catalog'; value = "Enterprise $ver (sha256 $([string]$cat.source.enterprise.sha256))" }
+            [ordered]@{ name = 'ATT&CK catalog'; value = "$label $ver (sha256 $([string]$cat.source[$srcKey].sha256))" }
+            [ordered]@{ name = 'Mapping status'; value = "proposed until reviewed: $reviewed of $($recs.Count) records reviewed" }
         )
         showTacticRowBackground = $false
         selectTechniquesAcrossTactics = $true
@@ -244,5 +253,137 @@ function New-VsatAttackLayer {
         selectVisibleTechniques = $false
     }
 }
+
+function Get-VsatAttackCoverage {
+    # Per-technique coverage of the two ATT&CK domains (catalog `domains`; ATLAS is not an ATT&CK domain).
+    # A configuration audit: telemetry is a requirement read from detection strategies, and detection
+    # validation is never assessed. Catalog completeness is catalog size, never coverage.
+    # -Graph (the analyzer's): every edge, not only the exported ones reachable from an entry point.
+    param([Parameter(Mandatory)]$Results, $Graph)
+    $cat = Get-VsatAttackCatalog
+    $owner = ([string](Get-VsatProp $Results 'scope.gapOwner' '')).Trim()
+    if (-not $owner) { $owner = 'assessment operator' }
+    $domains = [string[]]@($cat.domains.Keys); [Array]::Sort($domains, [StringComparer]::Ordinal)
+    # Mapping records by technique, and the techniques each rule mitigates.
+    $recBy = @{}; $ruleTech = @{}; $recCount = @{}; $recReviewed = @{}
+    foreach ($m in (Get-VsatAttackMappings)) {
+        $tid = [string]$m.technique; $d = [string]$m.domain
+        if (-not $recBy.ContainsKey($tid)) { $recBy[$tid] = [System.Collections.Generic.List[string]]::new() }
+        $recBy[$tid].Add([string]$m.id)
+        $recCount[$d] = [int]$recCount[$d] + 1
+        if ([string]$m.status -in @('reviewed', 'verified')) { $recReviewed[$d] = [int]$recReviewed[$d] + 1 }
+        $rid = [string](Get-VsatProp $m 'subject.ruleId' '')
+        if ($rid) { if (-not $ruleTech.ContainsKey($rid)) { $ruleTech[$rid] = [System.Collections.Generic.List[string]]::new() }; $ruleTech[$rid].Add($tid) }
+    }
+    $automated = @{}
+    foreach ($r in @($Results.rules)) { if ($r) { $automated[[string]$r.id] = [bool](Get-VsatProp $r 'automated' $true) } }
+    # Mitigating findings (a rule evaluated on an in-scope asset; NOT_APPLICABLE is not an evaluation).
+    $res = @{}
+    foreach ($f in @($Results.findings)) {
+        if (-not $f -or [string]$f.result -eq 'NOT_APPLICABLE' -or -not $ruleTech.ContainsKey([string]$f.ruleId)) { continue }
+        $auto = if ($automated.ContainsKey([string]$f.ruleId)) { $automated[[string]$f.ruleId] } else { $true }
+        foreach ($tid in $ruleTech[[string]$f.ruleId]) {
+            if (-not $res.ContainsKey($tid)) { $res[$tid] = @{ PASS = 0; FAIL = 0; other = 0; automated = $false } }
+            $x = $res[$tid]
+            if ($f.result -eq 'PASS' -or $f.result -eq 'FAIL') { $x[[string]$f.result]++ } else { $x.other++ }
+            if ($auto) { $x.automated = $true }
+        }
+    }
+    # Exposure hits and Needs Evidence gap candidates on the blast-radius edges.
+    $exposed = @{}; $need = @{}
+    $edges = if ($Graph -and $Graph.edges) { foreach ($id in (Get-VsatOrdinalSorted $Graph.edges.Keys)) { $Graph.edges[$id] } } else { Get-VsatProp $Results 'analysis.blastRadius.edges' @() }
+    foreach ($e in @($edges)) {
+        if (-not $e) { continue }
+        foreach ($m in @(Get-VsatProp $e 'attackMappings' @())) { if ($m -and [string]$m.mappingType -eq 'exposure') { $exposed[[string]$m.technique] = $true } }
+        foreach ($g in @(Get-VsatProp $e 'attackNeedsEvidence' @())) {
+            if (-not $g) { continue }
+            $tid = [string]$g.technique
+            if (-not $need.ContainsKey($tid)) { $need[$tid] = [System.Collections.Generic.List[string]]::new() }
+            if ($need[$tid].Count -lt 3 -and -not $need[$tid].Contains([string]$g.explanation)) { $need[$tid].Add([string]$g.explanation) }
+        }
+    }
+    # Evidenced OT context: an asset with Purdue level 0-3 (same test as the otContext mapping predicate).
+    $ot = $false
+    foreach ($a in @($Results.assets)) {
+        $l = if ($a) { ConvertTo-VsatPurdueLevel (Get-VsatProp $a 'purdueLevel' $null) } else { $null }
+        if ($null -ne $l -and $l -isnot [string] -and [int]$l -le 3) { $ot = $true; break }
+    }
+    # Telemetry requirements: data components named by the analytics of each technique's detection strategies.
+    $dcBy = @{}
+    foreach ($s in $cat.detectionStrategies.Values) {
+        foreach ($tid in @($s.techniques)) {
+            if (-not $dcBy.ContainsKey($tid)) { $dcBy[$tid] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal) }
+            foreach ($an in @($s.analytics)) { if ($cat.analytics.Contains($an)) { foreach ($dc in @($cat.analytics[$an].dataComponents)) { [void]$dcBy[$tid].Add([string]$dc) } } }
+        }
+    }
+    $dcNames = [ordered]@{}
+    $ids = [string[]]@($cat.techniques.Keys); [Array]::Sort($ids, [StringComparer]::Ordinal)
+    $techniques = [System.Collections.Generic.List[object]]::new()
+    $sum = @{}; foreach ($d in $domains) { $sum[$d] = @{ n = 0; app = 0; assessed = 0; unknown = 0 } }
+    foreach ($tid in $ids) {
+        $t = $cat.techniques[$tid]
+        $d = [string]$t.domain
+        if (-not $sum.ContainsKey($d) -or [bool]$t.revoked -or [bool]$t.deprecated) { continue }
+        $maps = [string[]]@(if ($recBy.ContainsKey($tid)) { $recBy[$tid] })
+        $x = $res[$tid]
+        $why = $null; $gap = $null
+        if ($exposed.ContainsKey($tid) -or $x) { $app = 'applicable' }
+        elseif ($d -eq 'ics-attack' -and $maps.Count -and -not $ot) { $app = 'not-applicable'; $why = 'no asset in scope carries a Purdue level 0-3 (ICS techniques need evidenced OT context)' }
+        else {
+            $app = 'unknown'
+            $reason = if ($need.ContainsKey($tid)) { $need[$tid] -join '; ' } elseif ($maps.Count) { 'mapped, but no evidence in this run matched the mapping' } else { 'no VSAT assessment route' }
+            $gap = [ordered]@{ owner = $owner; reason = $reason }
+        }
+        $assess = if ($exposed.ContainsKey($tid) -or ($x -and $x.automated)) { 'automated' } elseif ($x) { 'manual' } else { 'unassessed' }
+        $ctl = 'unknown'
+        if ($x) {
+            if ($x.PASS -and $x.FAIL) { $ctl = 'mixed' } elseif ($x.FAIL) { $ctl = 'fail' } elseif ($x.PASS -and -not $x.other) { $ctl = 'pass' } elseif ($x.PASS) { $ctl = 'mixed' }
+        }
+        if ($app -eq 'applicable' -and $ctl -eq 'unknown') {
+            $gap = [ordered]@{ owner = $owner; reason = $(if ($x) { 'mitigating checks returned no PASS or FAIL' } else { 'exposure seen on attack-path edges; no VSAT rule checks a mitigating control' }) }
+        }
+        $dcs = [string[]]@(if ($dcBy.ContainsKey($tid)) { $dcBy[$tid] })
+        [Array]::Sort($dcs, [StringComparer]::Ordinal)
+        foreach ($dc in $dcs) { if (-not $dcNames.Contains($dc) -and $cat.dataComponents.Contains($dc)) { $dcNames[$dc] = [string]$cat.dataComponents[$dc].name } }
+        $o = [ordered]@{
+            key = [string]$t.key; id = $tid; name = [string]$t.name; domain = $d; parent = $t.parent; tactics = @($t.tactics)
+            applicability = $app; assessability = $assess; controlEvidence = $ctl
+            # 'present' needs a collected fact that records the data component; no v3 collector records one.
+            telemetry = $(if ($dcs.Count) { 'missing' } else { 'unknown' }); dataComponents = $dcs
+            detectionValidation = 'not-assessed'; mappings = $maps
+        }
+        if ($why) { $o.applicabilityReason = $why }
+        if ($gap) { $o.gap = $gap }
+        $techniques.Add($o)
+        $s = $sum[$d]; $s.n++
+        if ($app -eq 'applicable') { $s.app++; if ($ctl -ne 'unknown') { $s.assessed++ } }
+        if ($app -eq 'unknown') { $s.unknown++ }
+    }
+    $pair = { param($n, $dn, $label) [ordered]@{ numerator = [int]$n; denominator = [int]$dn; label = $label } }
+    $summary = [ordered]@{}; $catDomains = [ordered]@{}
+    foreach ($d in $domains) {
+        $s = $sum[$d]; $cd = $cat.domains[$d]
+        $summary[$d] = [ordered]@{
+            catalogCompleteness = (& $pair $s.n $cd.activeTechniques 'catalog size: active techniques loaded / active techniques in the upstream release')
+            reviewedMappings = (& $pair $recReviewed[$d] $recCount[$d] 'mapping records reviewed / all mapping records (the rest are proposed)')
+            applicableAssessed = (& $pair $s.assessed $s.app 'applicable techniques with control evidence / applicable techniques')
+            unknown = (& $pair $s.unknown $s.n 'techniques with unknown applicability / cataloged techniques')
+        }
+        $catDomains[$d] = [ordered]@{ version = [string]$cd.version; activeTechniques = [int]$cd.activeTechniques; historicalTechniques = [int]$cd.historicalTechniques; tactics = @($cd.tactics) }
+    }
+    return [ordered]@{
+        format = 'vsat-attack-coverage/1'
+        statement = 'Configuration audit, no detection validation. Every mapping is proposed by VSAT until reviewed. Catalog completeness is catalog size, not coverage.'
+        catalog = [ordered]@{ domains = $catDomains; dataComponents = $dcNames }
+        summary = $summary
+        techniques = $techniques.ToArray()
+    }
+}
+
+# Coverage is stored for the report (results.attack.coverage); a failure lands in results.analysis['attack-coverage'].
+$script:VsatAnalyzers.Add(@{ name = 'attack-coverage'; order = 10; run = { param($Evidence, $Results, $Eval, $Graph) $Results['attack'] = [ordered]@{ coverage = (Get-VsatAttackCoverage -Results $Results -Graph $Graph) } } })
+$script:VsatOutputWriters.Add(@{ name = 'attack-enterprise-layer.json'; order = 10; write = { param($Evidence, $Results) ConvertTo-VsatJson (New-VsatAttackLayer -Results $Results -Domain 'enterprise-attack') } })
+$script:VsatOutputWriters.Add(@{ name = 'attack-ics-layer.json'; order = 11; write = { param($Evidence, $Results) ConvertTo-VsatJson (New-VsatAttackLayer -Results $Results -Domain 'ics-attack') } })
+$script:VsatOutputWriters.Add(@{ name = 'attack-coverage.json'; order = 12; write = { param($Evidence, $Results) $c = Get-VsatProp $Results 'attack.coverage' $null; if (-not $c) { $c = Get-VsatAttackCoverage -Results $Results }; ConvertTo-VsatJson $c } })
 
 #endregion MITRE ATT&CK labels and Navigator layer
