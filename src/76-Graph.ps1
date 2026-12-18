@@ -272,6 +272,7 @@ function New-VsatSecurityGraph {
     $ctlTargets = @('datacenter', 'cluster', 'host', 'hyperv-host')
     foreach ($r in $ev.relationships) {
         if (-not ($G.nodes.ContainsKey($r.source) -and $G.nodes.ContainsKey($r.target))) { continue }
+        if (([string]$r.provenance).StartsWith('import:')) { continue }   # imports are twin-only (plan C5)
         $s = $Context.assets[$r.source]; $t = $Context.assets[$r.target]
         if ($r.type -eq 'contains' -and $s.type -in $ctlSources -and $t.type -in $ctlTargets) {
             [void](Add-VsatGraphEdge $G $s.id $t.id 'controls' 'observed' 1 $null @(& $ref $s 'relationships') -Explanation "$($s.name) manages $($t.name)")

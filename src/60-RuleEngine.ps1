@@ -380,6 +380,9 @@ function New-VsatRuleContext {
     $ctx.assets = @{}; foreach ($a in $Evidence.assets) { $ctx.assets[$a.id] = $a }
     $ctx.out = @{}; $ctx.in = @{}
     foreach ($r in $Evidence.relationships) {
+        # Imported relationships are customer declarations: they live in the twin only, never in
+        # these indexes, the blast-radius graph or failure impact (plan C5).
+        if (([string]$r.provenance).StartsWith('import:')) { continue }
         if (-not $ctx.out.ContainsKey($r.source)) { $ctx.out[$r.source] = [System.Collections.Generic.List[object]]::new() }
         if (-not $ctx.in.ContainsKey($r.target)) { $ctx.in[$r.target] = [System.Collections.Generic.List[object]]::new() }
         $ctx.out[$r.source].Add($r); $ctx.in[$r.target].Add($r)

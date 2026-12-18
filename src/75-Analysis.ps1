@@ -325,6 +325,7 @@ function Get-VsatImpact {
         foreach ($m in @(Get-VsatProp $g 'facts.import.value.members' @())) { if ($m -and -not $anyGroup.ContainsKey([string]$m)) { $anyGroup[[string]$m] = $g.id } }
     }
     foreach ($r in $ev.relationships) {
+        if (([string]$r.provenance).StartsWith('import:')) { continue }   # imports are twin-only (plan C5)
         switch ($r.type) {
             'runs-on' { if (-not $vmsOnHost[$r.target]) { $vmsOnHost[$r.target] = [System.Collections.Generic.List[string]]::new() }; $vmsOnHost[$r.target].Add($r.source) }
             'stores' { if (-not $vmsOnDs[$r.target]) { $vmsOnDs[$r.target] = [System.Collections.Generic.List[string]]::new() }; $vmsOnDs[$r.target].Add($r.source) }

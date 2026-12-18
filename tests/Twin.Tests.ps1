@@ -272,3 +272,42 @@ Describe 'Dependency twin (Task 7)' {
         Should -Invoke Invoke-VsatLiveCollection -Times 0
     }
 }
+
+Describe 'Imported relationships stay out of the blast-radius graph (plan C5)' {
+    It 'an imported runs-on, connects and stores leave the graph, blast radius and impact unchanged' {
+        $view = {
+            param([bool]$WithImport)
+            $ev = Get-TestEvidence
+            if ($WithImport) {
+                $d = Join-Path $TestDrive ('c5-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+                New-Item -ItemType Directory -Path $d | Out-Null
+                # vm-201 runs on host-10, is on dvportgroup-101 and stores on datastore-11; the import claims otherwise.
+                $deps = @(
+                    [ordered]@{ id = 'r1'; from = 'ep-vc01:vm-201'; to = 'ep-vc01:host-20'; type = 'runs-on' }
+                    [ordered]@{ id = 'r2'; from = 'ep-vc01:vm-201'; to = 'ep-nsx01:/infra/segments/db'; type = 'connects' }
+                    [ordered]@{ id = 'r3'; from = 'ep-vc01:vm-201'; to = 'ep-vc01:datastore-13'; type = 'stores' }
+                )
+                [IO.File]::WriteAllText((Join-Path $d 'deps.json'), (ConvertTo-Json @($deps) -Depth 4))
+                $m = [ordered]@{ format = 'vsat-import/1'; sources = @([ordered]@{ id = 'deps'; kind = 'dependency'; file = 'deps.json'; format = 'json'; collectedUtc = '2026-12-01T00:00:00Z' }) }
+                [IO.File]::WriteAllText((Join-Path $d 'import.json'), (ConvertTo-Json $m -Depth 5))
+                Import-VsatFacilityEvidence -Evidence $ev -Path $d
+                @($ev.relationships | Where-Object { ([string]$_.provenance).StartsWith('import:') }).Count | Should -Be 3
+            }
+            Invoke-VsatCorrelation -Evidence $ev
+            Set-VsatScopeAnnotations -Evidence $ev
+            $ctx = New-VsatRuleContext -Evidence $ev -ProfileName 'standard'
+            $g = New-VsatSecurityGraph -Context $ctx -Findings @()
+            $b = Get-VsatBlastRadius -Graph $g -Context $ctx
+            $b.bounds.elapsedMs = 0
+            [ordered]@{
+                edges  = (Get-VsatOrdinalSorted @($g.edges.Keys)) -join ','
+                nodes  = @($g.nodes.Keys).Count
+                blast  = Get-VsatCanonicalHash ([ordered]@{ entries = $b.entries; paths = $b.paths; needsEvidence = $b.needsEvidence })
+                impact = Get-VsatCanonicalHash @(Get-VsatImpact -Context $ctx)
+            }
+        }
+        $plain = & $view $false
+        $imported = & $view $true
+        foreach ($k in $plain.Keys) { $imported[$k] | Should -Be $plain[$k] -Because $k }
+    }
+}

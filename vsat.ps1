@@ -201,7 +201,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:VsatVersion = '2.8.0'
-$script:VsatBuildCommit = 'src-56aade52f67cb4a7'
+$script:VsatBuildCommit = 'src-dade6bb94ff8e03d'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -3887,6 +3887,9 @@ function New-VsatRuleContext {
     $ctx.assets = @{}; foreach ($a in $Evidence.assets) { $ctx.assets[$a.id] = $a }
     $ctx.out = @{}; $ctx.in = @{}
     foreach ($r in $Evidence.relationships) {
+        # Imported relationships are customer declarations: they live in the twin only, never in
+        # these indexes, the blast-radius graph or failure impact (plan C5).
+        if (([string]$r.provenance).StartsWith('import:')) { continue }
         if (-not $ctx.out.ContainsKey($r.source)) { $ctx.out[$r.source] = [System.Collections.Generic.List[object]]::new() }
         if (-not $ctx.in.ContainsKey($r.target)) { $ctx.in[$r.target] = [System.Collections.Generic.List[object]]::new() }
         $ctx.out[$r.source].Add($r); $ctx.in[$r.target].Add($r)
@@ -6373,6 +6376,7 @@ function Get-VsatImpact {
         foreach ($m in @(Get-VsatProp $g 'facts.import.value.members' @())) { if ($m -and -not $anyGroup.ContainsKey([string]$m)) { $anyGroup[[string]$m] = $g.id } }
     }
     foreach ($r in $ev.relationships) {
+        if (([string]$r.provenance).StartsWith('import:')) { continue }   # imports are twin-only (plan C5)
         switch ($r.type) {
             'runs-on' { if (-not $vmsOnHost[$r.target]) { $vmsOnHost[$r.target] = [System.Collections.Generic.List[string]]::new() }; $vmsOnHost[$r.target].Add($r.source) }
             'stores' { if (-not $vmsOnDs[$r.target]) { $vmsOnDs[$r.target] = [System.Collections.Generic.List[string]]::new() }; $vmsOnDs[$r.target].Add($r.source) }
@@ -6801,6 +6805,7 @@ function New-VsatSecurityGraph {
     $ctlTargets = @('datacenter', 'cluster', 'host', 'hyperv-host')
     foreach ($r in $ev.relationships) {
         if (-not ($G.nodes.ContainsKey($r.source) -and $G.nodes.ContainsKey($r.target))) { continue }
+        if (([string]$r.provenance).StartsWith('import:')) { continue }   # imports are twin-only (plan C5)
         $s = $Context.assets[$r.source]; $t = $Context.assets[$r.target]
         if ($r.type -eq 'contains' -and $s.type -in $ctlSources -and $t.type -in $ctlTargets) {
             [void](Add-VsatGraphEdge $G $s.id $t.id 'controls' 'observed' 1 $null @(& $ref $s 'relationships') -Explanation "$($s.name) manages $($t.name)")
