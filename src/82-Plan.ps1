@@ -39,6 +39,7 @@ function Get-VsatPlanTemplates {
     $rules = @{}; foreach ($r in (Get-VsatRulePack).rules) { $rules[$r.id] = $r }
     $out = @{}
     foreach ($t in @($Data['templates'])) {
+        if ($t -isnot [System.Collections.IDictionary]) { throw 'plan templates: each template must be an object' }
         Test-VsatPlanTemplateData $t "template $($t['id'])"
         $id = [string]$t['id']
         if (-not $rules.ContainsKey([string]$t['ruleId'])) { throw "template ${id}: unknown rule '$($t['ruleId'])'" }
@@ -46,13 +47,14 @@ function Get-VsatPlanTemplates {
         if ($t['target'] -notin @('asset', 'import-allow-rule')) { throw "template ${id}: target must be asset or import-allow-rule" }
         if (-not @($t['patch']).Count) { throw "template ${id}: patch lists nothing" }
         foreach ($p in @($t['patch'])) {
+            if ($p -isnot [System.Collections.IDictionary]) { throw "template ${id}: each patch entry must be an object" }
             if (-not ([string]$p['fact']) -or [string]$p['fact'] -eq 'props') { throw "template ${id}: a patch names a collected fact (not props)" }
             $profs = Get-VsatProp $p 'profiles' $null
-            foreach ($v in @(, $p['value']) + @(if ($profs) { foreach ($pk in $profs.Keys) { , $profs[$pk]['value'] } })) {
+            foreach ($v in @(, $p['value']) + @(if ($profs) { foreach ($pk in $profs.Keys) { if ($profs[$pk] -isnot [System.Collections.IDictionary]) { throw "template ${id}: each patch profile must be an object" }; , $profs[$pk]['value'] } })) {
                 if ($null -ne $v -and $v -isnot [string] -and $v -isnot [bool] -and $v -isnot [int] -and $v -isnot [long] -and $v -isnot [double]) { throw "template ${id}: a patch value must be a string, number or boolean" }
             }
         }
-        foreach ($c in @($t['preconditions'])) { if (-not $c['fact'] -or -not $c['op'] -or -not $c['text']) { throw "template ${id}: a precondition needs fact, op and text" } }
+        foreach ($c in @($t['preconditions'])) { if ($c -isnot [System.Collections.IDictionary] -or -not $c['fact'] -or -not $c['op'] -or -not $c['text']) { throw "template ${id}: a precondition needs fact, op and text" } }
         foreach ($v in @($t['validatorIds'])) { if (-not $rules.ContainsKey([string]$v)) { throw "template ${id}: unknown validator '$v'" } }
         if (-not @($t['validatorIds']).Count) { throw "template ${id}: validatorIds lists nothing" }
         if ($t['reversible'] -ne $true) { throw "template ${id}: only reversible templates are allowed" }
@@ -347,13 +349,15 @@ function Read-VsatPlanFile {
         if ($seen.ContainsKey($id)) { throw "item $id is listed twice" }
         $seen[$id] = $true
         foreach ($k in 'ruleId', 'assetId', 'templateId') { if (-not ([string]$it[$k]) -or ([string]$it[$k]).Length -gt 4096) { throw "item ${id}: $k is missing" } }
+        $rv = 0
+        if ($null -ne $it['ruleVersion'] -and -not [int]::TryParse([string]$it['ruleVersion'], [ref]$rv)) { throw "item ${id}: ruleVersion is not a whole number" }
         $vals = @($it['validatorIds'] | Where-Object { $_ })
         if (-not $vals.Count) { throw "item ${id}: validatorIds lists nothing" }
         $patch = @(foreach ($p in @($it['patch'] | Where-Object { $null -ne $_ })) {
                 if ($p -isnot [System.Collections.IDictionary]) { throw "item ${id}: each patch entry must be an object" }
                 [ordered]@{ assetId = [string]$p['assetId']; fact = [string]$p['fact']; key = [string]$p['key']; path = [string]$p['path'] }
             })
-        [ordered]@{ itemId = $id; ruleId = [string]$it['ruleId']; assetId = [string]$it['assetId']; templateId = [string]$it['templateId']; ruleVersion = [int]$it['ruleVersion']; validatorIds = [string[]]$vals; patch = @($patch) }
+        [ordered]@{ itemId = $id; ruleId = [string]$it['ruleId']; assetId = [string]$it['assetId']; templateId = [string]$it['templateId']; ruleVersion = $rv; validatorIds = [string[]]$vals; patch = @($patch) }
     }
     return [ordered]@{ planId = [string]$m['planId']; createdUtc = $created.ToUniversalTime(); sha256 = (Get-VsatSha256 -Path $full); items = @($items) }
 }

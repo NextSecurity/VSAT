@@ -80,6 +80,12 @@ switch ($Target) {
     'manifest' { try { $null = Read-VsatImportManifest -Path $dir } catch { & $classify $_ } }
     'scenario' { try { $null = Read-VsatScenarioFile -Path $Path } catch { & $classify $_ } }
     'plan' { try { $null = Read-VsatPlanFile -Path $Path } catch { & $classify $_ } }
+    'templates' {
+        # The templates ship inside vsat.ps1, so JSON that does not parse never reaches the checker.
+        $d = $null
+        try { $d = ConvertFrom-VsatJson $text } catch { $r.outcome = 'rejected'; $r.detail = 'not JSON' }
+        if ($r.outcome -eq 'parsed') { try { $null = Get-VsatPlanTemplates -Data $d } catch { & $classify $_ } }
+    }
     'package' {
         try { $null = Read-VsatPackage -Path $Path } catch { & $classify $_ }
         try {
@@ -182,6 +188,9 @@ Describe 'Parser fuzzing (Task 18, R82)' {
             '{"format":"vsat-plan/1","label":"simulated","planId":"P-0123456789abcdef","createdUtc":"2026-12-17T00:00:00Z","rulePack":"3.0.0","items":[{"rank":1,"itemId":"PLAN-0123456789ab","ruleId":"ESXI-SVC-SSH","ruleVersion":1,"assetId":"ep-vc01:host-1","templateId":"TPL-ESXI-SVC-SSH","validatorIds":["ESXI-SVC-SSH"],"patch":[{"assetId":"ep-vc01:host-1","fact":"services","key":"TSM-SSH","path":"running"},{"assetId":"ep-vc01:host-1","fact":"services","key":"TSM-SSH","path":"policy"}]},{"rank":2,"itemId":"PLAN-ba9876543210","ruleId":"ESXI-LOCKDOWN","ruleVersion":2,"assetId":"ep-vc01:host-2","templateId":"TPL-ESXI-LOCKDOWN","validatorIds":["ESXI-LOCKDOWN","ESXI-SVC-SSH"],"patch":[{"assetId":"ep-vc01:host-2","fact":"lockdown","key":"","path":"mode"}]}],"notes":[],"closure":{"status":"not-requested"}}',
             '{"format":"vsat-plan/1","planId":"P-fedcba9876543210","createdUtc":"2026-12-17T08:30:00+02:00","items":[]}')
         @(Invoke-FuzzTarget 'plan' 8 $seeds 'plan.json') | Should -BeNullOrEmpty
+    }
+    It 'plan templates (Get-VsatPlanTemplates -Data)' {
+        @(Invoke-FuzzTarget 'templates' 9 (& $script:Read (Join-Path $PSScriptRoot '../data/plan-templates.json')) 'plan-templates.json') | Should -BeNullOrEmpty
     }
     It 'evidence package, evidence manifest and signed statement (verifier)' {
         # A tiny valid v3 package (verifies as unsigned, exit 2); cases change entry names, entries,

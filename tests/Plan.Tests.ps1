@@ -198,11 +198,18 @@ Describe 'Plan overlay (Task 11)' {
                 @{ fix = { param($t) $t['manualSteps'] = @('run $(Remove-Item x)') }; msg = 'subexpression' },
                 @{ fix = { param($t) $t['rollback']['text'] = '{ Stop-Service x }' }; msg = 'scriptblock' },
                 @{ fix = { param($t) $t['patch'][0]['value'] = @('a', 'b') }; msg = 'string, number or boolean' },
-                @{ fix = { param($t) $t['reversible'] = $false }; msg = 'reversible' })) {
+                @{ fix = { param($t) $t['reversible'] = $false }; msg = 'reversible' },
+                # Fuzz findings (Task 18): a null entry hit 'Cannot index into a null array'.
+                @{ fix = { param($t) $t['patch'] = @($null) }; msg = 'each patch entry must be an object' },
+                @{ fix = { param($t) $t['preconditions'] = @($null) }; msg = 'a precondition needs fact, op and text' },
+                @{ fix = { param($t) $t['patch'][0]['profiles'] = @{ strict = $null } }; msg = 'each patch profile must be an object' })) {
             $d = ConvertFrom-VsatJson (Get-VsatEmbeddedText 'data/plan-templates.json')
             & $bad.fix $d['templates'][0]
             { Get-VsatPlanTemplates -Data $d } | Should -Throw "*$($bad.msg)*"
         }
+        $d = ConvertFrom-VsatJson (Get-VsatEmbeddedText 'data/plan-templates.json')
+        $d['templates'] = @($null) + @($d['templates'])
+        { Get-VsatPlanTemplates -Data $d } | Should -Throw '*each template must be an object*'
     }
 
     It 'stale or absent evidence cannot close an item' {
@@ -272,6 +279,7 @@ Describe 'Plan overlay (Task 11)' {
             @{ text = '{"format":"vsat-plan/1","planId":"x","createdUtc":"2026-12-15T09:00:00Z","items":[]}'; msg = 'planId' },
             @{ text = '{"format":"vsat-plan/1","planId":"P-0123456789abcdef","createdUtc":"soon","items":[]}'; msg = 'createdUtc' },
             @{ text = '{"format":"vsat-plan/1","planId":"P-0123456789abcdef","createdUtc":"2026-12-15T09:00:00Z","items":[{"itemId":"PLAN-0123456789ab","ruleId":"R","assetId":"A","templateId":"T","validatorIds":[]}]}'; msg = 'validatorIds' },
+            @{ text = '{"format":"vsat-plan/1","planId":"P-0123456789abcdef","createdUtc":"2026-12-15T09:00:00Z","items":[{"itemId":"PLAN-0123456789ab","ruleId":"R","ruleVersion":"password","assetId":"A","templateId":"T","validatorIds":["R"]}]}'; msg = 'ruleVersion is not a whole number' },
             @{ text = ('[' * 40) + (']' * 40); msg = 'nested too deeply' })
         foreach ($c in $cases) {
             $p = Join-Path $TestDrive 'bad.json'
