@@ -73,6 +73,9 @@ Describe 'Benchmark: 10 000 assets, 100 000 twin edges (R81)' -Tag 'Perf' -Skip:
         try { $results = Invoke-VsatAnalysisPipeline -Evidence $ev } finally { $script:VsatScenarioRun = $null }
         & $step 'analysisPipeline'
         $peakAll = & $peak
+        # The plan overlay (Task 11) on its own, with the pipeline's inputs; it is bounded by planBudgetMs.
+        $plan = New-VsatPlan -Results $results -Evidence $ev -Twin $twin -Context $ctx
+        & $step 'plan'
 
         $memory = if ($PSVersionTable.PSEdition -eq 'Core') { [GC]::GetGCMemoryInfo().TotalAvailableMemoryBytes } else { [long](Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory }
         $planSum = [math]::Round($sec.twin + $sec.scenario + $sec.blastRadius, 2)
@@ -86,6 +89,7 @@ Describe 'Benchmark: 10 000 assets, 100 000 twin edges (R81)' -Tag 'Perf' -Skip:
             workingSetBytes = [ordered]@{ start = $wsStart; afterGenerate = $wsGenerated; peakAfterStages = $peakStages; peakAfterPipeline = $peakAll; peakSource = $(if ($mem.reported) { 'PeakWorkingSet64' } else { 'sampled after each step (the OS reports no peak)' }) }
             blastRadius = [ordered]@{ truncated = [bool]$blast.bounds.truncated; elapsedMs = $blast.bounds.elapsedMs; entries = @($blast.entries).Count; paths = @($blast.paths).Count; pathsFound = $blast.bounds.pathsFound; boundsNotes = @($blast.notes | Where-Object { $_ -match 'bounds hit' }) }
             scenario = [ordered]@{ truncated = [bool]$sc.truncated; affected = @($sc.affected).Count; modeled = @($sc.modeled) }
+            plan = [ordered]@{ items = @($plan.items).Count; notes = @($plan.notes); pipelineItems = @($results.analysis.plan.items).Count }
             pipelineScenario = [ordered]@{ truncated = [bool]$runSc.truncated; modeled = @($runSc.modeled) }
             pipelineBlastTruncated = [bool]$results.analysis.blastRadius.bounds.truncated
             targets = [ordered]@{
