@@ -188,6 +188,7 @@ Describe 'v3 seams' {
         # Views are composed after report.js and register themselves (Task 8: the twin view).
         $js.IndexOf('window.VsatViews.register(''twin''') | Should -BeGreaterThan $js.IndexOf('window.VsatViews = ')
         $js.IndexOf('window.VsatViews.register(''attack''') | Should -BeGreaterThan $js.IndexOf('window.VsatViews = ')
+        $js.IndexOf('window.VsatViews.register(''simulate''') | Should -BeGreaterThan $js.IndexOf('window.VsatViews = ')
         (Get-VsatEmbeddedText 'assets/report/report.css') | Should -Match '\.tw-e-unknown \{[^}]*stroke-dasharray'
     }
 }
