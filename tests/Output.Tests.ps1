@@ -185,6 +185,9 @@ Describe 'v3 seams' {
         $js = Get-VsatEmbeddedText 'assets/report/report.js'
         $js | Should -Match 'window\.VsatViews = '
         $js | Should -Match 'register: function \(pageId, label, render\)'
+        # Views are composed after report.js and register themselves (Task 8: the twin view).
+        $js.IndexOf('window.VsatViews.register(''twin''') | Should -BeGreaterThan $js.IndexOf('window.VsatViews = ')
+        (Get-VsatEmbeddedText 'assets/report/report.css') | Should -Match '\.tw-e-unknown \{[^}]*stroke-dasharray'
     }
 }
 
