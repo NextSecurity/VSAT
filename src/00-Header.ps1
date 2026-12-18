@@ -83,8 +83,10 @@
     evidence package and a manifest with hashes and the receipt code. Works with -Demo and -Replay.
 .PARAMETER ImportEvidence
     Folder with import.json (format vsat-import/1) and the inventory exports it lists (facility,
-    network, identity, backup) as CSV or JSON, read offline. A file that is malformed, too large
-    or holds a secret is rejected whole and the run exits 2. Works with -Cli, -Demo and -CollectOnly.
+    network, identity, backup) as CSV or JSON, or native NetBox and Redfish JSON exports, read
+    offline (VSAT never calls those APIs). A file that is malformed, too large or holds a secret
+    is rejected whole and the run exits 2; a -CollectOnly run still exits 0, and the replay of its
+    package exits 2. Works with -Cli, -Demo and -CollectOnly.
 .PARAMETER Scenario
     Scenario file for the offline what-if model. Not available in this build yet.
 .PARAMETER Plan

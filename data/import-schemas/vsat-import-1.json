@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "vsat-import-1.json",
   "title": "VSAT import manifest (vsat-import/1)",
-  "description": "import.json in the -ImportEvidence folder. Each source names one file holding records of one kind. CSV files have a header row; JSON files hold an array of record objects. Every record needs an id that is unique in its file. Files are read offline; a file that breaks a limit or holds a secret is rejected whole.",
+  "description": "import.json in the -ImportEvidence folder. Each csv or json source names one file holding records of one kind. A netbox or redfish source is a native export (see netbox.json, redfish.json in this folder) whose records carry their own kinds; its kind is required but not used. CSV files have a header row; JSON files hold an array of record objects. Every record needs an id that is unique in its file. Files are read offline; a file that breaks a limit or holds a secret is rejected whole.",
   "type": "object",
   "required": ["format", "sources"],
   "additionalProperties": false,
@@ -45,7 +45,7 @@
   },
   "$defs": {
     "kind": {
-      "enum": ["site", "zone", "conduit", "rack", "switch", "firewall", "firewall-rule", "route", "bmc", "identity-group", "identity-member", "backup-vault", "backup-job", "ups", "pdu", "generator", "hvac", "bms", "dcim-device", "service", "dependency", "redundancy-group", "attestation", "passive-asset", "observed-flow"]
+      "enum": ["site", "zone", "conduit", "rack", "switch", "firewall", "firewall-rule", "route", "bmc", "identity-group", "identity-member", "backup-vault", "backup-job", "ups", "pdu", "generator", "hvac", "bms", "dcim-device", "service", "dependency", "redundancy-group", "attestation", "passive-asset", "observed-flow", "power-feed", "prefix"]
     },
     "record": {
       "type": "object",

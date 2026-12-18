@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "netbox.json",
+  "title": "NetBox export for -ImportEvidence (source format netbox)",
+  "description": "One JSON object keyed by NetBox API list path. Each value is the list response saved as NetBox returns it, with every object on one page (GET /api/<path>/?limit=0). A list with next set, or with fewer results than count, rejects the file. Any other key rejects the file. Only the mapped fields below are kept; URLs, comments, custom fields and other free text are dropped, but the whole file is checked for secrets first.",
+  "type": "object",
+  "additionalProperties": false,
+  "minProperties": 1,
+  "properties": {
+    "dcim/sites": { "$ref": "#/$defs/list", "x-vsat-map": "kind site, id site-<id>: name, status" },
+    "dcim/racks": { "$ref": "#/$defs/list", "x-vsat-map": "kind rack, id rack-<id>: name, site (site-<id>), status, serial, uHeight" },
+    "dcim/devices": { "$ref": "#/$defs/list", "x-vsat-map": "kind = role slug when it is switch, firewall, ups, pdu, generator, hvac or bms, else dcim-device; id device-<id>: name, site, rack (rack-<id>), position, status, role, manufacturer, model, platform, serial, primaryIp. role or device_role (NetBox 3)" },
+    "dcim/power-feeds": { "$ref": "#/$defs/list", "x-vsat-map": "kind power-feed, id power-feed-<id>: name, powerPanel (power-panel-<id>), rack, status, feedType, supply, phase, voltage, amperage" },
+    "dcim/power-ports": { "$ref": "#/$defs/list", "x-vsat-map": "a connected port becomes a feeds-power relationship, id power-port-<id>, from the power feed (or the device owning the power outlet) to the port's device; unconnected ports add nothing" },
+    "ipam/prefixes": { "$ref": "#/$defs/list", "x-vsat-map": "kind prefix, id prefix-<id>: name (the prefix), site (site or a dcim.site scope), vlan (vid), status, role" }
+  },
+  "$defs": {
+    "list": {
+      "type": "object",
+      "required": ["results"],
+      "properties": {
+        "count": { "type": "integer" },
+        "next": { "type": "null" },
+        "results": { "type": "array", "items": { "type": "object", "required": ["id"] } }
+      }
+    }
+  }
+}

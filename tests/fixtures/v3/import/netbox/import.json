@@ -1,0 +1,6 @@
+{
+  "format": "vsat-import/1",
+  "sources": [
+    { "id": "nb", "kind": "dcim-device", "file": "netbox.json", "format": "netbox", "collectedUtc": "2026-12-05T07:00:00Z", "owner": "owner-canary-4417" }
+  ]
+}

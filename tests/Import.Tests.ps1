@@ -67,7 +67,7 @@ Describe 'Facility import (vsat-import/1)' {
         @{ case = 'an absolute file path'; set = 'malformed'; id = 'absolute'; msg = 'absolute' }
         @{ case = 'a record without id'; set = 'malformed'; id = 'noid'; msg = 'has no id' }
         @{ case = 'a repeated record id'; set = 'malformed'; id = 'dupid'; msg = 'appears twice' }
-        @{ case = 'a format with no reader'; set = 'malformed'; id = 'noadapter'; msg = 'no reader' }
+        @{ case = 'a CSV file given as a Redfish export'; set = 'malformed'; id = 'noadapter'; msg = 'not a redfish export' }
         @{ case = 'a password column with a value'; set = 'secrets'; id = 'password'; msg = "field 'password'" }
         @{ case = 'an Authorization value'; set = 'secrets'; id = 'authorization'; msg = 'Authorization' }
         @{ case = 'an SNMP community'; set = 'secrets'; id = 'community'; msg = "field 'Community'" }
@@ -222,10 +222,147 @@ Describe 'Facility import (vsat-import/1)' {
 
     It 'keeps the code lists in step with the schema' {
         $s = Get-VsatImportSchema
-        @($s['$defs'].kind.enum).Count | Should -Be 25
+        @($s['$defs'].kind.enum).Count | Should -Be 27
+        @($s.properties.sources.items.properties.format.enum) | Should -Be @($script:VsatImportReaders.Keys | Sort-Object)
         foreach ($t in @($s['$defs'].record.properties.type.enum)) { $t | Should -BeIn @('contains', 'runs-on', 'connects', 'uplink', 'neighbor', 'member-of', 'enforces', 'applies-to', 'routes', 'depends', 'manages', 'stores', 'feeds-power', 'cools', 'backed-up-by', 'authorized-for', 'observed-flow') }
         $s['x-vsat-limits'].maxBytesPerFile | Should -Be $script:VsatImportLimits.maxBytes
         $s['x-vsat-limits'].maxRowsPerFile | Should -Be $script:VsatImportLimits.maxRows
+    }
+}
+
+Describe 'Native adapters (NetBox, Redfish)' {
+    BeforeAll {
+        $script:NetBox = Get-ImportRun (Join-Path $script:Fx 'netbox')
+        $script:Redfish = Get-ImportRun (Join-Path $script:Fx 'redfish')
+        function Get-NativeAsset($Evidence, [string]$Id) { @($Evidence.assets | Where-Object { $_.id -eq $Id })[0] }
+        function New-NativeDir([string]$Name, [string]$Manifest, [hashtable]$Files) {
+            $d = Join-Path $TestDrive ($Name + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+            New-Item -ItemType Directory -Path $d | Out-Null
+            [IO.File]::WriteAllText((Join-Path $d 'import.json'), $Manifest)
+            foreach ($k in $Files.Keys) { [IO.File]::WriteAllText((Join-Path $d $k), $Files[$k]) }
+            return $d
+        }
+    }
+
+    It 'maps a NetBox export to sites, racks, devices and power feeds' {
+        (Get-ImportCollector $script:NetBox 'nb').status | Should -Be 'ok'
+        $site = Get-NativeAsset $script:NetBox 'import:nb:site-1'
+        $site.type | Should -Be 'site'
+        $site.name | Should -Be 'Canary Site 8812'
+        $site.facts.import.value.status | Should -Be 'active'
+        (Get-NativeAsset $script:NetBox 'import:nb:rack-1').type | Should -Be 'rack'
+        (Get-NativeAsset $script:NetBox 'import:nb:rack-1').facts.import.value.site | Should -Be 'site-1'
+        $host1 = Get-NativeAsset $script:NetBox 'import:nb:device-1'
+        $host1.type | Should -Be 'dcim-device'
+        $host1.site | Should -Be 'site-1'
+        $v = $host1.facts.import.value
+        $v.serial | Should -Be 'SN-NBCANARY-3391'
+        $v.rack | Should -Be 'rack-1'
+        $v.manufacturer | Should -Be 'Acme'
+        $v.model | Should -Be 'R760'
+        $v.role | Should -Be 'hypervisor'
+        $v.primaryIp | Should -Be '10.30.0.11/24'
+        # A role slug that names a VSAT kind types the device; NetBox 3.x device_role is read too.
+        (Get-NativeAsset $script:NetBox 'import:nb:device-2').type | Should -Be 'pdu'
+        (Get-NativeAsset $script:NetBox 'import:nb:device-3').type | Should -Be 'firewall'
+        $feed = Get-NativeAsset $script:NetBox 'import:nb:power-feed-1'
+        $feed.type | Should -Be 'power-feed'
+        $feed.facts.import.value.feedType | Should -Be 'primary'
+        $feed.provenance.sourceId | Should -Be 'nb'
+        $feed.provenance.owner | Should -Be 'owner-canary-4417'
+        (Get-NativeAsset $script:NetBox 'import:nb:prefix-1').type | Should -Be 'prefix'
+        (Get-NativeAsset $script:NetBox 'import:nb:prefix-1').facts.import.value.vlan | Should -Be 130
+        (Get-NativeAsset $script:NetBox 'import:nb:prefix-2').site | Should -Be 'site-2'
+        # Connected power ports become feeds-power edges; an unconnected port adds nothing.
+        $rel = @($script:NetBox.relationships | Where-Object { $_.provenance -eq 'import:nb' } | Sort-Object { $_.props.recordId })
+        @($rel | ForEach-Object { "$($_.source)>$($_.target):$($_.type)" }) | Should -Be @('import:nb:power-feed-1>import:nb:device-2:feeds-power', 'import:nb:device-2>import:nb:device-1:feeds-power')
+        @(Get-ImportAssets $script:NetBox 'nb').Count | Should -Be 9
+        # Only mapped fields are kept: no NetBox server URL, free text or custom fields.
+        $json = $script:NetBox | ConvertTo-Json -Depth 12
+        $json | Should -Not -Match 'netbox\.canary\.example|Canary Road|rebuilt in Q3|cost_center|canary-site-8812'
+    }
+
+    It 'maps Redfish managers to bmc assets with managed-by dependencies' {
+        (Get-ImportCollector $script:Redfish 'rf').status | Should -Be 'ok'
+        $bmc = Get-NativeAsset $script:Redfish 'import:rf:manager-BMC'
+        $bmc.type | Should -Be 'bmc'
+        $bmc.name | Should -Be 'bmc-canary-7781'
+        $bv = $bmc.facts.import.value
+        $bv.firmwareVersion | Should -Be '7.10.30.00'
+        $bv.uuid | Should -Be '3f1e2d4c-aaaa-4bbb-8ccc-0123456789ab'
+        @($bv.network)[0].macAddress | Should -Be 'AA:BB:CC:00:11:22'
+        @(@($bv.network)[0].ipv4) | Should -Be @('10.30.9.21')
+        $sys = Get-NativeAsset $script:Redfish 'import:rf:system-System.Embedded.1'
+        $sys.type | Should -Be 'dcim-device'
+        $sys.facts.import.value.serial | Should -Be 'SN-NBCANARY-3391'
+        $sys.facts.import.value.uuid | Should -Be '4c4c4544-0042-3510-8051-b4c04f4a3533'
+        $sys.facts.import.value.biosVersion | Should -Be '2.3.5'
+        (Get-NativeAsset $script:Redfish 'import:rf:chassis-System.Embedded.1').facts.import.value.serial | Should -Be 'CH-CANARY-2206'
+        # Evidence keeps the 2.x name: manages bmc -> system (the twin reads it as managed-by, C4).
+        # Links from both sides (ManagerForServers and ManagedBy) give one edge each.
+        $rel = @($script:Redfish.relationships | Where-Object { $_.provenance -eq 'import:rf' })
+        @($rel | ForEach-Object { "$($_.source)>$($_.target):$($_.type)" } | Sort-Object) | Should -Be @('import:rf:manager-BMC>import:rf:chassis-System.Embedded.1:manages', 'import:rf:manager-BMC>import:rf:system-System.Embedded.1:manages')
+        ($script:Redfish | ConvertTo-Json -Depth 12) | Should -Not -Match 'dc\.canary\.example'
+    }
+
+    It 'proposes but does not apply a reconcile when serials match' {
+        $d = New-NativeDir 'both' '{ "format": "vsat-import/1", "sources": [ { "id": "nb", "kind": "dcim-device", "file": "netbox.json", "format": "netbox", "collectedUtc": "2026-12-05T07:00:00Z" }, { "id": "rf", "kind": "bmc", "file": "redfish.json", "format": "redfish", "collectedUtc": "2026-12-05T07:30:00Z" } ] }' @{
+            'netbox.json' = (Get-Content -Raw (Join-Path $script:Fx 'netbox/netbox.json'))
+            'redfish.json' = (Get-Content -Raw (Join-Path $script:Fx 'redfish/redfish.json'))
+        }
+        $ev = Get-ImportRun $d
+        $c = @($ev.importCandidates)
+        $c.Count | Should -Be 1
+        $c[0].a | Should -Be 'import:nb:device-1'
+        $c[0].b | Should -Be 'import:rf:system-System.Embedded.1'
+        $c[0].basis | Should -Be 'serial'
+        $c[0].status | Should -Be 'proposed'
+        # Both stay separate assets; nothing is merged.
+        Get-NativeAsset $ev 'import:nb:device-1' | Should -Not -BeNullOrEmpty
+        Get-NativeAsset $ev 'import:rf:system-System.Embedded.1' | Should -Not -BeNullOrEmpty
+        # Once approved in import.json the pair is marked approved, still not merged.
+        [IO.File]::WriteAllText((Join-Path $d 'import.json'), ((Get-Content -Raw (Join-Path $d 'import.json')).TrimEnd().TrimEnd('}') + ', "reconcile": [ { "a": "import:rf:system-System.Embedded.1", "b": "import:nb:device-1", "basis": "serial", "approvedBy": "ops" } ] }'))
+        $ev2 = Get-ImportRun $d
+        @($ev2.importCandidates)[0].status | Should -Be 'approved'
+        @($ev2.assets | Where-Object { $_.id -in 'import:nb:device-1', 'import:rf:system-System.Embedded.1' }).Count | Should -Be 2
+        # Same IP or name in two sources is never a candidate (the canonical fixture shares both).
+        @($script:Valid.importCandidates).Count | Should -Be 0
+    }
+
+    It 'rejects <case>' -ForEach @(
+        @{ case = 'a NetBox page with more pages to come'; fmt = 'netbox'; body = '{ "dcim/sites": { "count": 3, "next": "https://nb/api/dcim/sites/?offset=1", "results": [ { "id": 1, "name": "a" } ] } }'; msg = 'next is set' }
+        @{ case = 'a NetBox list shorter than its count'; fmt = 'netbox'; body = '{ "dcim/sites": { "count": 3, "next": null, "results": [ { "id": 1, "name": "a" } ] } }'; msg = '1 of 3' }
+        @{ case = 'a NetBox list the adapter does not read'; fmt = 'netbox'; body = '{ "dcim/interfaces": { "count": 0, "next": null, "results": [] } }'; msg = 'dcim/interfaces' }
+        @{ case = 'a password in NetBox custom fields'; fmt = 'netbox'; body = '{ "dcim/sites": { "count": 1, "next": null, "results": [ { "id": 1, "name": "a", "custom_fields": { "password": "hunter2-canary" } } ] } }'; msg = "field 'password'" }
+        @{ case = 'a NetBox array instead of an export object'; fmt = 'netbox'; body = '[ { "id": 1 } ]'; msg = 'not a netbox export' }
+        @{ case = 'a Redfish collection that is not expanded'; fmt = 'redfish'; body = '{ "Systems": { "Members@odata.count": 1, "Members": [ { "@odata.id": "/redfish/v1/Systems/1" } ] } }'; msg = 'not expanded' }
+        @{ case = 'a Redfish collection shorter than its count'; fmt = 'redfish'; body = '{ "Managers": { "Members@odata.count": 2, "Members": [ { "@odata.id": "/redfish/v1/Managers/1", "Id": "1" } ] } }'; msg = '1 of 2' }
+    ) {
+        $d = New-NativeDir 'bad' ('{ "format": "vsat-import/1", "sources": [ { "id": "x", "kind": "dcim-device", "file": "x.json", "format": "' + $fmt + '", "collectedUtc": "2026-12-05T07:00:00Z" } ] }') @{ 'x.json' = $body }
+        $ev = Get-ImportRun $d
+        $col = Get-ImportCollector $ev 'x'
+        $col.status | Should -Be 'error'
+        $col.error | Should -Match ([regex]::Escape($msg))
+        @(Get-ImportAssets $ev 'x').Count | Should -Be 0
+        ($col.error + ($script:VsatLog | ForEach-Object { $_.message }) -join ' ') | Should -Not -Match 'hunter2-canary'
+    }
+
+    It 'redacts NetBox and Redfish names, host names, serials and addresses' {
+        $d = New-NativeDir 'redact-native' '{ "format": "vsat-import/1", "sources": [ { "id": "nb", "kind": "dcim-device", "file": "netbox.json", "format": "netbox", "collectedUtc": "2026-12-05T07:00:00Z" }, { "id": "rf", "kind": "bmc", "file": "redfish.json", "format": "redfish", "collectedUtc": "2026-12-05T07:30:00Z" } ] }' @{
+            'netbox.json' = (Get-Content -Raw (Join-Path $script:Fx 'netbox/netbox.json'))
+            'redfish.json' = (Get-Content -Raw (Join-Path $script:Fx 'redfish/redfish.json'))
+        }
+        $out = Join-Path $TestDrive 'redact-native-out'
+        $ev = New-VsatEvidence -Mode fixture
+        Import-VsatFacilityEvidence -Evidence $ev -Path $d
+        $null = Write-VsatOutputs -Evidence $ev -Results (Get-TestResults $ev) -OutputDir $out -Redact
+        $red = (Get-Content -Raw (Join-Path $out 'redacted/evidence.json')) + (Get-Content -Raw (Join-Path $out 'redacted/results.json')) + (Get-Content -Raw (Join-Path $out 'report.redacted.html'))
+        foreach ($s in 'Canary Site 8812', 'nb-canary-host-6620', 'SN-NBCANARY-3391', 'CH-CANARY-2206', 'bmc-canary-7781', 'esx-canary-5530', '10.30.9.21', 'AA:BB:CC:00:11:22', '3f1e2d4c-aaaa-4bbb-8ccc-0123456789ab', 'System.Embedded.1') {
+            $red | Should -Not -Match ([regex]::Escape($s)) -Because $s
+        }
+        # The original package keeps them, so the import did happen.
+        $orig = Get-Content -Raw (Join-Path $out 'evidence.json')
+        foreach ($s in 'SN-NBCANARY-3391', 'bmc-canary-7781', 'AA:BB:CC:00:11:22') { $orig | Should -Match ([regex]::Escape($s)) -Because $s }
     }
 }
 

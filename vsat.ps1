@@ -101,8 +101,10 @@
     evidence package and a manifest with hashes and the receipt code. Works with -Demo and -Replay.
 .PARAMETER ImportEvidence
     Folder with import.json (format vsat-import/1) and the inventory exports it lists (facility,
-    network, identity, backup) as CSV or JSON, read offline. A file that is malformed, too large
-    or holds a secret is rejected whole and the run exits 2. Works with -Cli, -Demo and -CollectOnly.
+    network, identity, backup) as CSV or JSON, or native NetBox and Redfish JSON exports, read
+    offline (VSAT never calls those APIs). A file that is malformed, too large or holds a secret
+    is rejected whole and the run exits 2; a -CollectOnly run still exits 0, and the replay of its
+    package exits 2. Works with -Cli, -Demo and -CollectOnly.
 .PARAMETER Scenario
     Scenario file for the offline what-if model. Not available in this build yet.
 .PARAMETER Plan
@@ -189,7 +191,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:VsatVersion = '2.8.0'
-$script:VsatBuildCommit = 'src-d9bd146aad506101'
+$script:VsatBuildCommit = 'src-e9ebac2799ae3d38'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -2940,11 +2942,16 @@ $script:VsatImportSecretText = @(
     @{ name = 'an Authorization value'; rx = [regex]'(?i)\bauthorization"?\s*:\s*"?[^\s",}]' }
     @{ name = 'an AWS access key'; rx = [regex]'AKIA[0-9A-Z]{16}' }
 )
-# Record readers by source format: { param([string]$Text) <record hashtables> }. Task 6 adds netbox and redfish.
+# Record readers by source format: { param([string]$Text, $Source) <record hashtables> }.
 $script:VsatImportReaders = @{
-    json = { param([string]$Text) ConvertFrom-VsatImportJson -Text $Text }
-    csv  = { param([string]$Text) ConvertFrom-VsatImportCsv -Text $Text }
+    json    = { param([string]$Text) ConvertFrom-VsatImportJson -Text $Text }
+    csv     = { param([string]$Text) ConvertFrom-VsatImportCsv -Text $Text }
+    netbox  = { param([string]$Text, $Source) ConvertFrom-VsatNetBoxExport -Json $Text -SourceId $Source.id }
+    redfish = { param([string]$Text, $Source) ConvertFrom-VsatRedfishExport -Json $Text -SourceId $Source.id }
 }
+# Native exports hold several kinds: each record carries its own kind and the source kind is not
+# used. In csv and json a 'kind' column is plain data and never changes the type.
+$script:VsatImportNativeFormats = @('netbox', 'redfish')
 # Record kinds that are edges, not things: they become evidence relationships.
 $script:VsatImportEdgeKinds = @('dependency', 'observed-flow')
 
@@ -3038,22 +3045,169 @@ function ConvertFrom-VsatImportCsv {
     return $rows.ToArray()
 }
 
+function ConvertFrom-VsatImportNativeJson {
+    # A NetBox or Redfish export is one JSON object. Checked whole for secrets first, so a password
+    # in a field the adapter drops (custom fields, Oem) still rejects the file.
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text, [Parameter(Mandatory)][string]$Format, [Parameter(Mandatory)][string[]]$Keys)
+    if (-not (Test-VsatImportJsonDepth $Text)) { throw "JSON nesting is deeper than $($script:VsatImportLimits.maxDepth) levels" }
+    $o = $null
+    if ($Text.TrimStart([char]0xFEFF, ' ', "`t", "`r", "`n").StartsWith('{')) { try { $o = ConvertFrom-VsatJson $Text } catch { $o = $null } }
+    if ($o -isnot [System.Collections.IDictionary]) { throw "not a $Format export: expected one JSON object keyed by $($Keys -join ', ')" }
+    $other = @($o.Keys | Where-Object { $_ -notin $Keys })
+    if ($other.Count) { throw "the $Format export holds $($other[0]), which this build does not read (it reads $($Keys -join ', '))" }
+    if (-not $o.Count) { throw "not a $Format export: none of $($Keys -join ', ') is present" }
+    $p = Test-VsatImportRecordValue -Value $o -Name '' -SecretsOnly
+    if ($p) { throw $p }
+    return $o
+}
+
+# NetBox: the export is one object keyed by API list path, each value the list response as NetBox
+# returns it (GET /api/<path>/?limit=0). Record IDs are <type>-<NetBox id>; references use them.
+# Only the fields below are kept: URLs name the NetBox server, and comments and custom fields are
+# free text. A device role whose slug is a VSAT kind types the device; any other role is dcim-device.
+$script:VsatNetBoxLists = @('dcim/sites', 'dcim/racks', 'dcim/devices', 'dcim/power-feeds', 'dcim/power-ports', 'ipam/prefixes')
+$script:VsatNetBoxRoleKinds = @('switch', 'firewall', 'ups', 'pdu', 'generator', 'hvac', 'bms')
+
+function ConvertFrom-VsatNetBoxExport {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Json, [string]$SourceId = 'netbox')
+    $x = ConvertFrom-VsatImportNativeJson -Text $Json -Format 'netbox' -Keys $script:VsatNetBoxLists
+    # {id, ...} -> '<prefix>-<id>'; {value, label} -> value.
+    $ref = { param($o, [string]$Prefix) if ($o -is [System.Collections.IDictionary] -and $null -ne $o['id']) { "$Prefix-$($o['id'])" } else { $null } }
+    $val = { param($o) if ($o -is [System.Collections.IDictionary]) { $o['value'] } else { $o } }
+    $list = {
+        param([string]$Path)
+        if (-not $x.Contains($Path)) { return }
+        $l = $x[$Path]
+        if ($l -isnot [System.Collections.IDictionary] -or -not $l.Contains('results')) { throw "$Path is not a NetBox list response (no results array)" }
+        $items = @(foreach ($i in $l['results']) { $i })
+        if ($l['next']) { throw "$Path is one page of a longer list (next is set); export it with ?limit=0" }
+        if ($l.Contains('count') -and [string]$l['count'] -ne [string]$items.Count) { throw "$Path holds $($items.Count) of $($l['count']) objects; export it with ?limit=0" }
+        foreach ($i in $items) { if ($i -isnot [System.Collections.IDictionary] -or $null -eq $i['id']) { throw "$Path holds an entry without id" } }
+        $items
+    }
+    foreach ($o in (& $list 'dcim/sites')) { [ordered]@{ kind = 'site'; id = "site-$($o['id'])"; name = $o['name']; status = (& $val $o['status']) } }
+    foreach ($o in (& $list 'dcim/racks')) {
+        [ordered]@{ kind = 'rack'; id = "rack-$($o['id'])"; name = $o['name']; site = (& $ref $o['site'] 'site'); status = (& $val $o['status']); serial = $o['serial']; uHeight = $o['u_height'] }
+    }
+    foreach ($o in (& $list 'dcim/devices')) {
+        # NetBox 4 names it role, NetBox 3 device_role.
+        $role = if ($o['role']) { $o['role'] } else { $o['device_role'] }
+        $slug = if ($role -is [System.Collections.IDictionary]) { [string]$role['slug'] } else { $null }
+        [ordered]@{
+            kind = $(if ($slug -in $script:VsatNetBoxRoleKinds) { $slug } else { 'dcim-device' }); id = "device-$($o['id'])"; name = $o['name']
+            site = (& $ref $o['site'] 'site'); rack = (& $ref $o['rack'] 'rack'); position = $o['position']; status = (& $val $o['status']); role = $slug
+            manufacturer = (Get-VsatProp $o 'device_type.manufacturer.name'); model = (Get-VsatProp $o 'device_type.model'); platform = (Get-VsatProp $o 'platform.name')
+            serial = $o['serial']; primaryIp = (Get-VsatProp $o 'primary_ip.address')
+        }
+    }
+    foreach ($o in (& $list 'dcim/power-feeds')) {
+        [ordered]@{
+            kind = 'power-feed'; id = "power-feed-$($o['id'])"; name = $o['name']; powerPanel = (& $ref $o['power_panel'] 'power-panel'); rack = (& $ref $o['rack'] 'rack')
+            status = (& $val $o['status']); feedType = (& $val $o['type']); supply = (& $val $o['supply']); phase = (& $val $o['phase']); voltage = $o['voltage']; amperage = $o['amperage']
+        }
+    }
+    foreach ($o in (& $list 'dcim/power-ports')) {
+        # A connected port is a feeds-power edge from the feed, or from the PDU that owns the outlet,
+        # to the port's device. NetBox 3.3+ lists connected_endpoints, older versions one endpoint.
+        $eps = @(if ($o.Contains('connected_endpoints')) { foreach ($e in $o['connected_endpoints']) { $e } } elseif ($o['connected_endpoint']) { $o['connected_endpoint'] })
+        if (-not $eps.Count) { continue }
+        $type = if ($o.Contains('connected_endpoints_type')) { [string]$o['connected_endpoints_type'] } else { [string]$o['connected_endpoint_type'] }
+        $to = & $ref $o['device'] 'device'
+        if (-not $to) { throw "dcim/power-ports: port $($o['id']) names no device" }
+        for ($i = 0; $i -lt $eps.Count; $i++) {
+            $from = switch ($type) { 'dcim.powerfeed' { & $ref $eps[$i] 'power-feed' } 'dcim.poweroutlet' { & $ref $eps[$i]['device'] 'device' } default { throw "dcim/power-ports: port $($o['id']) is connected to '$type', not a power feed or outlet" } }
+            if (-not $from) { throw "dcim/power-ports: port $($o['id']) has an endpoint without id" }
+            [ordered]@{ kind = 'dependency'; id = "power-port-$($o['id'])$(if ($eps.Count -gt 1) { "-$($i + 1)" })"; from = "import:${SourceId}:$from"; to = "import:${SourceId}:$to"; type = 'feeds-power'; port = $o['name'] }
+        }
+    }
+    foreach ($o in (& $list 'ipam/prefixes')) {
+        # NetBox 4.2 replaced prefix.site with a scope.
+        $site = if ($o['site']) { & $ref $o['site'] 'site' } elseif ($o['scope_type'] -eq 'dcim.site' -and $null -ne $o['scope_id']) { "site-$($o['scope_id'])" } else { $null }
+        [ordered]@{ kind = 'prefix'; id = "prefix-$($o['id'])"; name = $o['prefix']; site = $site; vlan = (Get-VsatProp $o 'vlan.vid'); status = (& $val $o['status']); role = (Get-VsatProp $o 'role.slug') }
+    }
+}
+
+# Redfish: the export is one object with the Managers, Systems and Chassis collections, members
+# expanded (GET /redfish/v1/<collection>?$expand=.($levels=2) on the BMC, so manager Ethernet
+# interfaces are included). Record IDs are manager-|system-|chassis-<last @odata.id segment>.
+$script:VsatRedfishCollections = [ordered]@{ Managers = 'manager'; Systems = 'system'; Chassis = 'chassis' }
+
+function Get-VsatRedfishRecordId {
+    # '/redfish/v1/Systems/1' -> 'system-1'; $null for anything that is not a member of the three collections.
+    param([string]$ODataId)
+    $seg = @($ODataId.TrimEnd('/').Split('/'))
+    if ($seg.Count -lt 2 -or -not $script:VsatRedfishCollections.Contains($seg[-2])) { return $null }
+    return "$($script:VsatRedfishCollections[$seg[-2]])-$($seg[-1])"
+}
+
+function ConvertFrom-VsatRedfishExport {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Json, [string]$SourceId = 'redfish')
+    $x = ConvertFrom-VsatImportNativeJson -Text $Json -Format 'redfish' -Keys @($script:VsatRedfishCollections.Keys)
+    $members = @{}
+    foreach ($c in @($script:VsatRedfishCollections.Keys)) {
+        if (-not $x.Contains($c)) { $members[$c] = @(); continue }
+        $col = $x[$c]
+        if ($col -isnot [System.Collections.IDictionary] -or -not $col.Contains('Members')) { throw "$c is not a Redfish collection (no Members)" }
+        $m = @(foreach ($i in $col['Members']) { $i })
+        if ($col.Contains('Members@odata.count') -and [string]$col['Members@odata.count'] -ne [string]$m.Count) { throw "$c holds $($m.Count) of $($col['Members@odata.count']) members; export the whole collection" }
+        foreach ($i in $m) {
+            if ($i -isnot [System.Collections.IDictionary] -or -not $i['@odata.id']) { throw "$c holds a member without @odata.id" }
+            if ($i.Count -lt 2) { throw "$c is not expanded (members are links only); export it with `$expand" }
+            if ((Get-VsatRedfishRecordId $i['@odata.id']) -notlike "$($script:VsatRedfishCollections[$c])-*") { throw "$c holds $($i['@odata.id']), which is not one of its members" }
+        }
+        $members[$c] = $m
+    }
+    $links = { param($o, [string]$Name) @(foreach ($l in @(Get-VsatProp $o "Links.$Name" @())) { if ($l -is [System.Collections.IDictionary] -and $l['@odata.id']) { Get-VsatRedfishRecordId $l['@odata.id'] } }) | Where-Object { $_ } }
+    $status = { param($o) [ordered]@{ health = (Get-VsatProp $o 'Status.Health'); state = (Get-VsatProp $o 'Status.State') } }
+    # manages edges, deduplicated: a manager lists what it manages, and each system or chassis lists its managers.
+    $edges = [ordered]@{}
+    foreach ($o in $members['Managers']) {
+        $id = Get-VsatRedfishRecordId $o['@odata.id']
+        foreach ($t in @(@(& $links $o 'ManagerForServers') + @(& $links $o 'ManagerForChassis'))) { $edges["$id>$t"] = @($id, $t) }
+        # Host name, MAC and IPv4 of the manager's own interfaces (FQDN is left out: redaction maps
+        # names, not domains).
+        $nics = @(foreach ($n in @(Get-VsatProp $o 'EthernetInterfaces.Members' @())) { if ($n -is [System.Collections.IDictionary] -and $n.Count -gt 1) { $n } })
+        $hostName = @($nics | ForEach-Object { [string]$_['HostName'] } | Where-Object { $_ })[0]
+        [ordered]@{
+            kind = 'bmc'; id = $id; name = $(if ($hostName) { $hostName } else { $o['Name'] }); managerType = $o['ManagerType']; model = $o['Model']
+            firmwareVersion = $o['FirmwareVersion']; uuid = $o['UUID']; serial = $o['SerialNumber']; status = (& $status $o)
+            network = @(foreach ($n in $nics) { [ordered]@{ macAddress = $n['MACAddress']; ipv4 = @(foreach ($a in @($n['IPv4Addresses'])) { if ($a -is [System.Collections.IDictionary] -and $a['Address']) { [string]$a['Address'] } }) } })
+        }
+    }
+    foreach ($o in $members['Systems']) {
+        $id = Get-VsatRedfishRecordId $o['@odata.id']
+        foreach ($m in (& $links $o 'ManagedBy')) { $edges["$m>$id"] = @($m, $id) }
+        [ordered]@{
+            kind = 'dcim-device'; id = $id; name = $(if ($o['HostName']) { $o['HostName'] } else { $o['Name'] }); redfishType = 'ComputerSystem'
+            manufacturer = $o['Manufacturer']; model = $o['Model']; serial = $o['SerialNumber']; uuid = $o['UUID']; biosVersion = $o['BiosVersion']; powerState = $o['PowerState']; status = (& $status $o)
+        }
+    }
+    foreach ($o in $members['Chassis']) {
+        $id = Get-VsatRedfishRecordId $o['@odata.id']
+        foreach ($m in (& $links $o 'ManagedBy')) { $edges["$m>$id"] = @($m, $id) }
+        [ordered]@{ kind = 'dcim-device'; id = $id; name = $o['Name']; redfishType = 'Chassis'; chassisType = $o['ChassisType']; manufacturer = $o['Manufacturer']; model = $o['Model']; serial = $o['SerialNumber']; status = (& $status $o) }
+    }
+    # Evidence keeps the 2.x relationship name: manages, BMC -> system (the twin reads it as managed-by).
+    foreach ($e in $edges.Values) { [ordered]@{ kind = 'dependency'; id = "manages-$($e[0])-$($e[1])"; from = "import:${SourceId}:$($e[0])"; to = "import:${SourceId}:$($e[1])"; type = 'manages' } }
+}
+
 function Test-VsatImportRecordValue {
     # Returns the first problem in a record value (secret-named field with a value, field too
     # long), or $null. Walks nested objects and arrays.
-    param($Value, [string]$Name)
+    # -SecretsOnly: native exports are checked whole before unmapped fields (comments) are dropped.
+    param($Value, [string]$Name, [switch]$SecretsOnly)
     if ($null -eq $Value) { return $null }
     if ($Value -is [string]) {
-        if ($Value.Length -gt $script:VsatImportLimits.maxField) { return "field '$Name' is longer than $($script:VsatImportLimits.maxField) characters" }
+        if (-not $SecretsOnly -and $Value.Length -gt $script:VsatImportLimits.maxField) { return "field '$Name' is longer than $($script:VsatImportLimits.maxField) characters" }
         if ($Value -and $Name -match $script:VsatImportSecretField) { return "field '$Name' holds a value (secrets are never imported)" }
         return $null
     }
     if ($Value -is [System.Collections.IDictionary]) {
-        foreach ($k in $Value.Keys) { $p = Test-VsatImportRecordValue -Value $Value[$k] -Name ([string]$k); if ($p) { return $p } }
+        foreach ($k in $Value.Keys) { $p = Test-VsatImportRecordValue -Value $Value[$k] -Name ([string]$k) -SecretsOnly:$SecretsOnly; if ($p) { return $p } }
         return $null
     }
     if ($Value -is [System.Collections.IEnumerable]) {
-        foreach ($i in $Value) { $p = Test-VsatImportRecordValue -Value $i -Name $Name; if ($p) { return $p } }
+        foreach ($i in $Value) { $p = Test-VsatImportRecordValue -Value $i -Name $Name -SecretsOnly:$SecretsOnly; if ($p) { return $p } }
         return $null
     }
     if ($Name -match $script:VsatImportSecretField) { return "field '$Name' holds a value (secrets are never imported)" }
@@ -3140,15 +3294,17 @@ function Read-VsatImportSource {
         $text = [IO.File]::ReadAllText($full)
         # The matched text is never echoed: it may be the secret itself.
         foreach ($s in $script:VsatImportSecretText) { if ($s.rx.IsMatch($text)) { throw "the file holds $($s.name) (secrets are never imported)" } }
-        $records = @(& $reader $text)
+        $records = @(& $reader $text $Source)
         $text = $null
         if ($records.Count -gt $script:VsatImportLimits.maxRows) { throw "more than $($script:VsatImportLimits.maxRows) rows" }
         $relTypes = @((Get-VsatImportSchema)['$defs'].record.properties.type.enum)
         $ids = @{}
         $secretKey = @{}
         $n = 0
+        $native = $Source.format -in $script:VsatImportNativeFormats
         foreach ($r in $records) {
             $n++
+            $kind = if ($native) { [string]$r['kind'] } else { $Source.kind }
             $id = [string]$r['id']
             if (-not $id.Trim()) { throw "record $n has no id" }
             if ($ids.ContainsKey($id)) { throw "record id '$id' appears twice" }
@@ -3164,7 +3320,7 @@ function Read-VsatImportSource {
                 elseif ($null -ne $v) { $problem = Test-VsatImportRecordValue -Value $v -Name ([string]$k); if ($problem) { throw "record ${n}: $problem" } }
             }
             if ($r['validUntil']) { try { $null = ConvertTo-VsatImportUtc $r['validUntil'] } catch { throw "record ${n}: validUntil $($_.Exception.Message)" } }
-            if ($Source.kind -eq 'redundancy-group') {
+            if ($kind -eq 'redundancy-group') {
                 # Read by Get-VsatImpact (Task 9a) and the twin: facts.import.value.mode 'all'|'any' and
                 # .members, an array of component IDs (a CSV cell lists them separated by ';').
                 $r['mode'] = ([string]$r['mode']).Trim().ToLowerInvariant()
@@ -3173,9 +3329,9 @@ function Read-VsatImportSource {
                 $r['members'] = @(@($r['members']) | Where-Object { $_ -is [string] -and $_ })
                 if (-not $r['members'].Count) { throw "record ${n}: a redundancy-group needs members" }
             }
-            if ($Source.kind -in $script:VsatImportEdgeKinds) {
-                if (-not $r['from'] -or -not $r['to']) { throw "record ${n}: a $($Source.kind) needs from and to" }
-                if ($Source.kind -eq 'dependency' -and $r['type'] -and [string]$r['type'] -notin $relTypes) { throw "record ${n}: unknown dependency type '$($r['type'])'" }
+            if ($kind -in $script:VsatImportEdgeKinds) {
+                if (-not $r['from'] -or -not $r['to']) { throw "record ${n}: a $kind needs from and to" }
+                if ($kind -eq 'dependency' -and $r['type'] -and [string]$r['type'] -notin $relTypes) { throw "record ${n}: unknown dependency type '$($r['type'])'" }
             }
         }
         return @{ records = $records }
@@ -3189,15 +3345,17 @@ function Add-VsatImportRecords {
     param([Parameter(Mandatory)]$Evidence, [Parameter(Mandatory)]$Source, [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Records)
     $ns = "import:$($Source.id)"
     $now = Get-VsatUtcNow
+    $native = $Source.format -in $script:VsatImportNativeFormats
     foreach ($r in $Records) {
+        $kind = if ($native) { [string]$r['kind'] } else { $Source.kind }
         $prov = [ordered]@{
             sourceId = $Source.id; recordId = [string]$r['id']; collectedUtc = $Source.collectedUtc
             validUntil = $(if ($r['validUntil']) { ConvertTo-VsatImportUtc $r['validUntil'] } else { $null })
-            confidence = $(if ($Source.kind -eq 'attestation') { 'declared' } else { 'imported' })
+            confidence = $(if ($kind -eq 'attestation') { 'declared' } else { 'imported' })
             owner = $(if ($r['owner']) { [string]$r['owner'] } else { $Source.owner }); approvedBy = $Source.approvedBy
         }
-        if ($Source.kind -in $script:VsatImportEdgeKinds) {
-            $type = if ($Source.kind -eq 'observed-flow') { 'observed-flow' } elseif ($r['type']) { [string]$r['type'] } else { 'depends' }
+        if ($kind -in $script:VsatImportEdgeKinds) {
+            $type = if ($kind -eq 'observed-flow') { 'observed-flow' } elseif ($r['type']) { [string]$r['type'] } else { 'depends' }
             $props = [ordered]@{}
             foreach ($k in $prov.Keys) { $props[$k] = $prov[$k] }
             $props.record = $r
@@ -3210,7 +3368,7 @@ function Add-VsatImportRecords {
         # 100 000 records (tests/Import.Tests.ps1 checks the keys match).
         $id = "${ns}:$($r['id'])"
         $a = [ordered]@{
-            id = $id; type = $Source.kind; name = $(if ($r['name']) { [string]$r['name'] } else { $id }); endpoint = $ns
+            id = $id; type = $kind; name = $(if ($r['name']) { [string]$r['name'] } else { $id }); endpoint = $ns
             version = ''; build = ''; site = [string]$r['site']; zone = $null; tags = @()
             criticality = $null; criticalitySource = $null; observedUtc = $now
             props = [ordered]@{}; facts = [ordered]@{ import = [ordered]@{ status = 'ok'; value = $r } }; provenance = $prov
@@ -3244,6 +3402,43 @@ function Import-VsatFacilityEvidence {
         $sources.Add($s)
     }
     $Evidence.import = [ordered]@{ format = $manifest.format; sources = $sources.ToArray(); reconcile = @($manifest.reconcile) }
+    $Evidence.importCandidates = @(Get-VsatImportCandidates -Evidence $Evidence)
+}
+
+function Get-VsatImportCandidates {
+    # Imported records from different sources with the same serial number or UUID may be one thing.
+    # They are listed for the operator to approve in import.json reconcile, never merged (R36), and
+    # never matched on IP address or name. A value shared by more than 8 records (a placeholder such
+    # as 'Not Specified') is no identity and is skipped.
+    param([Parameter(Mandatory)]$Evidence)
+    $approved = @{}
+    foreach ($r in @(Get-VsatProp $Evidence 'import.reconcile' @())) { $approved["$($r.a)|$($r.b)"] = $true; $approved["$($r.b)|$($r.a)"] = $true }
+    $groups = [ordered]@{}
+    foreach ($a in $Evidence.assets) {
+        if (-not ([string]$a.id).StartsWith('import:') -or -not $a.Contains('provenance')) { continue }
+        $v = Get-VsatProp $a 'facts.import.value' $null
+        if ($v -isnot [System.Collections.IDictionary]) { continue }
+        foreach ($b in @(@{ basis = 'uuid'; value = $v['uuid'] }, @{ basis = 'serial'; value = $(if ($v['serial']) { $v['serial'] } else { $v['serialNumber'] }) })) {
+            $norm = ([string]$b.value).Trim().ToUpperInvariant()
+            $bare = $norm -replace '[^A-Z0-9]', ''
+            if ($bare.Length -lt 4 -or $bare -match '^(.)\1*$' -or $bare -in @('NOTSPECIFIED', 'TOBEFILLEDBYOEM', 'DEFAULTSTRING', 'UNKNOWN', 'NONE', 'NOTAVAILABLE', '0123456789')) { continue }
+            $k = "$($b.basis)|$norm"
+            if (-not $groups.Contains($k)) { $groups[$k] = [System.Collections.Generic.List[object]]::new() }
+            $groups[$k].Add(@{ id = [string]$a.id; source = [string]$a.provenance.sourceId; basis = $b.basis })
+        }
+    }
+    $seen = @{}
+    foreach ($k in @($groups.Keys | Sort-Object)) {
+        $g = @($groups[$k] | Sort-Object { $_.id })
+        if ($g.Count -lt 2 -or $g.Count -gt 8) { continue }
+        for ($i = 0; $i -lt $g.Count; $i++) {
+            for ($j = $i + 1; $j -lt $g.Count; $j++) {
+                if ($g[$i].source -eq $g[$j].source -or $seen.ContainsKey("$($g[$i].id)|$($g[$j].id)")) { continue }
+                $seen["$($g[$i].id)|$($g[$j].id)"] = $true
+                [ordered]@{ a = $g[$i].id; b = $g[$j].id; basis = $g[$i].basis; status = $(if ($approved.ContainsKey("$($g[$i].id)|$($g[$j].id)")) { 'approved' } else { 'proposed' }) }
+            }
+        }
+    }
 }
 
 function Get-VsatImportCoverage {
@@ -18849,9 +19044,66 @@ $script:VsatEmbedded = [ordered]@{
   "$defs": { "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" } }
 }
 '@
+    'data/import-schemas/netbox.json' = @'
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "netbox.json",
+  "title": "NetBox export for -ImportEvidence (source format netbox)",
+  "description": "One JSON object keyed by NetBox API list path. Each value is the list response saved as NetBox returns it, with every object on one page (GET /api/<path>/?limit=0). A list with next set, or with fewer results than count, rejects the file. Any other key rejects the file. Only the mapped fields below are kept; URLs, comments, custom fields and other free text are dropped, but the whole file is checked for secrets first.",
+  "type": "object",
+  "additionalProperties": false,
+  "minProperties": 1,
+  "properties": {
+    "dcim/sites": { "$ref": "#/$defs/list", "x-vsat-map": "kind site, id site-<id>: name, status" },
+    "dcim/racks": { "$ref": "#/$defs/list", "x-vsat-map": "kind rack, id rack-<id>: name, site (site-<id>), status, serial, uHeight" },
+    "dcim/devices": { "$ref": "#/$defs/list", "x-vsat-map": "kind = role slug when it is switch, firewall, ups, pdu, generator, hvac or bms, else dcim-device; id device-<id>: name, site, rack (rack-<id>), position, status, role, manufacturer, model, platform, serial, primaryIp. role or device_role (NetBox 3)" },
+    "dcim/power-feeds": { "$ref": "#/$defs/list", "x-vsat-map": "kind power-feed, id power-feed-<id>: name, powerPanel (power-panel-<id>), rack, status, feedType, supply, phase, voltage, amperage" },
+    "dcim/power-ports": { "$ref": "#/$defs/list", "x-vsat-map": "a connected port becomes a feeds-power relationship, id power-port-<id>, from the power feed (or the device owning the power outlet) to the port's device; unconnected ports add nothing" },
+    "ipam/prefixes": { "$ref": "#/$defs/list", "x-vsat-map": "kind prefix, id prefix-<id>: name (the prefix), site (site or a dcim.site scope), vlan (vid), status, role" }
+  },
+  "$defs": {
+    "list": {
+      "type": "object",
+      "required": ["results"],
+      "properties": {
+        "count": { "type": "integer" },
+        "next": { "type": "null" },
+        "results": { "type": "array", "items": { "type": "object", "required": ["id"] } }
+      }
+    }
+  }
+}
+'@
     'data/import-schemas/README.json' = @'
 {
   "note": "VSAT v3 data contracts (JSON Schema) live in this folder: import, scenario, plan and evidence manifest formats."
+}
+'@
+    'data/import-schemas/redfish.json' = @'
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "redfish.json",
+  "title": "DMTF Redfish export for -ImportEvidence (source format redfish)",
+  "description": "One JSON object holding the Managers, Systems and Chassis collections of one Redfish service, members expanded (GET /redfish/v1/<collection>?$expand=.($levels=2)), so manager Ethernet interfaces are included. A member that is only a link, or fewer members than Members@odata.count, rejects the file. Any other key rejects the file. Record IDs are manager-, system- or chassis- plus the last @odata.id segment. Only the mapped fields below are kept (Oem sections and FQDNs are dropped), but the whole file is checked for secrets first.",
+  "type": "object",
+  "additionalProperties": false,
+  "minProperties": 1,
+  "properties": {
+    "Managers": { "$ref": "#/$defs/collection", "x-vsat-map": "kind bmc: name (first interface HostName, else Name), managerType, model, firmwareVersion, uuid, serial, status {health, state}, network [{macAddress, ipv4[]}]" },
+    "Systems": { "$ref": "#/$defs/collection", "x-vsat-map": "kind dcim-device, redfishType ComputerSystem: name (HostName, else Name), manufacturer, model, serial, uuid, biosVersion, powerState, status" },
+    "Chassis": { "$ref": "#/$defs/collection", "x-vsat-map": "kind dcim-device, redfishType Chassis: name, chassisType, manufacturer, model, serial, status" }
+  },
+  "x-vsat-edges": "Manager Links.ManagerForServers and ManagerForChassis, and System or Chassis Links.ManagedBy, become one manages relationship each, manager -> system or chassis (evidence keeps the 2.x name manages; the twin reads it as managed-by).",
+  "$defs": {
+    "collection": {
+      "type": "object",
+      "required": ["Members"],
+      "properties": {
+        "Members@odata.count": { "type": "integer" },
+        "Members": { "type": "array", "items": { "type": "object", "required": ["@odata.id"], "minProperties": 2 } }
+      }
+    }
+  }
 }
 '@
     'data/import-schemas/vsat-import-1.json' = @'
@@ -18859,7 +19111,7 @@ $script:VsatEmbedded = [ordered]@{
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "vsat-import-1.json",
   "title": "VSAT import manifest (vsat-import/1)",
-  "description": "import.json in the -ImportEvidence folder. Each source names one file holding records of one kind. CSV files have a header row; JSON files hold an array of record objects. Every record needs an id that is unique in its file. Files are read offline; a file that breaks a limit or holds a secret is rejected whole.",
+  "description": "import.json in the -ImportEvidence folder. Each csv or json source names one file holding records of one kind. A netbox or redfish source is a native export (see netbox.json, redfish.json in this folder) whose records carry their own kinds; its kind is required but not used. CSV files have a header row; JSON files hold an array of record objects. Every record needs an id that is unique in its file. Files are read offline; a file that breaks a limit or holds a secret is rejected whole.",
   "type": "object",
   "required": ["format", "sources"],
   "additionalProperties": false,
@@ -18902,7 +19154,7 @@ $script:VsatEmbedded = [ordered]@{
   },
   "$defs": {
     "kind": {
-      "enum": ["site", "zone", "conduit", "rack", "switch", "firewall", "firewall-rule", "route", "bmc", "identity-group", "identity-member", "backup-vault", "backup-job", "ups", "pdu", "generator", "hvac", "bms", "dcim-device", "service", "dependency", "redundancy-group", "attestation", "passive-asset", "observed-flow"]
+      "enum": ["site", "zone", "conduit", "rack", "switch", "firewall", "firewall-rule", "route", "bmc", "identity-group", "identity-member", "backup-vault", "backup-job", "ups", "pdu", "generator", "hvac", "bms", "dcim-device", "service", "dependency", "redundancy-group", "attestation", "passive-asset", "observed-flow", "power-feed", "prefix"]
     },
     "record": {
       "type": "object",

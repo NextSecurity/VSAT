@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "redfish.json",
+  "title": "DMTF Redfish export for -ImportEvidence (source format redfish)",
+  "description": "One JSON object holding the Managers, Systems and Chassis collections of one Redfish service, members expanded (GET /redfish/v1/<collection>?$expand=.($levels=2)), so manager Ethernet interfaces are included. A member that is only a link, or fewer members than Members@odata.count, rejects the file. Any other key rejects the file. Record IDs are manager-, system- or chassis- plus the last @odata.id segment. Only the mapped fields below are kept (Oem sections and FQDNs are dropped), but the whole file is checked for secrets first.",
+  "type": "object",
+  "additionalProperties": false,
+  "minProperties": 1,
+  "properties": {
+    "Managers": { "$ref": "#/$defs/collection", "x-vsat-map": "kind bmc: name (first interface HostName, else Name), managerType, model, firmwareVersion, uuid, serial, status {health, state}, network [{macAddress, ipv4[]}]" },
+    "Systems": { "$ref": "#/$defs/collection", "x-vsat-map": "kind dcim-device, redfishType ComputerSystem: name (HostName, else Name), manufacturer, model, serial, uuid, biosVersion, powerState, status" },
+    "Chassis": { "$ref": "#/$defs/collection", "x-vsat-map": "kind dcim-device, redfishType Chassis: name, chassisType, manufacturer, model, serial, status" }
+  },
+  "x-vsat-edges": "Manager Links.ManagerForServers and ManagerForChassis, and System or Chassis Links.ManagedBy, become one manages relationship each, manager -> system or chassis (evidence keeps the 2.x name manages; the twin reads it as managed-by).",
+  "$defs": {
+    "collection": {
+      "type": "object",
+      "required": ["Members"],
+      "properties": {
+        "Members@odata.count": { "type": "integer" },
+        "Members": { "type": "array", "items": { "type": "object", "required": ["@odata.id"], "minProperties": 2 } }
+      }
+    }
+  }
+}

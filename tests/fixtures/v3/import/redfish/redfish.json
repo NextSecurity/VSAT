@@ -1,0 +1,41 @@
+{
+  "Managers": {
+    "@odata.id": "/redfish/v1/Managers",
+    "Members@odata.count": 1,
+    "Members": [
+      {
+        "@odata.id": "/redfish/v1/Managers/BMC", "@odata.type": "#Manager.v1_19_0.Manager", "Id": "BMC", "Name": "Manager",
+        "ManagerType": "BMC", "Model": "iDRAC 9", "FirmwareVersion": "7.10.30.00", "UUID": "3f1e2d4c-aaaa-4bbb-8ccc-0123456789ab",
+        "Status": { "Health": "OK", "State": "Enabled" },
+        "EthernetInterfaces": { "@odata.id": "/redfish/v1/Managers/BMC/EthernetInterfaces", "Members": [
+          { "@odata.id": "/redfish/v1/Managers/BMC/EthernetInterfaces/NIC.1", "Id": "NIC.1", "HostName": "bmc-canary-7781", "FQDN": "bmc-canary-7781.dc.canary.example", "MACAddress": "AA:BB:CC:00:11:22", "IPv4Addresses": [ { "Address": "10.30.9.21", "SubnetMask": "255.255.255.0", "AddressOrigin": "Static" } ] }
+        ] },
+        "Links": { "ManagerForServers": [ { "@odata.id": "/redfish/v1/Systems/System.Embedded.1" } ], "ManagerForChassis": [ { "@odata.id": "/redfish/v1/Chassis/System.Embedded.1" } ] }
+      }
+    ]
+  },
+  "Systems": {
+    "@odata.id": "/redfish/v1/Systems",
+    "Members@odata.count": 1,
+    "Members": [
+      {
+        "@odata.id": "/redfish/v1/Systems/System.Embedded.1", "@odata.type": "#ComputerSystem.v1_20_0.ComputerSystem", "Id": "System.Embedded.1", "Name": "System",
+        "HostName": "esx-canary-5530", "Manufacturer": "Acme", "Model": "R760", "SerialNumber": "SN-NBCANARY-3391", "UUID": "4c4c4544-0042-3510-8051-b4c04f4a3533",
+        "BiosVersion": "2.3.5", "PowerState": "On", "Status": { "Health": "OK", "State": "Enabled" },
+        "Links": { "ManagedBy": [ { "@odata.id": "/redfish/v1/Managers/BMC" } ], "Chassis": [ { "@odata.id": "/redfish/v1/Chassis/System.Embedded.1" } ] }
+      }
+    ]
+  },
+  "Chassis": {
+    "@odata.id": "/redfish/v1/Chassis",
+    "Members@odata.count": 1,
+    "Members": [
+      {
+        "@odata.id": "/redfish/v1/Chassis/System.Embedded.1", "@odata.type": "#Chassis.v1_25_0.Chassis", "Id": "System.Embedded.1", "Name": "Computer System Chassis",
+        "ChassisType": "RackMount", "Manufacturer": "Acme", "Model": "R760", "SerialNumber": "CH-CANARY-2206",
+        "Status": { "Health": "OK", "State": "Enabled" },
+        "Links": { "ManagedBy": [ { "@odata.id": "/redfish/v1/Managers/BMC" } ] }
+      }
+    ]
+  }
+}
