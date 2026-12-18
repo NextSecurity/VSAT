@@ -1,0 +1,19 @@
+{
+  "why": "Port 22 is listening, but no running SSH service is recorded: no SSH technique from a port alone.",
+  "graph": {
+    "nodes": { "ep-kvm01:vm/1": "kvm-vm", "ep-kvm01:host": "kvm-host", "ep-vc01:vm-1": "vm", "ep-vc01:host-1": "host", "ep-vc01:host-2": "host" },
+    "assets": {
+      "ep-kvm01:host": { "id": "ep-kvm01:host", "type": "kvm-host", "facts": { "listening": { "status": "ok", "value": [ { "address": "0.0.0.0", "port": 22 } ] } } },
+      "ep-vc01:host-1": { "id": "ep-vc01:host-1", "type": "host", "facts": { "services": { "status": "ok", "value": [ { "key": "TSM-SSH", "running": false }, { "key": "TSM", "running": true } ] } } },
+      "ep-vc01:host-2": { "id": "ep-vc01:host-2", "type": "host", "facts": { "services": { "status": "denied", "value": null } } }
+    },
+    "scope": {},
+    "entries": []
+  },
+  "edges": [
+    { "kind": "mgmt-reach", "source": "ep-kvm01:vm/1", "target": "ep-kvm01:host", "ports": [ 22 ] },
+    { "kind": "mgmt-reach", "source": "ep-vc01:vm-1", "target": "ep-vc01:host-1", "ports": [ 22 ] },
+    { "kind": "mgmt-reach", "source": "ep-vc01:vm-1", "target": "ep-vc01:host-2", "ports": [ 22, 443 ] }
+  ],
+  "forbidden": [ "T1021.004" ]
+}

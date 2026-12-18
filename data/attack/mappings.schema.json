@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/NextSecurity/VSAT/data/attack/mappings.schema.json",
+  "title": "VSAT ATT&CK mapping records (vsat-attack-mappings/1)",
+  "type": "object",
+  "required": ["format", "unmapped", "mappings"],
+  "properties": {
+    "format": { "const": "vsat-attack-mappings/1" },
+    "notes": { "type": "string" },
+    "unmapped": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["edgeKind", "rationale"],
+        "properties": { "edgeKind": { "type": "string" }, "rationale": { "type": "string", "minLength": 1 } },
+        "additionalProperties": false
+      }
+    },
+    "mappings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "group", "subject", "technique", "domain", "mappingType", "factRefs", "status", "rationale", "version", "fixture"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^MAP-[A-Z0-9-]+$" },
+          "group": { "type": "string", "minLength": 1 },
+          "subject": {
+            "type": "object",
+            "properties": { "edgeKind": { "type": "string" }, "ruleId": { "type": "string" } },
+            "minProperties": 1,
+            "maxProperties": 1,
+            "additionalProperties": false
+          },
+          "technique": { "type": "string" },
+          "domain": { "enum": ["enterprise-attack", "ics-attack"] },
+          "mappingType": { "enum": ["exposure", "mitigation", "telemetry", "impact"] },
+          "when": {
+            "type": "object",
+            "properties": {
+              "sourcePrefix": { "type": ["string", "array"] },
+              "sourceType": { "type": ["string", "array"] },
+              "targetType": { "type": ["string", "array"] },
+              "port": { "type": "integer" },
+              "targetFact": {
+                "type": "object",
+                "required": ["name", "path", "equals"],
+                "properties": { "name": { "type": "string" }, "key": { "type": ["string", "array"] }, "path": { "type": "string" }, "equals": {} },
+                "additionalProperties": false
+              },
+              "otContext": { "const": true },
+              "sourceEntry": { "const": true }
+            },
+            "additionalProperties": false
+          },
+          "factRefs": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+          "status": { "enum": ["proposed", "reviewed", "verified"] },
+          "reviewer": { "type": "string" },
+          "reviewedUtc": { "type": "string" },
+          "sourceRef": { "type": "string" },
+          "rationale": { "type": "string", "minLength": 1 },
+          "version": { "type": "integer", "minimum": 1 },
+          "fixture": { "type": "string", "minLength": 1 }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

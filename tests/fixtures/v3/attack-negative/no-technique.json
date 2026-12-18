@@ -1,0 +1,14 @@
+{
+  "why": "Correlations and unknown edge kinds assert no technique at all.",
+  "graph": {
+    "nodes": { "ep-hv01:vm/1": "hyperv-vm", "ep-vc01:vc": "vcenter" },
+    "assets": {},
+    "scope": {},
+    "entries": []
+  },
+  "edges": [
+    { "kind": "embodies", "source": "ep-hv01:vm/1", "target": "ep-vc01:vc" },
+    { "kind": "no-such-kind", "source": "ep-hv01:vm/1", "target": "ep-vc01:vc" }
+  ],
+  "forbidden": "all"
+}

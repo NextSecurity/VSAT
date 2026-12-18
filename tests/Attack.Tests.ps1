@@ -1,21 +1,27 @@
 BeforeAll {
     . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
     $script:Cat = ConvertFrom-VsatJson (Get-VsatEmbeddedText 'data/attack/attack-catalog.json')
-    $script:EdgeMap = ConvertFrom-VsatJson (Get-VsatEmbeddedText 'data/attack/edge-techniques.json')
+    $script:EdgeMap = ConvertFrom-VsatJson (Get-VsatEmbeddedText 'data/attack/mappings.json')
     # A technique ID is usable only when it exists in the pinned catalog and is neither revoked nor deprecated.
     function Test-AttackUsable([string]$Id) {
         if (-not $script:Cat.techniques.Contains($Id)) { return $false }
         $t = $script:Cat.techniques[$Id]
         return (-not $t.revoked -and -not $t.deprecated)
     }
-    # The verified gate (same as the framework crosswalk): reviewer, review date and source reference.
+    # The review gate (same as the framework crosswalk): reviewed needs reviewer and review date,
+    # verified also needs a source reference.
     function Test-AttackStatusGate($Block, [string]$Because) {
-        $Block.status | Should -BeIn @('proposed', 'verified') -Because $Because
-        if ($Block.status -eq 'verified') {
-            [string]$Block.reviewer | Should -Not -BeNullOrEmpty -Because "$Because (verified needs a reviewer)"
-            [string]$Block.reviewedUtc | Should -Match '^\d{4}-\d{2}-\d{2}' -Because "$Because (verified needs a review date)"
-            [string]$Block.sourceRef | Should -Not -BeNullOrEmpty -Because "$Because (verified needs a source reference)"
+        $Block.status | Should -BeIn @('proposed', 'reviewed', 'verified') -Because $Because
+        if ($Block.status -in @('reviewed', 'verified')) {
+            [string]$Block.reviewer | Should -Not -BeNullOrEmpty -Because "$Because ($($Block.status) needs a reviewer)"
+            [string]$Block.reviewedUtc | Should -Match '^\d{4}-\d{2}-\d{2}' -Because "$Because ($($Block.status) needs a review date)"
         }
+        if ($Block.status -eq 'verified') { [string]$Block.sourceRef | Should -Not -BeNullOrEmpty -Because "$Because (verified needs a source reference)" }
+    }
+    # A graph for the mapping hook from a fixture: node types, the assets the hook reads, scope and entries.
+    function New-AttackFixtureGraph($Fx) {
+        $nodes = @{}; foreach ($k in $Fx.nodes.Keys) { $nodes[$k] = @{ id = $k; type = [string]$Fx.nodes[$k] } }
+        return [ordered]@{ nodes = $nodes; assets = $Fx.assets; scope = $Fx.scope; entries = @($Fx.entries) }
     }
 }
 
@@ -201,21 +207,144 @@ Describe 'ATT&CK mapping integrity (no hallucinated IDs)' {
     It 'rule attack mappings pass the proposed/verified gate' {
         foreach ($r in (Get-VsatRulePack).rules | Where-Object { $_.Contains('attack') }) { Test-AttackStatusGate $r.attack $r.id }
     }
-    It 'every edge mapping technique exists in the catalog and is usable' {
-        foreach ($m in $script:EdgeMap.mappings) { if ($m.technique) { Test-AttackUsable $m.technique | Should -BeTrue -Because $m.technique } }
+    It 'every mapping record technique is usable and its domain is the catalog domain' {
+        foreach ($m in (Get-VsatAttackMappings)) {
+            Test-AttackUsable $m.technique | Should -BeTrue -Because "$($m.id) -> $($m.technique)"
+            # The domain comes from the catalog, never from the ID (ICS 20.1 has T1-numbered techniques).
+            $m.domain | Should -Be $script:Cat.techniques[$m.technique].domain -Because $m.id
+        }
     }
-    It 'edge mappings pass the proposed/verified gate' {
-        foreach ($m in $script:EdgeMap.mappings) { if ($m.technique) { Test-AttackStatusGate $m "$($m.kind) -> $($m.technique)" } }
+    It 'mapping records pass the proposed/reviewed/verified gate' {
+        foreach ($m in (Get-VsatAttackMappings)) { Test-AttackStatusGate $m $m.id }
     }
-    It 'every graph edge kind has a mapping (embodies maps to no technique)' {
-        $kinds = @($script:EdgeMap.mappings | ForEach-Object { $_.kind })
+    It 'every graph edge kind has a mapping record or an unmapped reason (embodies maps to no technique)' {
+        $kinds = @($script:EdgeMap.mappings | ForEach-Object { $_.subject.edgeKind }) + @($script:EdgeMap.unmapped | ForEach-Object { $_.edgeKind })
         foreach ($k in 'admin-of', 'controls', 'embodies', 'network-allow', 'mgmt-reach', 'credential-exposure', 'member-of') { $kinds | Should -Contain $k }
-        @($script:EdgeMap.mappings | Where-Object { $_.kind -eq 'embodies' -and $_.technique }) | Should -BeNullOrEmpty
+        @($script:EdgeMap.mappings | Where-Object { $_.subject.edgeKind -eq 'embodies' }) | Should -BeNullOrEmpty
+        foreach ($u in $script:EdgeMap.unmapped) { [string]$u.rationale | Should -Not -BeNullOrEmpty }
     }
-    It 'the verified gate rejects a verified mapping without reviewer, date and source' {
+    It 'the review gate rejects reviewed or verified mappings without reviewer, date and source' {
         { Test-AttackStatusGate ([ordered]@{ status = 'verified' }) 'synthetic' } | Should -Throw
+        { Test-AttackStatusGate ([ordered]@{ status = 'reviewed' }) 'synthetic' } | Should -Throw
         { Test-AttackStatusGate ([ordered]@{ status = 'guessed' }) 'synthetic' } | Should -Throw
+        { Test-AttackStatusGate ([ordered]@{ status = 'reviewed'; reviewer = 'a'; reviewedUtc = '2026-09-24' }) 'synthetic' } | Should -Not -Throw
         { Test-AttackStatusGate ([ordered]@{ status = 'verified'; reviewer = 'a'; reviewedUtc = '2026-09-24'; sourceRef = 'https://attack.mitre.org/' }) 'synthetic' } | Should -Not -Throw
+    }
+}
+
+Describe 'ATT&CK mapping records' {
+    BeforeAll {
+        $script:Pos = ConvertFrom-VsatJson ([IO.File]::ReadAllText((Join-Path $script:RepoRoot 'tests/fixtures/v3/attack-positive.json')))
+        $script:PosG = New-AttackFixtureGraph $script:Pos.graph
+        $script:Schema = ConvertFrom-VsatJson (Get-VsatEmbeddedText 'data/attack/mappings.schema.json')
+    }
+    It 'validates mappings.json against mappings.schema.json' {
+        # Hand-rolled check of the schema's required keys, enums and allowed keys (no schema module).
+        $doc = $script:EdgeMap
+        $doc.format | Should -Be $script:Schema.properties.format.const
+        foreach ($k in $script:Schema.required) { $doc.Contains($k) | Should -BeTrue -Because $k }
+        $item = $script:Schema.properties.mappings.items
+        $whenKeys = @($item.properties.when.properties.Keys)
+        $ids = @{}
+        foreach ($m in $doc.mappings) {
+            foreach ($k in $item.required) { $m.Contains($k) | Should -BeTrue -Because "$($m.id) needs $k" }
+            foreach ($k in $m.Keys) { $item.properties.Contains($k) | Should -BeTrue -Because "$($m.id): unknown key $k" }
+            $m.id | Should -Match $item.properties.id.pattern
+            $ids.ContainsKey($m.id) | Should -BeFalse -Because "$($m.id) is unique"; $ids[$m.id] = $true
+            @($m.subject.Keys) | Should -Be @('edgeKind') -Because "$($m.id): mappings.json holds edge subjects; rule subjects are derived"
+            $m.domain | Should -BeIn $item.properties.domain.enum
+            $m.mappingType | Should -BeIn $item.properties.mappingType.enum
+            $m.status | Should -BeIn $item.properties.status.enum
+            ($m.version -is [int] -or $m.version -is [long]) -and $m.version -ge 1 | Should -BeTrue -Because "$($m.id) version"
+            @($m.factRefs).Count | Should -BeGreaterThan 0
+            if ($m.Contains('when')) {
+                foreach ($k in $m.when.Keys) { $k | Should -BeIn $whenKeys -Because "$($m.id) when.$k" }
+                if ($m.when.Contains('targetFact')) { foreach ($k in $item.properties.when.properties.targetFact.required) { $m.when.targetFact.Contains($k) | Should -BeTrue } }
+            }
+        }
+    }
+    It 'every record has rationale, status and fixture, and reviewed or verified ones have reviewer, date and source' {
+        foreach ($m in (Get-VsatAttackMappings)) {
+            [string]$m.rationale | Should -Not -BeNullOrEmpty -Because $m.id
+            [string]$m.fixture | Should -Not -BeNullOrEmpty -Because $m.id
+            $m.rationale | Should -Not -Match '\bdetects?\b' -Because "$($m.id): a mapping is a proposal, never a detection claim"
+            Test-AttackStatusGate $m $m.id
+            $path, $case = ([string]$m.fixture) -split '#', 2
+            Join-Path $script:RepoRoot $path | Should -Exist -Because "$($m.id) fixture"
+            if ($case) { $script:Pos.cases.Contains($case) | Should -BeTrue -Because "$($m.id) fixture case $case" }
+        }
+        @(Get-VsatAttackMappings | Where-Object { $_.status -ne 'proposed' }) | Should -BeNullOrEmpty -Because 'every mapping ships proposed until the owner reviews it'
+    }
+    It 'derives one mitigation record per technique a rule lists' {
+        $rules = @((Get-VsatRulePack).rules | Where-Object { $_.Contains('attack') })
+        $want = 0; foreach ($r in $rules) { $want += @($r.attack.mitigates).Count }
+        $derived = @(Get-VsatAttackMappings | Where-Object { $_.subject.Contains('ruleId') })
+        $derived.Count | Should -Be $want
+        @($derived | Where-Object { $_.mappingType -ne 'mitigation' }) | Should -BeNullOrEmpty
+        $ssh = @($derived | Where-Object { $_.subject.ruleId -eq 'ESXI-SVC-SSH' -and $_.technique -eq 'T1021.004' })[0]
+        $ssh.mitigation | Should -Be 'M1042'
+    }
+    It 'every positive fixture case yields exactly its records, and every record is hit by its own case' {
+        $hit = @{}
+        foreach ($c in $script:Pos.cases.Keys) {
+            $got = @(Get-VsatAttackMappingsForEdge -Edge $script:Pos.cases[$c].edge -Graph $script:PosG | ForEach-Object { $_.id })
+            ($got -join ',') | Should -Be (@($script:Pos.cases[$c].expect) -join ',') -Because $c
+            foreach ($id in $got) { $hit["$id#$c"] = $true }
+        }
+        foreach ($m in $script:EdgeMap.mappings) { $hit.ContainsKey("$($m.id)#$((([string]$m.fixture) -split '#', 2)[1])") | Should -BeTrue -Because "$($m.id) is asserted by its fixture case" }
+    }
+    It 'does not label SSH from port 22 alone' {
+        $g = [ordered]@{ nodes = @{ 'ep-vc01:vm-1' = @{ id = 'ep-vc01:vm-1'; type = 'vm' }; 'ep-vc01:host-1' = @{ id = 'ep-vc01:host-1'; type = 'host' } }; assets = @{ 'ep-vc01:host-1' = [ordered]@{ id = 'ep-vc01:host-1'; type = 'host'; facts = [ordered]@{} } }; scope = $null; entries = @() }
+        $e = [ordered]@{ kind = 'mgmt-reach'; source = 'ep-vc01:vm-1'; target = 'ep-vc01:host-1'; ports = @(22) }
+        $r = Get-VsatAttackEdgeResult -Edge $e -Graph $g
+        @($r.attackMappings | ForEach-Object { $_.technique }) | Should -Not -Contain 'T1021.004'
+        $r.attack.technique | Should -Be 'T1021'
+        $r.attackNeedsEvidence.Count | Should -Be 1
+        $r.attackNeedsEvidence[0].technique | Should -Be 'T1021.004'
+        $r.attackNeedsEvidence[0].missingFact | Should -Be 'services'
+        $r.attackNeedsEvidence[0].status | Should -Be 'missing'
+        $r.attackNeedsEvidence[0].assetId | Should -Be 'ep-vc01:host-1'
+        # Collected, SSH stopped: still no label, and the gap says the service was not observed running.
+        $g.assets['ep-vc01:host-1'].facts.services = [ordered]@{ status = 'ok'; value = @([ordered]@{ key = 'TSM-SSH'; running = $false }) }
+        $r = Get-VsatAttackEdgeResult -Edge $e -Graph $g
+        @($r.attackMappings | ForEach-Object { $_.technique }) | Should -Not -Contain 'T1021.004'
+        $r.attackNeedsEvidence[0].status | Should -Be 'not-observed'
+        # TSM-SSH running on the ESXi host: the label holds, no gap.
+        $g.assets['ep-vc01:host-1'].facts.services.value[0].running = $true
+        $r = Get-VsatAttackEdgeResult -Edge $e -Graph $g
+        @($r.attackMappings | ForEach-Object { $_.technique }) | Should -Be @('T1021.004')
+        $r.attack.technique | Should -Be 'T1021.004'
+        $r.attackNeedsEvidence | Should -BeNullOrEmpty
+        # A running SSH service without port 22 on the edge is not enough either.
+        $e.ports = @(443)
+        (Get-VsatAttackEdgeResult -Edge $e -Graph $g).attack.technique | Should -Be 'T1021'
+    }
+    It 'adds ICS mappings only with OT context' {
+        $g = New-AttackFixtureGraph $script:Pos.graph
+        $ids = { param($e) @(Get-VsatAttackMappingsForEdge -Edge $e -Graph $g | ForEach-Object { $_.technique }) }
+        $admin = [ordered]@{ kind = 'admin-of'; source = 'ad:example\ops'; target = 'ep-vc01:host-ot' }
+        (Get-VsatAttackForEdge -Edge $admin -Graph $g).technique | Should -Be 'T1078.002' -Because 'the 2.x primary label is unchanged'
+        & $ids $admin | Should -Contain 'T0859'
+        $entry = [ordered]@{ kind = 'network-allow'; source = 'ep-vc01:vm-entry'; target = 'ep-vc01:vm-ot' }
+        $m = @(Get-VsatAttackMappingsForEdge -Edge $entry -Graph $g)
+        @($m | Where-Object { $_.technique -in 'T0822', 'T1133' } | ForEach-Object { "$($_.technique)/$($_.domain)/$($_.mappingType)" }) | Should -Be @('T0822/ics-attack/exposure', 'T1133/enterprise-attack/exposure')
+        & $ids ([ordered]@{ kind = 'mgmt-reach'; source = 'ep-vc01:vm-1'; target = 'ep-vc01:host-ot' }) | Should -Contain 'T0886'
+        # Same edges with no zones (no Purdue level anywhere): no ICS technique, no T1133.
+        $g.assets = @{}
+        foreach ($e in $admin, $entry, [ordered]@{ kind = 'mgmt-reach'; source = 'ep-vc01:vm-1'; target = 'ep-vc01:host-ot' }) {
+            @(& $ids $e | Where-Object { $_ -in 'T0859', 'T0822', 'T0886', 'T1133' }) | Should -BeNullOrEmpty -Because "$($e.kind) without OT context"
+        }
+    }
+    It 'negative fixture <_> produces zero unsupported technique assertions' -ForEach @((Get-ChildItem (Join-Path $PSScriptRoot 'fixtures/v3/attack-negative') -Filter *.json | Sort-Object Name | ForEach-Object { $_.Name })) {
+        $f = ConvertFrom-VsatJson ([IO.File]::ReadAllText((Join-Path $PSScriptRoot "fixtures/v3/attack-negative/$_")))
+        $g = New-AttackFixtureGraph $f.graph
+        @($f.edges).Count | Should -BeGreaterThan 0
+        foreach ($e in $f.edges) {
+            $r = Get-VsatAttackEdgeResult -Edge $e -Graph $g
+            $got = @($r.attackMappings | ForEach-Object { $_.technique }) + @($r.attack | Where-Object { $_ } | ForEach-Object { $_.technique })
+            if ([string]$f.forbidden -eq 'all') { $got | Should -BeNullOrEmpty -Because "$($e.kind) $($e.source) -> $($e.target)" }
+            else { @($got | Where-Object { $_ -in @($f.forbidden) }) | Should -BeNullOrEmpty -Because "$($e.kind) $($e.source) -> $($e.target)" }
+        }
     }
 }
 
@@ -228,6 +357,7 @@ Describe 'Get-VsatAttackForEdge' {
                 'ep-vc01:host-1' = @{ id = 'ep-vc01:host-1'; type = 'host' }; 'ep-vc01:vm-1' = @{ id = 'ep-vc01:vm-1'; type = 'vm' }
                 'ep-nsx01:mgr' = @{ id = 'ep-nsx01:mgr'; type = 'nsx-manager' }
             }
+            assets = @{ 'ep-kvm01:host' = @{ id = 'ep-kvm01:host'; type = 'kvm-host'; facts = @{ services = @{ status = 'ok'; value = @(@{ key = 'ssh'; running = $true }) } } } }
         }
         function New-E([string]$Kind, [string]$S, [string]$T, $Ports) { $e = [ordered]@{ kind = $Kind; source = $S; target = $T }; if ($null -ne $Ports) { $e.ports = @($Ports) }; return $e }
     }
@@ -242,7 +372,7 @@ Describe 'Get-VsatAttackForEdge' {
         (Get-VsatAttackForEdge -Edge (New-E 'controls' 'ep-hv01:host' 'ep-hv01:vm/1') -Graph $script:G).technique | Should -Be 'T1059.001'
         (Get-VsatAttackForEdge -Edge (New-E 'controls' 'ep-nsx01:mgr' 'ep-vc01:vm-1') -Graph $script:G).technique | Should -Be 'T1686'
     }
-    It 'maps mgmt-reach to SSH only when port 22 is in the edge evidence' {
+    It 'maps mgmt-reach to SSH only with port 22 in the edge evidence and a running SSH service' {
         (Get-VsatAttackForEdge -Edge (New-E 'mgmt-reach' 'ep-kvm01:vm/1' 'ep-kvm01:host' @(22, 16509)) -Graph $script:G).technique | Should -Be 'T1021.004'
         (Get-VsatAttackForEdge -Edge (New-E 'mgmt-reach' 'ep-kvm01:vm/1' 'ep-kvm01:host' @(16509)) -Graph $script:G).technique | Should -Be 'T1021'
         (Get-VsatAttackForEdge -Edge (New-E 'mgmt-reach' 'ep-hv01:vm/1' 'ep-hv01:host' $null) -Graph $script:G).technique | Should -Be 'T1021'
@@ -272,6 +402,7 @@ Describe 'ATT&CK in results' {
         $kvm = @($script:R.analysis.blastRadius.edges | Where-Object { $_.kind -eq 'mgmt-reach' -and $_.target -eq 'ep-kvm01:host' })[0]
         @($kvm.ports) | Should -Contain 22
         $kvm.attack.technique | Should -Be 'T1021.004'
+        @($kvm.attackMappings | ForEach-Object { $_.id }) | Should -Contain 'MAP-MGMT-SSH'
         $hv = @($script:R.analysis.blastRadius.edges | Where-Object { $_.kind -eq 'mgmt-reach' -and $_.target -eq 'ep-hv01:host' })[0]
         $hv.attack.technique | Should -Be 'T1021'
     }

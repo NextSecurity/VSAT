@@ -182,17 +182,17 @@ function Add-VsatGraphEdge {
         # relabel, since the ATT&CK technique can depend on them (port 22 -> SSH).
         if ($Extra -and $Extra.Contains('ports') -and $old.Contains('ports')) {
             $pu = @(@($old.ports) + @($Extra.ports) | Where-Object { $null -ne $_ } | ForEach-Object { [int]$_ } | Sort-Object -Unique)
-            if ($pu.Count -ne @($old.ports).Count) { $old.ports = [int[]]$pu; if ($script:VsatEdgeAttackHook) { $old.attack = & $script:VsatEdgeAttackHook $old $G } }
+            if ($pu.Count -ne @($old.ports).Count) { $old.ports = [int[]]$pu; if ($script:VsatEdgeAttackHook) { $h = & $script:VsatEdgeAttackHook $old $G; $old.attack = $h.attack; $old.attackMappings = $h.attackMappings; $old.attackNeedsEvidence = $h.attackNeedsEvidence } }
         }
         return $old
     }
-    $e = [ordered]@{ id = $id; source = $Source; target = $Target; kind = $Kind; confidence = $Confidence; cost = $Cost; fixId = $(if ($FixId) { $FixId } else { $null }); evidence = @(); findingKeys = @($FindingKeys | Where-Object { $_ }); explanation = $Explanation; attack = $null }
+    $e = [ordered]@{ id = $id; source = $Source; target = $Target; kind = $Kind; confidence = $Confidence; cost = $Cost; fixId = $(if ($FixId) { $FixId } else { $null }); evidence = @(); findingKeys = @($FindingKeys | Where-Object { $_ }); explanation = $Explanation; attack = $null; attackMappings = @(); attackNeedsEvidence = @() }
     $seenEv = @{}; $evList = [System.Collections.Generic.List[object]]::new()
     foreach ($x in @($Evidence | Where-Object { $_ })) { $k = "$($x.assetId)|$($x.fact)"; if (-not $seenEv.ContainsKey($k)) { $seenEv[$k] = $true; $evList.Add($x) } }
     $e.evidence = $evList.ToArray()
     if ($Extra) { foreach ($k in $Extra.Keys) { $e[$k] = $Extra[$k] } }
     # ATT&CK label is set here so lazily added edges (network-allow, mgmt-reach) get it too.
-    if ($script:VsatEdgeAttackHook) { $e.attack = & $script:VsatEdgeAttackHook $e $G }
+    if ($script:VsatEdgeAttackHook) { $h = & $script:VsatEdgeAttackHook $e $G; $e.attack = $h.attack; $e.attackMappings = $h.attackMappings; $e.attackNeedsEvidence = $h.attackNeedsEvidence }
     $G.edges[$id] = $e
     if (-not $G.out.ContainsKey($Source)) { $G.out[$Source] = [System.Collections.Generic.List[object]]::new() }
     $G.out[$Source].Add($e)
@@ -245,7 +245,8 @@ function Get-VsatVmsBeneath {
 function New-VsatSecurityGraph {
     param([Parameter(Mandatory)]$Context, $Findings = @())
     $ev = $Context.evidence
-    $G = [ordered]@{ nodes = @{}; out = @{}; edges = @{}; crowns = @(); entries = @(); notes = [System.Collections.Generic.List[string]]::new(); needsEvidence = [System.Collections.Generic.List[object]]::new(); gapIndex = @{} }
+    # assets and scope: read by the ATT&CK edge hook (service facts, Purdue level, declared entry points).
+    $G = [ordered]@{ nodes = @{}; out = @{}; edges = @{}; crowns = @(); entries = @(); notes = [System.Collections.Generic.List[string]]::new(); needsEvidence = [System.Collections.Generic.List[object]]::new(); gapIndex = @{}; assets = $Context.assets; scope = (Get-VsatProp $ev 'scope' $null) }
     $failByAsset = @{}; $idFailByAsset = @{}
     foreach ($f in @($Findings | Where-Object { $_ -and $_.result -eq 'FAIL' })) {
         if (-not $failByAsset.ContainsKey($f.assetId)) { $failByAsset[$f.assetId] = [System.Collections.Generic.List[string]]::new() }

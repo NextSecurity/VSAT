@@ -11,8 +11,35 @@ function Get-VsatAttackCatalog {
 }
 
 function Get-VsatAttackEdgeMappings {
-    if (-not $script:VsatAttackEdgeMapCache) { $script:VsatAttackEdgeMapCache = @((ConvertFrom-VsatJson (Get-VsatEmbeddedText 'data/attack/edge-techniques.json')).mappings) }
+    # Edge mapping records from data/attack/mappings.json, in file order.
+    if (-not $script:VsatAttackEdgeMapCache) { $script:VsatAttackEdgeMapCache = @((ConvertFrom-VsatJson (Get-VsatEmbeddedText 'data/attack/mappings.json')).mappings) }
     return $script:VsatAttackEdgeMapCache
+}
+
+function Get-VsatAttackMappings {
+    # Every mapping record: the edge records of mappings.json, then one mitigation record per
+    # technique listed in a rule's attack block (subject.ruleId; the rule files stay the source).
+    $out = [System.Collections.Generic.List[object]]::new()
+    foreach ($m in (Get-VsatAttackEdgeMappings)) { $out.Add($m) }
+    $cat = Get-VsatAttackCatalog
+    foreach ($r in @((Get-VsatRulePack).rules)) {
+        if (-not $r.Contains('attack')) { continue }
+        $a = $r.attack
+        $mit = [string](Get-VsatProp $a 'mitigation' '')
+        foreach ($t in @(Get-VsatProp $a 'mitigates' @())) {
+            $t = [string]$t
+            $rec = [ordered]@{
+                id = "RULE-$($r.id)-$t"; group = "rule:$($r.id)"; subject = [ordered]@{ ruleId = [string]$r.id }; technique = $t
+                domain = $(if ($cat.techniques.Contains($t)) { [string]$cat.techniques[$t].domain } else { $null })
+                mappingType = 'mitigation'; mitigation = $(if ($mit) { $mit } else { $null }); factRefs = @("rule:$($r.id)"); status = [string](Get-VsatProp $a 'status' 'proposed')
+                rationale = "VSAT rule $($r.id) checks a configuration$(if ($mit) { " that ATT&CK mitigation $mit addresses" }) for $t; a FAIL leaves that exposure open. Configuration audit, not observed activity."
+                version = 1; fixture = 'tests/Attack.Tests.ps1'
+            }
+            foreach ($k in 'reviewer', 'reviewedUtc', 'sourceRef') { $v = Get-VsatProp $a $k $null; if ($v) { $rec[$k] = $v } }
+            $out.Add($rec)
+        }
+    }
+    return $out.ToArray()
 }
 
 function Test-VsatAttackTechniqueUsable {
@@ -43,6 +70,7 @@ function Get-VsatAttackTechniqueName {
 }
 
 function Test-VsatAttackWhen {
+    # All 'when' keys except targetFact (Get-VsatAttackEdgeResult turns a failed targetFact into a gap).
     param($When, $Edge, $Graph)
     if (-not $When) { return $true }
     $list = { param($v) @($v | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ }) }
@@ -61,25 +89,87 @@ function Test-VsatAttackWhen {
         $ports = @(Get-VsatProp $Edge 'ports' @() | ForEach-Object { [int]$_ })
         if ([int]$When.port -notin $ports) { return $false }
     }
+    if ($When.Contains('otContext') -and [bool]$When.otContext) {
+        # Evidenced OT context: the target asset carries a Purdue level 0-3 from a scope zone (Set-VsatScopeAnnotations).
+        $a = Get-VsatAttackGraphAsset $Graph ([string]$Edge.target)
+        $l = if ($a) { ConvertTo-VsatPurdueLevel (Get-VsatProp $a 'purdueLevel' $null) } else { $null }
+        if ($null -eq $l -or $l -is [string] -or [int]$l -gt 3) { return $false }
+    }
+    if ($When.Contains('sourceEntry') -and [bool]$When.sourceEntry) {
+        # Only entry points the operator declared; automatic representatives are not external access.
+        if (-not @(Get-VsatProp $Graph.scope 'entryPoints' @() | Where-Object { $_ }).Count -or [string]$Edge.source -notin @($Graph.entries)) { return $false }
+    }
     return $true
 }
 
-function Get-VsatAttackForEdge {
-    # First matching mapping wins. Returns @{ technique; name; mappingStatus } or $null (no technique,
-    # e.g. embodies, or a mapped ID that is not usable in the pinned catalog).
-    param([Parameter(Mandatory)]$Edge, $Graph)
-    foreach ($m in (Get-VsatAttackEdgeMappings)) {
-        if ([string]$m.kind -ne [string]$Edge.kind) { continue }
-        if (-not (Test-VsatAttackWhen -When (Get-VsatProp $m 'when' $null) -Edge $Edge -Graph $Graph)) { continue }
-        $t = [string](Get-VsatProp $m 'technique' '')
-        if (-not $t -or -not (Test-VsatAttackTechniqueUsable $t)) { return $null }
-        return [ordered]@{ technique = $t; name = (Get-VsatAttackTechniqueName $t); mappingStatus = [string]$m.status }
+function Get-VsatAttackGraphAsset {
+    param($Graph, [string]$Id)
+    if (-not $Graph -or -not $Graph.Contains('assets') -or -not $Graph.assets -or -not $Graph.assets.Contains($Id)) { return $null }
+    return $Graph.assets[$Id]
+}
+
+function Test-VsatAttackTargetFact {
+    # 'match', or why not: the fact's gap status ('ok' = collected, but no entry matches).
+    param($Spec, $Edge, $Graph)
+    $a = Get-VsatAttackGraphAsset $Graph ([string]$Edge.target)
+    if (-not $a) { return 'missing' }
+    $name = [string]$Spec.name
+    $st = Get-VsatFactGapStatus $a $name
+    if ($st -ne 'ok') { return $st }
+    $keys = @(@($Spec.key) | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ })
+    foreach ($x in @($a.facts[$name].value)) {
+        if ($null -eq $x) { continue }
+        if ($keys.Count -and [string](Get-VsatProp $x 'key' '') -notin $keys) { continue }
+        if ([string](Get-VsatProp $x ([string]$Spec.path) $null) -eq [string]$Spec.equals) { return 'match' }
     }
-    return $null
+    return 'ok'
+}
+
+function Get-VsatAttackEdgeResult {
+    # @{ attack; attackMappings; attackNeedsEvidence } for one graph edge. Inside a record group the first
+    # match wins; every group is evaluated. attack = the first exposure match (the 2.x primary label).
+    param([Parameter(Mandatory)]$Edge, $Graph)
+    $maps = [System.Collections.Generic.List[object]]::new()
+    $gaps = [System.Collections.Generic.List[object]]::new()
+    $done = @{}
+    foreach ($m in (Get-VsatAttackEdgeMappings)) {
+        $g = [string]$m.group
+        if ($done.ContainsKey($g) -or [string]$m.subject.edgeKind -ne [string]$Edge.kind) { continue }
+        $w = Get-VsatProp $m 'when' $null
+        if (-not (Test-VsatAttackWhen -When $w -Edge $Edge -Graph $Graph)) { continue }
+        $t = [string]$m.technique
+        if ($w -and $w.Contains('targetFact')) {
+            $tf = Test-VsatAttackTargetFact -Spec $w.targetFact -Edge $Edge -Graph $Graph
+            if ($tf -ne 'match') {
+                $st = if ($tf -eq 'ok') { 'not-observed' } else { $tf }
+                $gaps.Add([ordered]@{ mappingId = [string]$m.id; technique = $t; assetId = [string]$Edge.target; missingFact = [string]$w.targetFact.name; status = $st; explanation = "$t is not asserted: the $($w.targetFact.name) evidence of $($Edge.target) does not show $(@($w.targetFact.key) -join '/') with $($w.targetFact.path) = $($w.targetFact.equals) ($st)" })
+                continue
+            }
+        }
+        $done[$g] = $true
+        # A record whose technique is not usable in the pinned catalog asserts nothing (and ends its group).
+        if (-not (Test-VsatAttackTechniqueUsable $t)) { continue }
+        $maps.Add([ordered]@{ id = [string]$m.id; technique = $t; domain = [string]$m.domain; mappingType = [string]$m.mappingType; status = [string]$m.status })
+    }
+    $p = @($maps | Where-Object { $_.mappingType -eq 'exposure' })[0]
+    $primary = if ($p) { [ordered]@{ technique = $p.technique; name = (Get-VsatAttackTechniqueName $p.technique); mappingStatus = $p.status } } else { $null }
+    return @{ attack = $primary; attackMappings = $maps.ToArray(); attackNeedsEvidence = $gaps.ToArray() }
+}
+
+function Get-VsatAttackMappingsForEdge {
+    # Every mapping that holds for the edge, in record order.
+    param([Parameter(Mandatory)]$Edge, $Graph)
+    return (Get-VsatAttackEdgeResult -Edge $Edge -Graph $Graph).attackMappings
+}
+
+function Get-VsatAttackForEdge {
+    # 2.x primary label: @{ technique; name; mappingStatus } of the first exposure match, or $null.
+    param([Parameter(Mandatory)]$Edge, $Graph)
+    return (Get-VsatAttackEdgeResult -Edge $Edge -Graph $Graph).attack
 }
 
 # Label every graph edge as it is created (Add-VsatGraphEdge), lazily added ones included (P9).
-$script:VsatEdgeAttackHook = { param($Edge, $Graph) Get-VsatAttackForEdge -Edge $Edge -Graph $Graph }
+$script:VsatEdgeAttackHook = { param($Edge, $Graph) Get-VsatAttackEdgeResult -Edge $Edge -Graph $Graph }
 
 function New-VsatAttackLayer {
     # ATT&CK Navigator layer (format 4.5, enterprise-attack). Score per technique = open Blast Radius

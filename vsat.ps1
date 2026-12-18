@@ -191,7 +191,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:VsatVersion = '2.8.0'
-$script:VsatBuildCommit = 'src-3b2be16e8faeecfe'
+$script:VsatBuildCommit = 'src-4f179b42c5e64a8e'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -6694,17 +6694,17 @@ function Add-VsatGraphEdge {
         # relabel, since the ATT&CK technique can depend on them (port 22 -> SSH).
         if ($Extra -and $Extra.Contains('ports') -and $old.Contains('ports')) {
             $pu = @(@($old.ports) + @($Extra.ports) | Where-Object { $null -ne $_ } | ForEach-Object { [int]$_ } | Sort-Object -Unique)
-            if ($pu.Count -ne @($old.ports).Count) { $old.ports = [int[]]$pu; if ($script:VsatEdgeAttackHook) { $old.attack = & $script:VsatEdgeAttackHook $old $G } }
+            if ($pu.Count -ne @($old.ports).Count) { $old.ports = [int[]]$pu; if ($script:VsatEdgeAttackHook) { $h = & $script:VsatEdgeAttackHook $old $G; $old.attack = $h.attack; $old.attackMappings = $h.attackMappings; $old.attackNeedsEvidence = $h.attackNeedsEvidence } }
         }
         return $old
     }
-    $e = [ordered]@{ id = $id; source = $Source; target = $Target; kind = $Kind; confidence = $Confidence; cost = $Cost; fixId = $(if ($FixId) { $FixId } else { $null }); evidence = @(); findingKeys = @($FindingKeys | Where-Object { $_ }); explanation = $Explanation; attack = $null }
+    $e = [ordered]@{ id = $id; source = $Source; target = $Target; kind = $Kind; confidence = $Confidence; cost = $Cost; fixId = $(if ($FixId) { $FixId } else { $null }); evidence = @(); findingKeys = @($FindingKeys | Where-Object { $_ }); explanation = $Explanation; attack = $null; attackMappings = @(); attackNeedsEvidence = @() }
     $seenEv = @{}; $evList = [System.Collections.Generic.List[object]]::new()
     foreach ($x in @($Evidence | Where-Object { $_ })) { $k = "$($x.assetId)|$($x.fact)"; if (-not $seenEv.ContainsKey($k)) { $seenEv[$k] = $true; $evList.Add($x) } }
     $e.evidence = $evList.ToArray()
     if ($Extra) { foreach ($k in $Extra.Keys) { $e[$k] = $Extra[$k] } }
     # ATT&CK label is set here so lazily added edges (network-allow, mgmt-reach) get it too.
-    if ($script:VsatEdgeAttackHook) { $e.attack = & $script:VsatEdgeAttackHook $e $G }
+    if ($script:VsatEdgeAttackHook) { $h = & $script:VsatEdgeAttackHook $e $G; $e.attack = $h.attack; $e.attackMappings = $h.attackMappings; $e.attackNeedsEvidence = $h.attackNeedsEvidence }
     $G.edges[$id] = $e
     if (-not $G.out.ContainsKey($Source)) { $G.out[$Source] = [System.Collections.Generic.List[object]]::new() }
     $G.out[$Source].Add($e)
@@ -6757,7 +6757,8 @@ function Get-VsatVmsBeneath {
 function New-VsatSecurityGraph {
     param([Parameter(Mandatory)]$Context, $Findings = @())
     $ev = $Context.evidence
-    $G = [ordered]@{ nodes = @{}; out = @{}; edges = @{}; crowns = @(); entries = @(); notes = [System.Collections.Generic.List[string]]::new(); needsEvidence = [System.Collections.Generic.List[object]]::new(); gapIndex = @{} }
+    # assets and scope: read by the ATT&CK edge hook (service facts, Purdue level, declared entry points).
+    $G = [ordered]@{ nodes = @{}; out = @{}; edges = @{}; crowns = @(); entries = @(); notes = [System.Collections.Generic.List[string]]::new(); needsEvidence = [System.Collections.Generic.List[object]]::new(); gapIndex = @{}; assets = $Context.assets; scope = (Get-VsatProp $ev 'scope' $null) }
     $failByAsset = @{}; $idFailByAsset = @{}
     foreach ($f in @($Findings | Where-Object { $_ -and $_.result -eq 'FAIL' })) {
         if (-not $failByAsset.ContainsKey($f.assetId)) { $failByAsset[$f.assetId] = [System.Collections.Generic.List[string]]::new() }
@@ -8494,8 +8495,35 @@ function Get-VsatAttackCatalog {
 }
 
 function Get-VsatAttackEdgeMappings {
-    if (-not $script:VsatAttackEdgeMapCache) { $script:VsatAttackEdgeMapCache = @((ConvertFrom-VsatJson (Get-VsatEmbeddedText 'data/attack/edge-techniques.json')).mappings) }
+    # Edge mapping records from data/attack/mappings.json, in file order.
+    if (-not $script:VsatAttackEdgeMapCache) { $script:VsatAttackEdgeMapCache = @((ConvertFrom-VsatJson (Get-VsatEmbeddedText 'data/attack/mappings.json')).mappings) }
     return $script:VsatAttackEdgeMapCache
+}
+
+function Get-VsatAttackMappings {
+    # Every mapping record: the edge records of mappings.json, then one mitigation record per
+    # technique listed in a rule's attack block (subject.ruleId; the rule files stay the source).
+    $out = [System.Collections.Generic.List[object]]::new()
+    foreach ($m in (Get-VsatAttackEdgeMappings)) { $out.Add($m) }
+    $cat = Get-VsatAttackCatalog
+    foreach ($r in @((Get-VsatRulePack).rules)) {
+        if (-not $r.Contains('attack')) { continue }
+        $a = $r.attack
+        $mit = [string](Get-VsatProp $a 'mitigation' '')
+        foreach ($t in @(Get-VsatProp $a 'mitigates' @())) {
+            $t = [string]$t
+            $rec = [ordered]@{
+                id = "RULE-$($r.id)-$t"; group = "rule:$($r.id)"; subject = [ordered]@{ ruleId = [string]$r.id }; technique = $t
+                domain = $(if ($cat.techniques.Contains($t)) { [string]$cat.techniques[$t].domain } else { $null })
+                mappingType = 'mitigation'; mitigation = $(if ($mit) { $mit } else { $null }); factRefs = @("rule:$($r.id)"); status = [string](Get-VsatProp $a 'status' 'proposed')
+                rationale = "VSAT rule $($r.id) checks a configuration$(if ($mit) { " that ATT&CK mitigation $mit addresses" }) for $t; a FAIL leaves that exposure open. Configuration audit, not observed activity."
+                version = 1; fixture = 'tests/Attack.Tests.ps1'
+            }
+            foreach ($k in 'reviewer', 'reviewedUtc', 'sourceRef') { $v = Get-VsatProp $a $k $null; if ($v) { $rec[$k] = $v } }
+            $out.Add($rec)
+        }
+    }
+    return $out.ToArray()
 }
 
 function Test-VsatAttackTechniqueUsable {
@@ -8526,6 +8554,7 @@ function Get-VsatAttackTechniqueName {
 }
 
 function Test-VsatAttackWhen {
+    # All 'when' keys except targetFact (Get-VsatAttackEdgeResult turns a failed targetFact into a gap).
     param($When, $Edge, $Graph)
     if (-not $When) { return $true }
     $list = { param($v) @($v | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ }) }
@@ -8544,25 +8573,87 @@ function Test-VsatAttackWhen {
         $ports = @(Get-VsatProp $Edge 'ports' @() | ForEach-Object { [int]$_ })
         if ([int]$When.port -notin $ports) { return $false }
     }
+    if ($When.Contains('otContext') -and [bool]$When.otContext) {
+        # Evidenced OT context: the target asset carries a Purdue level 0-3 from a scope zone (Set-VsatScopeAnnotations).
+        $a = Get-VsatAttackGraphAsset $Graph ([string]$Edge.target)
+        $l = if ($a) { ConvertTo-VsatPurdueLevel (Get-VsatProp $a 'purdueLevel' $null) } else { $null }
+        if ($null -eq $l -or $l -is [string] -or [int]$l -gt 3) { return $false }
+    }
+    if ($When.Contains('sourceEntry') -and [bool]$When.sourceEntry) {
+        # Only entry points the operator declared; automatic representatives are not external access.
+        if (-not @(Get-VsatProp $Graph.scope 'entryPoints' @() | Where-Object { $_ }).Count -or [string]$Edge.source -notin @($Graph.entries)) { return $false }
+    }
     return $true
 }
 
-function Get-VsatAttackForEdge {
-    # First matching mapping wins. Returns @{ technique; name; mappingStatus } or $null (no technique,
-    # e.g. embodies, or a mapped ID that is not usable in the pinned catalog).
-    param([Parameter(Mandatory)]$Edge, $Graph)
-    foreach ($m in (Get-VsatAttackEdgeMappings)) {
-        if ([string]$m.kind -ne [string]$Edge.kind) { continue }
-        if (-not (Test-VsatAttackWhen -When (Get-VsatProp $m 'when' $null) -Edge $Edge -Graph $Graph)) { continue }
-        $t = [string](Get-VsatProp $m 'technique' '')
-        if (-not $t -or -not (Test-VsatAttackTechniqueUsable $t)) { return $null }
-        return [ordered]@{ technique = $t; name = (Get-VsatAttackTechniqueName $t); mappingStatus = [string]$m.status }
+function Get-VsatAttackGraphAsset {
+    param($Graph, [string]$Id)
+    if (-not $Graph -or -not $Graph.Contains('assets') -or -not $Graph.assets -or -not $Graph.assets.Contains($Id)) { return $null }
+    return $Graph.assets[$Id]
+}
+
+function Test-VsatAttackTargetFact {
+    # 'match', or why not: the fact's gap status ('ok' = collected, but no entry matches).
+    param($Spec, $Edge, $Graph)
+    $a = Get-VsatAttackGraphAsset $Graph ([string]$Edge.target)
+    if (-not $a) { return 'missing' }
+    $name = [string]$Spec.name
+    $st = Get-VsatFactGapStatus $a $name
+    if ($st -ne 'ok') { return $st }
+    $keys = @(@($Spec.key) | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ })
+    foreach ($x in @($a.facts[$name].value)) {
+        if ($null -eq $x) { continue }
+        if ($keys.Count -and [string](Get-VsatProp $x 'key' '') -notin $keys) { continue }
+        if ([string](Get-VsatProp $x ([string]$Spec.path) $null) -eq [string]$Spec.equals) { return 'match' }
     }
-    return $null
+    return 'ok'
+}
+
+function Get-VsatAttackEdgeResult {
+    # @{ attack; attackMappings; attackNeedsEvidence } for one graph edge. Inside a record group the first
+    # match wins; every group is evaluated. attack = the first exposure match (the 2.x primary label).
+    param([Parameter(Mandatory)]$Edge, $Graph)
+    $maps = [System.Collections.Generic.List[object]]::new()
+    $gaps = [System.Collections.Generic.List[object]]::new()
+    $done = @{}
+    foreach ($m in (Get-VsatAttackEdgeMappings)) {
+        $g = [string]$m.group
+        if ($done.ContainsKey($g) -or [string]$m.subject.edgeKind -ne [string]$Edge.kind) { continue }
+        $w = Get-VsatProp $m 'when' $null
+        if (-not (Test-VsatAttackWhen -When $w -Edge $Edge -Graph $Graph)) { continue }
+        $t = [string]$m.technique
+        if ($w -and $w.Contains('targetFact')) {
+            $tf = Test-VsatAttackTargetFact -Spec $w.targetFact -Edge $Edge -Graph $Graph
+            if ($tf -ne 'match') {
+                $st = if ($tf -eq 'ok') { 'not-observed' } else { $tf }
+                $gaps.Add([ordered]@{ mappingId = [string]$m.id; technique = $t; assetId = [string]$Edge.target; missingFact = [string]$w.targetFact.name; status = $st; explanation = "$t is not asserted: the $($w.targetFact.name) evidence of $($Edge.target) does not show $(@($w.targetFact.key) -join '/') with $($w.targetFact.path) = $($w.targetFact.equals) ($st)" })
+                continue
+            }
+        }
+        $done[$g] = $true
+        # A record whose technique is not usable in the pinned catalog asserts nothing (and ends its group).
+        if (-not (Test-VsatAttackTechniqueUsable $t)) { continue }
+        $maps.Add([ordered]@{ id = [string]$m.id; technique = $t; domain = [string]$m.domain; mappingType = [string]$m.mappingType; status = [string]$m.status })
+    }
+    $p = @($maps | Where-Object { $_.mappingType -eq 'exposure' })[0]
+    $primary = if ($p) { [ordered]@{ technique = $p.technique; name = (Get-VsatAttackTechniqueName $p.technique); mappingStatus = $p.status } } else { $null }
+    return @{ attack = $primary; attackMappings = $maps.ToArray(); attackNeedsEvidence = $gaps.ToArray() }
+}
+
+function Get-VsatAttackMappingsForEdge {
+    # Every mapping that holds for the edge, in record order.
+    param([Parameter(Mandatory)]$Edge, $Graph)
+    return (Get-VsatAttackEdgeResult -Edge $Edge -Graph $Graph).attackMappings
+}
+
+function Get-VsatAttackForEdge {
+    # 2.x primary label: @{ technique; name; mappingStatus } of the first exposure match, or $null.
+    param([Parameter(Mandatory)]$Edge, $Graph)
+    return (Get-VsatAttackEdgeResult -Edge $Edge -Graph $Graph).attack
 }
 
 # Label every graph edge as it is created (Add-VsatGraphEdge), lazily added ones included (P9).
-$script:VsatEdgeAttackHook = { param($Edge, $Graph) Get-VsatAttackForEdge -Edge $Edge -Graph $Graph }
+$script:VsatEdgeAttackHook = { param($Edge, $Graph) Get-VsatAttackEdgeResult -Edge $Edge -Graph $Graph }
 
 function New-VsatAttackLayer {
     # ATT&CK Navigator layer (format 4.5, enterprise-attack). Score per technique = open Blast Radius
@@ -17861,26 +17952,104 @@ $script:VsatEmbedded = [ordered]@{
   }
 }
 '@
-    'data/attack/edge-techniques.json' = @'
+    'data/attack/mappings.json' = @'
 {
-  "notes": "Blast Radius edge kind -> MITRE ATT&CK Enterprise technique an attacker would use for that hop. Ordered; the first mapping whose kind and 'when' match wins. 'when' keys (all optional, all must match): sourcePrefix / sourceType / targetType (string or list; types are graph node types) and port (matches when the edge's 'ports' evidence contains it). technique null = no technique (the hop is a correlation, not an attacker action). Names come from data/attack/attack-catalog.json, never from this file. status is 'proposed' until reviewed; 'verified' requires reviewer, reviewedUtc and sourceRef (enforced by tests/Attack.Tests.ps1).",
+  "format": "vsat-attack-mappings/1",
+  "notes": "VSAT mapping records: graph edge kind -> MITRE ATT&CK technique (Enterprise or ICS). Every record is a VSAT proposal (status proposed) until a named reviewer marks it reviewed or verified with reviewer, reviewedUtc and sourceRef. A record states an exposure hypothesis for one modeled hop; it is not observed adversary activity.Records are evaluated in file order. Inside one 'group' the first matching record wins; every group is evaluated, so one edge can carry several techniques (one per group). 'when' keys (all optional, all must match): sourcePrefix / sourceType / targetType (string or list; graph node types), port (the edge's 'ports' evidence contains it), targetFact {name, key, path, equals} (the target asset's fact 'name' was collected and holds an entry whose 'key' is in the list and whose 'path' equals 'equals'; a record that matches except for targetFact is not asserted and leaves an attackNeedsEvidence entry on the edge instead), otContext (the target asset sits in a scope zone at Purdue level 0-3), sourceEntry (the source is a blast-radius entry point declared in the scope file). Rule mitigation records are not stored here: the loader derives them from the attack block of each rule. Names come from data/attack/attack-catalog.json, never from this file. Schema: data/attack/mappings.schema.json.",
+  "unmapped": [
+    { "edgeKind": "embodies", "rationale": "A correlation (the VM is the management appliance, matched by recorded IP), not an attacker action." }
+  ],
   "mappings": [
-    { "kind": "admin-of", "when": { "sourcePrefix": ["ad:", "upn:"] }, "technique": "T1078.002", "status": "proposed" },
-    { "kind": "admin-of", "when": { "sourcePrefix": "local:" }, "technique": "T1078.003", "status": "proposed" },
-    { "kind": "admin-of", "when": { "sourceType": "object-only" }, "technique": "T1098", "status": "proposed", "basis": "Holder of Authorization.ModifyPermissions grants itself a propagating permission (account manipulation)" },
-    { "kind": "admin-of", "technique": "T1078", "status": "proposed" },
-    { "kind": "member-of", "when": { "sourcePrefix": "local:" }, "technique": "T1078.003", "status": "proposed" },
-    { "kind": "member-of", "technique": "T1078.002", "status": "proposed" },
-    { "kind": "controls", "when": { "sourceType": ["vcenter", "esxi-endpoint", "datacenter", "cluster", "host"] }, "technique": "T1675", "status": "proposed" },
-    { "kind": "controls", "when": { "sourceType": "kvm-host" }, "technique": "T1059.012", "status": "proposed" },
-    { "kind": "controls", "when": { "sourceType": ["hyperv-host", "hyperv-cluster"] }, "technique": "T1059.001", "status": "proposed", "basis": "PowerShell Direct / remoting from the Hyper-V host into guests" },
-    { "kind": "controls", "when": { "sourceType": "nsx-manager" }, "technique": "T1686", "status": "proposed", "basis": "NSX Manager rewrites the distributed firewall of the guest; T1562.004 was revoked by T1686 in ATT&CK v19" },
-    { "kind": "network-allow", "technique": "T1021", "status": "proposed" },
-    { "kind": "mgmt-reach", "when": { "port": 22 }, "technique": "T1021.004", "status": "proposed" },
-    { "kind": "mgmt-reach", "technique": "T1021", "status": "proposed" },
-    { "kind": "credential-exposure", "technique": "T1552", "status": "proposed" },
-    { "kind": "embodies", "technique": null, "status": "proposed", "basis": "A correlation (the VM is the management appliance), not an attacker action" }
+    { "id": "MAP-ADMIN-DOMAIN", "group": "admin-of", "subject": { "edgeKind": "admin-of" }, "technique": "T1078.002", "domain": "enterprise-attack", "mappingType": "exposure", "when": { "sourcePrefix": ["ad:", "upn:"] }, "factRefs": ["edge.evidence"], "status": "proposed", "rationale": "A directory principal holds administrative rights on the target: compromise of that domain account gives the hop.", "version": 1, "fixture": "tests/fixtures/v3/attack-positive.json#admin-domain" },
+    { "id": "MAP-ADMIN-LOCAL", "group": "admin-of", "subject": { "edgeKind": "admin-of" }, "technique": "T1078.003", "domain": "enterprise-attack", "mappingType": "exposure", "when": { "sourcePrefix": "local:" }, "factRefs": ["edge.evidence"], "status": "proposed", "rationale": "A local account holds administrative rights on the target: compromise of that local account gives the hop.", "version": 1, "fixture": "tests/fixtures/v3/attack-positive.json#admin-local" },
+    { "id": "MAP-ADMIN-PERMS", "group": "admin-of", "subject": { "edgeKind": "admin-of" }, "technique": "T1098", "domain": "enterprise-attack", "mappingType": "exposure", "when": { "sourceType": "object-only" }, "factRefs": ["edge.evidence"], "status": "proposed", "rationale": "Holder of Authorization.ModifyPermissions grants itself a propagating permission (account manipulation).", "version": 1, "fixture": "tests/fixtures/v3/attack-positive.json#admin-perms" },
+    { "id": "MAP-ADMIN-ANY", "group": "admin-of", "subject": { "edgeKind": "admin-of" }, "technique": "T1078", "domain": "enterprise-attack", "mappingType": "exposure", "factRefs": ["edge.evidence"], "status": "proposed", "rationale": "A principal holds administrative rights on the target: use of that valid account gives the hop.", "version": 1, "fixture": "tests/fixtures/v3/attack-positive.json#admin-any" },
+    { "id": "MAP-MEMBER-LOCAL", "group": "member-of", "subject": { "edgeKind": "member-of" }, "technique": "T1078.003", "domain": "enterprise-attack", "mappingType": "exposure", "when": { "sourcePrefix": "local:" }, "factRefs": ["edge.evidence"], "status": "proposed", "rationale": "A local account inherits the rights of the group it belongs to.", "version": 1, "fixture": "tests/fixtures/v3/attack-positive.json#member-local" },
+    { "id": "MAP-MEMBER-DOMAIN", "group": "member-of", "subject": { "edgeKind": "member-of" }, "technique": "T1078.002", "domain": "enterprise-attack", "mappingType": "exposure", "factRefs": ["edge.evidence"], "status": "proposed", "rationale": "A directory account inherits the rights of the group it belongs to.", "version": 1, "fixture": "tests/fixtures/v3/attack-positive.json#member-domain" },
+    { "id": "MAP-CONTROLS-VSPHERE", "group": "controls", "subject": { "edgeKind": "controls" }, "technique": "T1675", "domain": "enterprise-attack", "mappingType": "exposure", "when": { "sourceType": ["vcenter", "esxi-endpoint", "datacenter", "cluster", "host"] }, "factRefs": ["relationships"], "status": "proposed", "rationale": "The vSphere management hierarchy or ESXi host controls the guest it manages or runs.", "version": 1, "fixture": "tests/fixtures/v3/attack-positive.json#controls-vsphere" },
+    { "id": "MAP-CONTROLS-KVM", "group": "controls", "subject": { "edgeKind": "controls" }, "technique": "T1059.012", "domain": "enterprise-attack", "mappingType": "exposure", "when": { "sourceType": "kvm-host" }, "factRefs": ["relationships"], "status": "proposed", "rationale": "The KVM host controls its guests through the hypervisor command line.", "version": 1, "fixture": "tests/fixtures/v3/attack-positive.json#controls-kvm" },
+    { "id": "MAP-CONTROLS-HYPERV", "group": "controls", "subject": { "edgeKind": "controls" }, "technique": "T1059.001", "domain": "enterprise-attack", "mappingType": "exposure", "when": { "sourceType": ["hyperv-host", "hyperv-cluster"] }, "factRefs": ["relationships"], "status": "proposed", "rationale": "PowerShell Direct / remoting from the Hyper-V host into guests.", "version": 1, "fixture": "tests/fixtures/v3/attack-positive.json#controls-hyperv" },
+    { "id": "MAP-CONTROLS-NSX", "group": "controls", "subject": { "edgeKind": "controls" }, "technique": "T1686", "domain": "enterprise-attack", "mappingType": "exposure", "when": { "sourceType": "nsx-manager" }, "factRefs": ["relationships"], "status": "proposed", "rationale": "NSX Manager rewrites the distributed firewall of the guest; T1562.004 was revoked by T1686 in ATT&CK v19.", "version": 1, "fixture": "tests/fixtures/v3/attack-positive.json#controls-nsx" },
+    { "id": "MAP-NETWORK-ALLOW", "group": "network-allow", "subject": { "edgeKind": "network-allow" }, "technique": "T1021", "domain": "enterprise-attack", "mappingType": "exposure", "factRefs": ["edge.evidence"], "status": "proposed", "rationale": "The collected network policy allows the source to reach the target: a remote service on the target is exposed to it.", "version": 1, "fixture": "tests/fixtures/v3/attack-positive.json#network-allow" },
+    { "id": "MAP-MGMT-SSH", "group": "mgmt-reach", "subject": { "edgeKind": "mgmt-reach" }, "technique": "T1021.004", "domain": "enterprise-attack", "mappingType": "exposure", "when": { "port": 22, "targetFact": { "name": "services", "key": ["TSM-SSH", "sshd", "ssh"], "path": "running", "equals": true } }, "factRefs": ["listening", "services"], "status": "proposed", "rationale": "The source reaches a management interface that listens on port 22 and the target's collected services show an SSH service running. A port alone is not enough (no technique from a port alone).", "version": 1, "fixture": "tests/fixtures/v3/attack-positive.json#mgmt-ssh" },
+    { "id": "MAP-MGMT-ANY", "group": "mgmt-reach", "subject": { "edgeKind": "mgmt-reach" }, "technique": "T1021", "domain": "enterprise-attack", "mappingType": "exposure", "factRefs": ["edge.evidence"], "status": "proposed", "rationale": "The source shares a network with the hypervisor management interface: remote services on that interface are exposed to it.", "version": 1, "fixture": "tests/fixtures/v3/attack-positive.json#mgmt-any" },
+    { "id": "MAP-CRED-EXPOSURE", "group": "credential-exposure", "subject": { "edgeKind": "credential-exposure" }, "technique": "T1552", "domain": "enterprise-attack", "mappingType": "exposure", "factRefs": ["edge.evidence"], "status": "proposed", "rationale": "The source holds stored credentials for the target.", "version": 1, "fixture": "tests/fixtures/v3/attack-positive.json#cred-exposure" },
+    { "id": "MAP-ICS-ADMIN", "group": "ics-admin-of", "subject": { "edgeKind": "admin-of" }, "technique": "T0859", "domain": "ics-attack", "mappingType": "exposure", "when": { "otContext": true }, "factRefs": ["edge.evidence", "scope.zones.purdueLevel"], "status": "proposed", "rationale": "Administrative rights on an asset in a scope zone at Purdue level 0-3: an ICS valid-accounts exposure hypothesis, paired with the Enterprise valid-accounts label of the same hop.", "version": 1, "fixture": "tests/fixtures/v3/attack-positive.json#ics-admin" },
+    { "id": "MAP-ICS-ENTRY-EXT", "group": "ics-entry", "subject": { "edgeKind": "network-allow" }, "technique": "T0822", "domain": "ics-attack", "mappingType": "exposure", "when": { "sourceEntry": true, "otContext": true }, "factRefs": ["scope.entryPoints", "scope.zones.purdueLevel", "edge.evidence"], "status": "proposed", "rationale": "A scope-declared entry point reaches an OT workload (Purdue level 0-3) through the collected network policy: an external remote services exposure hypothesis for the ICS domain.", "version": 1, "fixture": "tests/fixtures/v3/attack-positive.json#ics-entry" },
+    { "id": "MAP-ENTRY-EXT", "group": "entry-ext", "subject": { "edgeKind": "network-allow" }, "technique": "T1133", "domain": "enterprise-attack", "mappingType": "exposure", "when": { "sourceEntry": true, "otContext": true }, "factRefs": ["scope.entryPoints", "scope.zones.purdueLevel", "edge.evidence"], "status": "proposed", "rationale": "Enterprise pair of the ICS external remote services record: a scope-declared entry point reaches an OT workload through the collected network policy.", "version": 1, "fixture": "tests/fixtures/v3/attack-positive.json#ics-entry" },
+    { "id": "MAP-ICS-MGMT", "group": "ics-mgmt-reach", "subject": { "edgeKind": "mgmt-reach" }, "technique": "T0886", "domain": "ics-attack", "mappingType": "exposure", "when": { "otContext": true }, "factRefs": ["edge.evidence", "scope.zones.purdueLevel"], "status": "proposed", "rationale": "The source reaches the management interface of a hypervisor in a scope zone at Purdue level 0-3: an ICS remote services exposure hypothesis.", "version": 1, "fixture": "tests/fixtures/v3/attack-positive.json#ics-mgmt" }
   ]
+}
+'@
+    'data/attack/mappings.schema.json' = @'
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/NextSecurity/VSAT/data/attack/mappings.schema.json",
+  "title": "VSAT ATT&CK mapping records (vsat-attack-mappings/1)",
+  "type": "object",
+  "required": ["format", "unmapped", "mappings"],
+  "properties": {
+    "format": { "const": "vsat-attack-mappings/1" },
+    "notes": { "type": "string" },
+    "unmapped": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["edgeKind", "rationale"],
+        "properties": { "edgeKind": { "type": "string" }, "rationale": { "type": "string", "minLength": 1 } },
+        "additionalProperties": false
+      }
+    },
+    "mappings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "group", "subject", "technique", "domain", "mappingType", "factRefs", "status", "rationale", "version", "fixture"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^MAP-[A-Z0-9-]+$" },
+          "group": { "type": "string", "minLength": 1 },
+          "subject": {
+            "type": "object",
+            "properties": { "edgeKind": { "type": "string" }, "ruleId": { "type": "string" } },
+            "minProperties": 1,
+            "maxProperties": 1,
+            "additionalProperties": false
+          },
+          "technique": { "type": "string" },
+          "domain": { "enum": ["enterprise-attack", "ics-attack"] },
+          "mappingType": { "enum": ["exposure", "mitigation", "telemetry", "impact"] },
+          "when": {
+            "type": "object",
+            "properties": {
+              "sourcePrefix": { "type": ["string", "array"] },
+              "sourceType": { "type": ["string", "array"] },
+              "targetType": { "type": ["string", "array"] },
+              "port": { "type": "integer" },
+              "targetFact": {
+                "type": "object",
+                "required": ["name", "path", "equals"],
+                "properties": { "name": { "type": "string" }, "key": { "type": ["string", "array"] }, "path": { "type": "string" }, "equals": {} },
+                "additionalProperties": false
+              },
+              "otContext": { "const": true },
+              "sourceEntry": { "const": true }
+            },
+            "additionalProperties": false
+          },
+          "factRefs": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+          "status": { "enum": ["proposed", "reviewed", "verified"] },
+          "reviewer": { "type": "string" },
+          "reviewedUtc": { "type": "string" },
+          "sourceRef": { "type": "string" },
+          "rationale": { "type": "string", "minLength": 1 },
+          "version": { "type": "integer", "minimum": 1 },
+          "fixture": { "type": "string", "minLength": 1 }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
 }
 '@
     'data/frameworks/catalogs.json' = @'

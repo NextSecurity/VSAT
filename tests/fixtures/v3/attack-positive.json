@@ -1,0 +1,50 @@
+{
+  "notes": "Positive cases for data/attack/mappings.json. Each record's fixture names one case here; tests/Attack.Tests.ps1 evaluates every case on this graph and expects exactly the listed record ids. Synthetic IDs only.",
+  "graph": {
+    "nodes": {
+      "ad:example\\ops": "group",
+      "upn:ops@example.test": "user",
+      "local:ep-kvm01:ops": "user",
+      "local:ep-kvm01:wheel": "group",
+      "perm:ep-vc01:holder": "object-only",
+      "vsphere:ep-vc01:svc": "user",
+      "ep-vc01:vc": "vcenter",
+      "ep-vc01:host-1": "host",
+      "ep-vc01:vm-1": "vm",
+      "ep-vc01:vm-entry": "vm",
+      "ep-vc01:vm-ot": "vm",
+      "ep-vc01:host-ot": "host",
+      "ep-kvm01:host": "kvm-host",
+      "ep-kvm01:vm/1": "kvm-vm",
+      "ep-hv01:host": "hyperv-host",
+      "ep-hv01:vm/1": "hyperv-vm",
+      "ep-nsx01:mgr": "nsx-manager"
+    },
+    "assets": {
+      "ep-kvm01:host": { "id": "ep-kvm01:host", "type": "kvm-host", "facts": { "services": { "status": "ok", "value": [ { "key": "sshd", "running": false }, { "key": "ssh", "running": true } ] } } },
+      "ep-vc01:host-ot": { "id": "ep-vc01:host-ot", "type": "host", "purdueLevel": 2, "facts": {} },
+      "ep-vc01:vm-ot": { "id": "ep-vc01:vm-ot", "type": "vm", "purdueLevel": 1, "facts": {} }
+    },
+    "scope": { "entryPoints": [ { "assetId": "ep-vc01:vm-entry" } ] },
+    "entries": [ "ep-vc01:vm-entry" ]
+  },
+  "cases": {
+    "admin-domain": { "edge": { "kind": "admin-of", "source": "ad:example\\ops", "target": "ep-kvm01:host" }, "expect": [ "MAP-ADMIN-DOMAIN" ] },
+    "admin-local": { "edge": { "kind": "admin-of", "source": "local:ep-kvm01:ops", "target": "ep-kvm01:host" }, "expect": [ "MAP-ADMIN-LOCAL" ] },
+    "admin-perms": { "edge": { "kind": "admin-of", "source": "perm:ep-vc01:holder", "target": "ep-vc01:vc" }, "expect": [ "MAP-ADMIN-PERMS" ] },
+    "admin-any": { "edge": { "kind": "admin-of", "source": "vsphere:ep-vc01:svc", "target": "ep-vc01:vc" }, "expect": [ "MAP-ADMIN-ANY" ] },
+    "member-local": { "edge": { "kind": "member-of", "source": "local:ep-kvm01:ops", "target": "local:ep-kvm01:wheel" }, "expect": [ "MAP-MEMBER-LOCAL" ] },
+    "member-domain": { "edge": { "kind": "member-of", "source": "upn:ops@example.test", "target": "ad:example\\ops" }, "expect": [ "MAP-MEMBER-DOMAIN" ] },
+    "controls-vsphere": { "edge": { "kind": "controls", "source": "ep-vc01:host-1", "target": "ep-vc01:vm-1" }, "expect": [ "MAP-CONTROLS-VSPHERE" ] },
+    "controls-kvm": { "edge": { "kind": "controls", "source": "ep-kvm01:host", "target": "ep-kvm01:vm/1" }, "expect": [ "MAP-CONTROLS-KVM" ] },
+    "controls-hyperv": { "edge": { "kind": "controls", "source": "ep-hv01:host", "target": "ep-hv01:vm/1" }, "expect": [ "MAP-CONTROLS-HYPERV" ] },
+    "controls-nsx": { "edge": { "kind": "controls", "source": "ep-nsx01:mgr", "target": "ep-vc01:vm-1" }, "expect": [ "MAP-CONTROLS-NSX" ] },
+    "network-allow": { "edge": { "kind": "network-allow", "source": "ep-vc01:vm-1", "target": "ep-kvm01:vm/1" }, "expect": [ "MAP-NETWORK-ALLOW" ] },
+    "mgmt-ssh": { "edge": { "kind": "mgmt-reach", "source": "ep-kvm01:vm/1", "target": "ep-kvm01:host", "ports": [ 22, 16509 ] }, "expect": [ "MAP-MGMT-SSH" ] },
+    "mgmt-any": { "edge": { "kind": "mgmt-reach", "source": "ep-hv01:vm/1", "target": "ep-hv01:host" }, "expect": [ "MAP-MGMT-ANY" ] },
+    "cred-exposure": { "edge": { "kind": "credential-exposure", "source": "ep-vc01:vm-1", "target": "ep-vc01:vc" }, "expect": [ "MAP-CRED-EXPOSURE" ] },
+    "ics-admin": { "edge": { "kind": "admin-of", "source": "ad:example\\ops", "target": "ep-vc01:host-ot" }, "expect": [ "MAP-ADMIN-DOMAIN", "MAP-ICS-ADMIN" ] },
+    "ics-entry": { "edge": { "kind": "network-allow", "source": "ep-vc01:vm-entry", "target": "ep-vc01:vm-ot" }, "expect": [ "MAP-NETWORK-ALLOW", "MAP-ICS-ENTRY-EXT", "MAP-ENTRY-EXT" ] },
+    "ics-mgmt": { "edge": { "kind": "mgmt-reach", "source": "ep-vc01:vm-1", "target": "ep-vc01:host-ot" }, "expect": [ "MAP-MGMT-ANY", "MAP-ICS-MGMT" ] }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "why": "No ICS technique without evidenced OT context: targets have no Purdue level, Purdue level 4 or the DMZ.",
+  "graph": {
+    "nodes": { "ad:example\\ops": "group", "ep-vc01:vm-entry": "vm", "ep-vc01:vm-it": "vm", "ep-vc01:vm-l4": "vm", "ep-vc01:vm-dmz": "vm", "ep-vc01:host-l4": "host", "ep-vc01:host-1": "host" },
+    "assets": {
+      "ep-vc01:vm-l4": { "id": "ep-vc01:vm-l4", "type": "vm", "purdueLevel": 4, "facts": {} },
+      "ep-vc01:vm-dmz": { "id": "ep-vc01:vm-dmz", "type": "vm", "purdueLevel": "dmz", "facts": {} },
+      "ep-vc01:host-l4": { "id": "ep-vc01:host-l4", "type": "host", "purdueLevel": 4, "facts": {} }
+    },
+    "scope": { "entryPoints": [ { "assetId": "ep-vc01:vm-entry" } ] },
+    "entries": [ "ep-vc01:vm-entry" ]
+  },
+  "edges": [
+    { "kind": "admin-of", "source": "ad:example\\ops", "target": "ep-vc01:host-1" },
+    { "kind": "admin-of", "source": "ad:example\\ops", "target": "ep-vc01:host-l4" },
+    { "kind": "network-allow", "source": "ep-vc01:vm-entry", "target": "ep-vc01:vm-it" },
+    { "kind": "network-allow", "source": "ep-vc01:vm-entry", "target": "ep-vc01:vm-l4" },
+    { "kind": "network-allow", "source": "ep-vc01:vm-entry", "target": "ep-vc01:vm-dmz" },
+    { "kind": "mgmt-reach", "source": "ep-vc01:vm-entry", "target": "ep-vc01:host-1" },
+    { "kind": "mgmt-reach", "source": "ep-vc01:vm-entry", "target": "ep-vc01:host-l4" }
+  ],
+  "forbidden": [ "T0859", "T0822", "T0886", "T1133" ]
+}

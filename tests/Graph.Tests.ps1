@@ -967,12 +967,13 @@ Describe 'Blast radius: result shape and fix titles' {
     It 'calls the ATT&CK hook for lazily added edges too' {
         $saved = $script:VsatEdgeAttackHook
         try {
-            $script:VsatEdgeAttackHook = { param($Edge, $Graph) if ($Edge.kind -eq 'mgmt-reach') { @{ technique = 'TEST'; name = 'test' } } }
+            $script:VsatEdgeAttackHook = { param($Edge, $Graph) if ($Edge.kind -eq 'mgmt-reach') { @{ attack = @{ technique = 'TEST'; name = 'test' }; attackMappings = @(@{ id = 'TEST-MAP' }); attackNeedsEvidence = @() } } }
             $ev = Get-XplatEvidence
             $r = Invoke-VsatRules -Evidence $ev -ProfileName standard
             $g = New-VsatSecurityGraph -Context $r.context -Findings $r.findings
             [void](Get-VsatBlastRadius -Graph $g -Context $r.context)
             @($g.edges.Values | Where-Object { $_.kind -eq 'mgmt-reach' -and $_.attack.technique -eq 'TEST' }).Count | Should -BeGreaterThan 0
+            @($g.edges.Values | Where-Object { $_.kind -eq 'mgmt-reach' -and @($_.attackMappings)[0].id -eq 'TEST-MAP' }).Count | Should -BeGreaterThan 0
         }
         finally { $script:VsatEdgeAttackHook = $saved }
     }

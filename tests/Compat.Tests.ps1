@@ -31,6 +31,17 @@ Describe 'VSAT 2.8.0 compatibility' {
         $now.Count | Should -Be $then.Count
         @(Compare-Object $then $now) | Should -BeNullOrEmpty
     }
+    It 'reproduces every 2.8 primary edge label except the port-only one' {
+        # Task 3 (C1): an SSH label now needs a running SSH service on the target, not port 22 alone.
+        $now = @{}; foreach ($e in @($script:Results.analysis.blastRadius.edges)) { $now[[string]$e.id] = $e }
+        @($script:Frozen.analysis.blastRadius.edges).Count | Should -BeGreaterThan 0
+        foreach ($e in @($script:Frozen.analysis.blastRadius.edges)) {
+            $now.ContainsKey([string]$e.id) | Should -BeTrue -Because "edge $($e.id) $($e.kind)"
+            $old = [string]$e.attack.technique; $new = [string]$now[[string]$e.id].attack.technique
+            if ($e.kind -eq 'mgmt-reach' -and $old -eq 'T1021.004' -and @($now[[string]$e.id].attackNeedsEvidence | Where-Object { $_.technique -eq 'T1021.004' }).Count) { $new | Should -Be 'T1021'; continue }
+            $new | Should -Be $old -Because "edge $($e.id) $($e.kind)"
+        }
+    }
     It 'marks the package provenance unverified (legacy, unsigned)' {
         $script:Results.provenance.state | Should -Be 'legacy-unsigned'
     }

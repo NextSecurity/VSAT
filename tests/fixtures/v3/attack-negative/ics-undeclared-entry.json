@@ -1,0 +1,14 @@
+{
+  "why": "An OT workload reached from an automatic entry point (no entryPoints in the scope file) or from a VM that is not an entry point gets no external remote services label.",
+  "graph": {
+    "nodes": { "ep-vc01:vm-rep": "vm", "ep-vc01:vm-ot": "vm", "ep-vc01:vm-other": "vm" },
+    "assets": { "ep-vc01:vm-ot": { "id": "ep-vc01:vm-ot", "type": "vm", "purdueLevel": 1, "facts": {} } },
+    "scope": {},
+    "entries": [ "ep-vc01:vm-rep" ]
+  },
+  "edges": [
+    { "kind": "network-allow", "source": "ep-vc01:vm-rep", "target": "ep-vc01:vm-ot" },
+    { "kind": "network-allow", "source": "ep-vc01:vm-other", "target": "ep-vc01:vm-ot" }
+  ],
+  "forbidden": [ "T0822", "T1133" ]
+}
