@@ -19,6 +19,8 @@ jobs:
         os: [windows-latest, ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # tests/Docs.Tests.ps1 diffs the docs against the v2.8.0 tag
       - name: Install test tooling
         shell: pwsh
         run: |
@@ -76,6 +78,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # tests/Docs.Tests.ps1 diffs the docs against the v2.8.0 tag
       - name: Install Pester 5.7.1 (Windows ships Pester 3.4.0 inbox)
         shell: powershell
         run: |

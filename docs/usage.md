@@ -202,6 +202,9 @@ Sources, all read-only: vCenter and ESXi events (`Get-VIEvent`, window start, at
 | `-CollectOnly` | Write only `assessment.vsat.zip`, `collection.log` and `manifest.json`, then show the receipt code. No findings, no report. Exit `0` on success, `3` when nothing could be collected. |
 | `-Receipt <code>` | With `-Replay`: verify the package against the receipt code read out when it was collected. Match: report banner "Receipt verified". Mismatch: message and exit `3`. |
 | `-AuditPack` | Also write `audit-pack/`: the control matrix as CSV and offline HTML, the sign-off and exception registers, a copy of `assessment.vsat.zip` and a manifest with hashes and the receipt code. Works on live runs, `-Demo` and `-Replay`. See [Audit pack](#audit-pack). |
+| `-ImportEvidence <folder>` | Read the inventory exports listed in the folder's `import.json`, offline. Works with `-Cli`, `-Demo` and `-CollectOnly`, not with `-Replay`. See [Importing inventory](#importing-inventory). |
+| `-Scenario <file>` | Not available in this build yet. <!-- TODO Task 9 --> |
+| `-Plan <file>` | Not available in this build yet. <!-- TODO Task 11 --> |
 | `-SignEvidence <key>` | Sign the package with your own OpenSSH key. See [Signing and verifying evidence](#signing-and-verifying-evidence). |
 | `-VerifyEvidence <zip>` | Check a package and its signature, then replay it. Exits `0`, `2` or `3`, never `1`. See [Signing and verifying evidence](#signing-and-verifying-evidence). |
 | `-TrustedSigners <file>` | OpenSSH `allowed_signers` file for `-VerifyEvidence` and signed attestations in `-ImportEvidence` |
@@ -258,6 +261,8 @@ VSAT records exclusions and reports their effect on completeness. Excepted findi
 
 An incomplete or fatal status takes precedence over a clean finding count. A "complete" run means every applicable planned check reached a known result. It is not a certification.
 
+With `-ImportEvidence`, an invalid `import.json` exits `3` before any output, and a rejected data file makes the run exit `2` (see [Importing inventory](#importing-inventory)). `-VerifyEvidence` has its own codes and never exits `1` (see [Signing and verifying evidence](#signing-and-verifying-evidence)).
+
 ## Outputs
 
 | File | Contents |
@@ -268,12 +273,25 @@ An incomplete or fatal status takes precedence over a clean finding count. A "co
 | `findings.csv` | One row per finding, with formula neutralization |
 | `worklist.csv` | Remediation worklist grouped by work package |
 | `changes.csv` | Engagement timeline: one row per platform change in the window (time, asset, user, category, change, source, checks it touches), with formula neutralization |
-| `attack-layer.json` | MITRE ATT&CK Navigator layer (format 4.5, enterprise-attack): each technique scored by open Blast Radius paths that use it plus failing controls that mitigate it. Open it in the ATT&CK Navigator (Open Existing Layer, Upload from local) |
+| `attack-enterprise-layer.json`, `attack-ics-layer.json` | MITRE ATT&CK Navigator layers (format 4.5), one per domain: each technique scored by open Blast Radius paths that use it plus failing controls that mitigate it. Open them in the ATT&CK Navigator (Open Existing Layer, Upload from local). The ICS layer is empty when no asset has an OT Purdue level. |
+| `attack-layer.json` | Same content as `attack-enterprise-layer.json`, kept for tools written for 2.x |
+| `attack-coverage.json` | Per-technique ATT&CK state for Enterprise and ICS (applicability, assessability, control evidence, telemetry, gaps) and four summary measures, each as numerator and denominator. Detection validation is always `not-assessed`. See [ATT&CK coverage](#attck-coverage). |
+| `twin.json` | Dependency twin: collected and imported assets, typed dependency edges (`runs-on`, `depends-on`, `feeds-power`, `cools`, `managed-by`, `authorized-for`, `routes`, `enforces`, `backed-up-by`, `observed-flow`), sites, redundancy groups, services, gaps and conflicts |
+| `verify.json` | Result of `-VerifyEvidence`. Other runs write a stub with `"status": "not-requested"`. |
 | `collection.log` | Collection log, secrets redacted |
 | `manifest.json` | Versions, timestamps and SHA-256 of every output, plus the package hash and receipt code |
+| `evidence-manifest.json` | Canonical evidence manifest (`vsat-evidence-manifest/1`), inside the zip and beside it: digests of raw evidence, normalized facts, results, ATT&CK catalog and rules, every zipped file with its SHA-256, collection failures and sign-offs. Written once, before the zip. Not written by `-CollectOnly`. |
 | `assessment.vsat.zip` | Evidence package for `-Replay` and `-Baseline` |
+| `assessment.vsat.zip.sig`, `assessment.vsat.zip.sigstatement.json` | With `-SignEvidence`: detached signature and the statement it signs (see [Signing and verifying evidence](#signing-and-verifying-evidence)) |
 | `audit-pack/` | With `-AuditPack`: control matrix, registers, package copy and manifest (see [Audit pack](#audit-pack)) |
-| `assessment.redacted.vsat.zip`, `report.redacted.html` | With `-Redact`: sharing copies with consistent pseudonyms |
+| `assessment.redacted.vsat.zip`, `report.redacted.html` | With `-Redact`: sharing copies with consistent pseudonyms. The redacted zip has its own evidence manifest that names the original manifest's SHA-256 and the redaction method, and holds no map back to the original names. |
+
+<!-- TODO Task 9: scenarios.json row -->
+<!-- TODO Task 11: plan.json and plan.csv rows -->
+<!-- TODO Task 10: report ATT&CK page -->
+<!-- TODO Task 16: report what-if and plan page -->
+
+The report gains a **Dependencies** page (the twin, filtered by site, zone, service, dependency kind and provenance; unknown edges are dashed and labeled "unknown") and an **Evidence** page (digests, collection failures, sign-offs, provenance, and the signature only when the run checked one with `-VerifyEvidence`).
 
 **These outputs describe your infrastructure in detail. Handle them as sensitive.** Share the redacted copies, not the originals.
 
@@ -287,9 +305,55 @@ Every run answers one question: **if this account or VM is compromised, what can
 - **Entry points** default to one representative VM per platform and network, plus every account that administers something. Set `entryPoints` to choose your own (`match`, `zone`, `assetId` or `principal`).
 - **Paths** are built only from collected evidence: admin rights, VM placement, NSX firewall decisions, shared virtual switches and management networks. Hops VSAT cannot verify are listed separately as "collect this to confirm" and are never ranked.
 - `identityDomains` joins `EXAMPLE\user` and `user@example.local` across platforms. `identityGroups` and `credentialStores` add group nesting and stored credentials that VSAT cannot read itself; they are marked operator-declared.
-- Each hop carries a MITRE ATT&CK technique, and `attack-layer.json` opens in the ATT&CK Navigator.
+- Each hop carries a primary MITRE ATT&CK technique plus every other matching technique (`attackMappings`), and the layer files open in the ATT&CK Navigator. See [ATT&CK coverage](#attck-coverage).
 
 Paths are inferred from configuration. They do not account for guest firewalls or upstream ACLs VSAT did not collect.
+
+## ATT&CK coverage
+
+VSAT embeds the MITRE ATT&CK Enterprise and ICS catalogs, release 20.1, and writes one Navigator layer per domain plus `attack-coverage.json`. This is a configuration audit with no detection validation: VSAT reads settings, not logs or alerts, and never claims that an attack would be seen.
+
+- **Mappings are proposed.** Every mapping from a rule or an attack-path edge to a technique ships with status `proposed` until a named reviewer marks it `reviewed`. Today 0 are reviewed. The layers and `attack-coverage.json` show the reviewed count as it is.
+- **No technique from a port alone.** An open port 22 gives the generic T1021 (Remote Services) and an evidence gap. T1021.004 (SSH) also needs a collected service fact that shows SSH running.
+- **ICS techniques need OT context.** They are mapped only when the target asset has Purdue level 0 to 3 from the scope file.
+- **Four measures per domain,** each a numerator and a denominator: catalog size (active techniques loaded against active techniques in the upstream release, 706/706 Enterprise and 104/104 ICS), reviewed mappings, applicable techniques with control evidence, and techniques with unknown applicability. Catalog size is not coverage.
+- **Per technique:** applicability (`applicable`, `not-applicable`, `unknown`), assessability, control evidence (`pass`, `fail`, `mixed`, `unknown`), telemetry (`missing` or `unknown`; logs being present is not detection) and `detectionValidation: not-assessed`. A technique with unknown applicability or control evidence carries a gap with an owner (scope key `gapOwner`, default `assessment operator`) and a reason.
+
+## Importing inventory
+
+`-ImportEvidence <folder>` adds facility, network, identity and backup inventory that VSAT cannot read from the hypervisors: racks, power, cooling, switches, firewall rules, BMCs, identity groups, backup vaults, services and their dependencies. VSAT reads files only. It never calls NetBox, Redfish or any other API, and import needs no account on a target.
+
+```powershell
+.\vsat.ps1 -Demo -Cli -ImportEvidence .\import
+.\vsat.ps1 -Server vc01.example.local -NsxServer nsx01.example.local -Cli -ImportEvidence .\import
+```
+
+The folder holds `import.json` and the files it lists:
+
+```json
+{
+  "format": "vsat-import/1",
+  "sources": [
+    { "id": "dcim", "kind": "site", "file": "sites.csv", "format": "csv", "collectedUtc": "2026-12-01T08:00:00Z", "owner": "facilities", "approvedBy": "it-security" },
+    { "id": "power", "kind": "pdu", "file": "power/pdus.csv", "format": "csv", "collectedUtc": "2026-12-03T10:00:00Z" },
+    { "id": "deps", "kind": "dependency", "file": "deps.json", "format": "json", "collectedUtc": "2026-12-03T10:00:00Z" }
+  ],
+  "reconcile": [ { "a": "import:netinv:sw-a", "b": "import:dcim:sw-01", "basis": "serial", "approvedBy": "it-security" } ]
+}
+```
+
+- **Formats:** `csv` (header row) or `json` (array of objects) in the VSAT format, one record kind per file; `netbox` (a NetBox list export keyed by API path, for example `dcim/devices`) and `redfish` (`Managers`, `Systems` and `Chassis` with members expanded). The schemas are in `data/import-schemas/`.
+- **Kinds:** `site`, `zone`, `conduit`, `rack`, `switch`, `firewall`, `firewall-rule`, `route`, `bmc`, `identity-group`, `identity-member`, `backup-vault`, `backup-job`, `ups`, `pdu`, `generator`, `hvac`, `bms`, `dcim-device`, `service`, `dependency`, `redundancy-group`, `attestation`, `passive-asset`, `observed-flow`, `power-feed`, `prefix`.
+- **Records:** every record needs an `id` unique in its file and becomes asset `import:<sourceId>:<id>`. `dependency` and `observed-flow` records become relationships (`from`, `to`, `type`). A `redundancy-group` needs `mode` (`all` or `any`) and `members` (in CSV, one cell separated by `;`).
+- **Identity:** records are never merged on IP address or name. Records from two sources with the same serial number or UUID are listed as candidates. They are merged in the twin only when a `reconcile` entry approves the pair and both records carry the same value.
+- **Rejected files:** a file that is malformed, larger than 32 MiB, has more than 200 000 rows, nests JSON deeper than 32, has a field longer than 4096 characters, or holds a secret (a private key, an `Authorization` value, an AWS key ID, or a non-empty `password`, `token`, `secret` or similar field) is rejected whole. Its collector shows `error`, the `facility-import` coverage domain is `INCOMPLETE` and the run exits `2`. A `-CollectOnly` run still exits `0`; the replay of its package exits `2`. An invalid `import.json` exits `3` before any output.
+- **Paged or partial native exports** (a NetBox list with `next` set, a Redfish member that is only a link) are rejected, so a partial export never reads as a full inventory.
+- **Attestations:** a manual attestation may carry `<file>.sig` (see [Signing and verifying evidence](#signing-and-verifying-evidence)).
+
+Imported records appear in `twin.json` and the report's Dependencies page. Each node and edge keeps its source record, collection time, owner and status (`observed`, `imported`, `declared` or `unknown`). A dependency on something no file describes shows as an `unknown` node with a gap, never as observed.
+
+<!-- TODO Task 9: what-if scenarios over the twin (-Scenario) -->
+<!-- TODO Task 11: plan overlay (-Plan) and rule RW-IMPORT-FW-BACKUP -->
 
 ## Ransomware readiness
 

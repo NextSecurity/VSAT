@@ -6,6 +6,57 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.0.0] - <!-- TODO Task 19a: release date -->
+
+Adds ATT&CK Enterprise and ICS coverage with numerator and denominator, offline inventory imports with a dependency twin, a canonical evidence manifest, and evidence signing and verification with your own OpenSSH key. 2.x packages replay unchanged. Every ATT&CK and crosswalk mapping ships as proposed; ATT&CK output is a configuration audit with no detection validation. Upgrading: [docs/migration-from-2x.md](docs/migration-from-2x.md).
+
+<!-- TODO Task 9: offline scenario solver (-Scenario, scenarios.json) -->
+<!-- TODO Task 10: report ATT&CK page -->
+<!-- TODO Task 11: plan overlay (-Plan, plan.json, plan.csv) and rule RW-IMPORT-FW-BACKUP -->
+<!-- TODO Task 16: report what-if and plan page -->
+<!-- TODO Task 18: performance numbers and parser fuzzing -->
+<!-- TODO Task 19a: demo with imports, version 3.0.0 -->
+
+### Added
+
+- MITRE ATT&CK Enterprise 20.1 and ICS 20.1 in the embedded catalog, with tactics, techniques and sub-techniques, mitigations, groups, software, campaigns, ICS assets, detection strategies, analytics and data components (IDs, names, links and relationships only). The catalog holds exactly the active upstream techniques: 706 Enterprise and 104 ICS. That is catalog size, not coverage. ATLAS stays separate from the two ATT&CK domains.
+- `data/attack/mappings.json` with a JSON Schema: one record per edge mapping, each with mapping type, rationale, status, version and test fixture. Rule `attack` blocks add one mitigation record per technique. All 286 records ship as `proposed`; 0 are reviewed.
+- ICS technique mappings for OT context only (target asset at Purdue level 0 to 3): T0859 on admin edges, T0886 on management reach, and T0822 with T1133 from declared entry points.
+- `attack-coverage.json`: per technique, applicability, assessability, control evidence, telemetry (`missing` or `unknown`) and `detectionValidation: not-assessed`, plus a gap with owner and reason. Four summary measures per domain, each as numerator and denominator. New scope key `gapOwner` (default `assessment operator`).
+- `attack-enterprise-layer.json` and `attack-ics-layer.json` (Navigator layer format 4.5), filtered by catalog domain. `attack-layer.json` stays and equals the Enterprise layer.
+- `-ImportEvidence <folder>`: offline import of facility, network, identity and backup inventory from `import.json` (format `vsat-import/1`) and the CSV or JSON files it lists, plus native NetBox list exports and Redfish `Managers`, `Systems` and `Chassis` exports. VSAT never calls those APIs. 27 record kinds, from sites and racks to PDUs, firewall rules, backup vaults, services and redundancy groups. New coverage domain `facility-import`. Schemas in `data/import-schemas/`.
+- Records from different sources with the same serial number or UUID are listed in `importCandidates`; nothing is merged on IP address or name.
+- `twin.json`: a dependency twin of collected and imported assets with typed edges (`runs-on`, `depends-on`, `feeds-power`, `cools`, `managed-by`, `authorized-for`, `routes`, `enforces`, `backed-up-by`, `observed-flow`), sites, services with criticality and RTO/RPO, redundancy groups, gaps and conflicts. A dependency on something no file describes is an `unknown` node with a gap. `authorized-for` comes only from identity records, never from connectivity.
+- Report page **Dependencies**: the twin filtered by site, zone, service, dependency kind and provenance, with unknown edges dashed and labeled "unknown", keyboard operable.
+- `evidence-manifest.json` (format `vsat-evidence-manifest/1`), written once before the zip, inside it and beside it: separate digests for raw evidence, normalized facts, results, the ATT&CK catalog and the rules, every zipped file with its SHA-256, collection failures, sign-offs, classification and access restriction. The redacted package gets its own manifest naming the parent manifest's SHA-256 and the redaction method, with no reverse map.
+- `-SignEvidence <key>`: signs a statement holding the evidence manifest's SHA-256, the signer's clock time (asserted, not trusted) and the key fingerprint with your own Ed25519 or ECDSA P-256 key through `ssh-keygen -Y sign` (namespace `vsat-evidence`). Writes `<zip>.sig` and `<zip>.sigstatement.json`; the zip and receipt do not change. Also signs the redacted package with `-Redact`.
+- `-VerifyEvidence <zip>` and `-TrustedSigners <allowed_signers>`: checks every zip entry against the evidence manifest and the signature, writes `verify.json`, prints `Signature:` and `Assessment status:` as separate lines, then replays the package. Exit `0` trusted, `2` unsigned, legacy or self-asserted, `3` on any failure (nothing replayed); never `1`. Key validity is checked at the package's `createdUtc`. A `<zip>.tsr` timestamp token is listed, not checked.
+- Signed manual attestations in `-ImportEvidence` (`<file>.sig`, namespace `vsat-attestation`): records show `signed-trusted`, `signed-self-asserted` or `unsigned`.
+- Report page **Evidence**: digests, collection failures, sign-offs, provenance, how to verify, and the signature only when a `-VerifyEvidence` run checked it.
+- Replayed packages carry `provenance.state`: `legacy-unsigned` (2.x), `manifest-unsigned` (3.0, not verified) or `signed` (after `-VerifyEvidence`).
+- Crosswalk: Commission Implementing Regulation (EU) 2024/2690 (13 Annex points, 273 rows derived from the NIST SP 800-53 rows, all `proposed`), a CyFun entry with 0 controls (no license to redistribute its IDs was confirmed) and NIST SP 800-82 Rev. 3 with the Rev. 4 draft as non-binding guidance. New mapping status `reviewed`, which needs a reviewer and a review date.
+- Release files get a signed build provenance attestation (`actions/attest-build-provenance`, pinned by commit SHA). Check it with `gh attestation verify vsat.ps1 --repo NextSecurity/VSAT` on a connected machine.
+
+### Changed
+
+- Evidence schema `3.0` for new collections and results. The reader accepts schema 2.x and 3.x. VSAT 2.8 cannot replay 3.0 packages.
+- Port 22 alone now gives generic T1021 plus an evidence gap (`attackNeedsEvidence`) instead of T1021.004. T1021.004 needs a collected service fact that shows SSH running.
+- Blast-radius edges carry every matching technique in `attackMappings`; the primary `attack` label is kept.
+- Failure-impact `redundancy` reads `unverified` unless a group is declared. The observed count is kept in `reason`.
+- `data/attack/edge-techniques.json` is replaced by `data/attack/mappings.json`.
+- Layer descriptions say configuration audit, no detection validation, and that every mapping is proposed until reviewed.
+- Crosswalk edition and source references moved from ATT&CK v19.2 to v20.1.
+- The compliance note says the control matrix is not an audit opinion.
+- Canonical JSON and the ATT&CK catalog load are faster, with byte-identical output.
+
+### Security
+
+- A package with duplicate entry names (for example two `evidence.json`) is refused with exit `3`. 2.x read the last one.
+- Import files are bounded (64 files, 32 MiB checked before reading, 200 000 rows, JSON depth 32 checked before parsing, 4096 characters per field), paths must stay inside the import folder, and a file holding a private key, an `Authorization` value, an AWS key ID or a non-empty password, token or similar field is rejected whole. A rejected file makes the run exit `2`, except under `-CollectOnly`, which still exits `0` (its replay exits `2`).
+- `-Redact` pseudonymizes import owners, approvers, record IDs, serial numbers, e-mail addresses and `gapOwner`.
+- `ssh-keygen` is the only process the new modules start, from one function, by absolute path, with VSAT-quoted arguments and a 60 s timeout. An AST test enforces it. Key and `allowed_signers` paths are resolved before use and never written to an output.
+- Threat model rows T15 (imported files), T16 (evidence signing and verification) and T17 (the `ssh-keygen` call).
+
 ## [2.8.0] - 2026-12-16
 
 Adds progress with step timings, a guided start and NSX user name guidance. Fixes a crash when no console input handle is available, a misleading summary after an aborted run, server addresses pasted as URLs, and TLS 1.2 on Windows PowerShell. Windows PowerShell 5.1 is now supported and tested in CI; PowerShell 7.4+ is recommended.
@@ -244,7 +295,8 @@ These 1.x defects are covered by regression fixtures:
 - First release: the VMware vSphere security audit script `vsat.ps1`. It had PowerCLI-based `Ensure-*` checks derived from CIS VMware ESXi benchmark controls, console output and `vsat.log`.
 - The static ESXi patch list `vmware/patches.json`.
 
-[Unreleased]: https://github.com/NextSecurity/VSAT/compare/v2.8.0...HEAD
+[Unreleased]: https://github.com/NextSecurity/VSAT/compare/v3.0.0...HEAD
+[3.0.0]: https://github.com/NextSecurity/VSAT/releases/tag/v3.0.0
 [2.8.0]: https://github.com/NextSecurity/VSAT/releases/tag/v2.8.0
 [2.7.0]: https://github.com/NextSecurity/VSAT/releases/tag/v2.7.0
 [2.6.0]: https://github.com/NextSecurity/VSAT/releases/tag/v2.6.0

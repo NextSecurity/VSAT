@@ -18,6 +18,8 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # tests/Docs.Tests.ps1 diffs the docs against the v2.8.0 tag
       - name: Install Pester
         shell: pwsh
         run: |

@@ -7,9 +7,10 @@ VSAT is written in PowerShell. It is developed as modules and **published as one
 ```text
 src/            PowerShell modules (*.ps1), concatenated in order by the build
 rules/          rule pack (*.json): applicability, expectations per profile, framework refs, mitigation
-data/           advisories.json (dated advisory/build snapshot)
+data/           advisories.json (dated advisory/build snapshot), attack/ (ATT&CK catalog, mapping records),
+                frameworks/ (crosswalk), import-schemas/ (JSON Schemas for imports and the evidence manifest)
 assets/ui/      local guided UI (HTML/CSS/JS, no external resources)
-assets/report/  standalone report template, topology renderer
+assets/report/  standalone report template, topology renderer, views/ (one .js and .css per report page added in 3.0)
 build/          Build-Vsat.ps1 (deterministic single-file build), New-OfflinePackage.ps1 (connected-side builder)
 tests/          Pester 5 tests and synthetic fixtures
 legacy/         preserved 1.x script and patch list
@@ -32,7 +33,11 @@ site/           GitHub Pages landing site
 | Reporting | `results.json`, CSV (formula-neutralized), standalone `report.html` (CSP with hashes), manifest with hashes, evidence ZIP, redacted copies |
 | Local UI server | Loopback listener, per-run token, Host/Origin/custom header validation, fixed typed routes |
 | CLI | Terminal workflow and progress using the same findings model |
-| Replay / import | Safe ZIP import (limits, path validation), schema validation, re-evaluation |
+| Replay / import | Safe ZIP import (limits, path validation, duplicate entry names refused), schema validation (2.x and 3.x), re-evaluation |
+| Facility import (`59-ImportFacility`) | Reads `-ImportEvidence` files (VSAT CSV/JSON, NetBox, Redfish) offline into namespaced assets and relationships; size, depth, row and secret checks reject a file whole |
+| Dependency twin (`72-Twin`) | Builds the typed dependency layer from collected and imported evidence. It shares node IDs with the blast-radius graph but is a separate layer. |
+| ATT&CK (`79-Attack`) | Enterprise and ICS 20.1 catalog, mapping records, per-technique coverage and one Navigator layer per domain |
+| Evidence manifest and signature (`85-EvidenceSignature`) | Canonical evidence manifest, `-SignEvidence` and `-VerifyEvidence` through the local `ssh-keygen` (the only process call in modules 59, 72 and 85, guarded by an AST test) |
 
 ## Data flow
 
@@ -70,6 +75,14 @@ flowchart TB
   RS --> RED[-Redact: redacted copies]
 ```
 
+Not drawn above (3.0): `-ImportEvidence` files enter at normalization next to the collectors; the twin, ATT&CK coverage and the evidence manifest are built from evidence and results; `-SignEvidence` signs after the zip and before the receipt line; `-VerifyEvidence` checks a package before it reaches the replay path.
+<!-- TODO Task 19: redraw this data flow with archify to include imports, twin, coverage, scenarios, plan and signing -->
+<!-- TODO Task 9 and Task 11: 81-Scenario and 82-Plan module rows -->
+
+## Extension points
+
+New analysis registers in `$script:VsatAnalyzers`, new CLI modes in `$script:VsatModeHandlers`, new output files in `$script:VsatOutputWriters` and new summary lines in `$script:VsatSummaryLines` (all in `src/20-Model.ps1`). Report pages register with `VsatViews.register(pageId, label, render)` from `assets/report/views/`.
+
 ## Key design rules
 
 - **Evidence and conclusions are kept separate.** Collectors never decide PASS or FAIL. Rules never call endpoints. This is what makes replay and drift possible.
@@ -80,4 +93,4 @@ flowchart TB
 
 ## Build
 
-`build/Build-Vsat.ps1` concatenates `src/*.ps1` in a fixed order and embeds `rules/*.json`, `data/advisories.json` and `assets/` as data. It writes the root `vsat.ps1` **deterministically**: the same inputs produce byte-identical output. It also generates `docs/coverage.md` from the rule pack. See [../release.md](../release.md).
+`build/Build-Vsat.ps1` concatenates `src/*.ps1` in a fixed order and embeds `rules/*.json`, the JSON under `data/` and `assets/` as data (report views are composed after `report.js` and `report.css`). It writes the root `vsat.ps1` **deterministically**: the same inputs produce byte-identical output. It also generates `docs/coverage.md` from the rule pack. See [../release.md](../release.md).

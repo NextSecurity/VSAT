@@ -1,4 +1,4 @@
-# VSAT data model (schema 2.3, additive over 2.0)
+# VSAT data model (schema 3.0, additive over 2.0)
 
 VSAT separates **evidence** (what was collected) from **results** (what the rule
 engine concluded). Both are JSON, UTF-8, camelCase. All identifiers are stable
@@ -73,7 +73,7 @@ and namespaced by endpoint; names and IP addresses are never used as identity.
   ],
   "relationships": [
     { "source": "ep-vc01:domain-c8", "target": "ep-vc01:host-12",
-      "type": "contains|runs-on|connects|uplink|neighbor|member-of|enforces|applies-to|routes|depends|manages|stores",
+      "type": "contains|runs-on|connects|uplink|neighbor|member-of|enforces|applies-to|routes|depends|manages|stores|feeds-power|cools|backed-up-by|authorized-for|observed-flow",
       "provenance": "vsphere.inventory", "confidence": "observed|inferred", "props": {} }
   ],
   "collection": {
@@ -98,7 +98,7 @@ Fact `status` values: `ok`, `absent` (collected, object/setting does not exist),
 `denied` (permission), `error` (collection failed), `unsupported` (API/version
 does not expose it). Only `ok` and `absent` can yield `PASS`/`FAIL`.
 
-## 2. Results (`results.json`) — consumed by the report and the local UI
+## 2. Results (`results.json`), consumed by the report and the local UI
 
 ```jsonc
 {
@@ -276,7 +276,70 @@ rows; `mappingStatus` is `verified`, `proposed`, `derived` or `legacy-unverified
 also carries `approver`, `compensatingControl` and `ticket`. Scope files may add `signoffs` and the extended exception
 fields. Results from earlier versions have no `compliance`; replaying their evidence adds it.
 
-## 3. Result semantics
+## 3. Schema 3.0 additions
+
+Schema 3.0 is additive. The reader accepts evidence schema 2.x and 3.x and refuses any other major version.
+Readers of 2.x results get new keys only, plus two changed values (failure-impact `redundancy` can be
+`unverified`, and a port-22-only `mgmt-reach` edge has primary `attack` T1021 instead of T1021.004).
+
+**Evidence.**
+
+- Relationship `type` adds `feeds-power`, `cools`, `backed-up-by`, `authorized-for` and `observed-flow` (used by imports).
+- Imported records become assets `import:<sourceId>:<recordId>` with `type` = the record kind, `facts.import = { status, value }`
+  and `provenance = { sourceId, recordId, collectedUtc, validUntil, confidence: imported|declared, owner, approvedBy }`.
+  `dependency` and `observed-flow` records become relationships with `provenance = "import:<sourceId>"`.
+- `import.reconcile` holds the operator-approved pairs; `importCandidates = [{ a, b, basis: uuid|serial, status: proposed|approved }]`
+  lists records from different sources with the same serial number or UUID. Nothing is merged in evidence.
+
+**Results.**
+
+```jsonc
+{
+  "schemaVersion": "3.0",
+  "attack": { "coverage": {
+      "format": "vsat-attack-coverage/1", "statement": "Configuration audit, no detection validation. …",
+      "catalog": { "domains": { "enterprise-attack": { "version": "20.1", "activeTechniques": 706, "tactics": [ … ] } } },
+      "summary": { "enterprise-attack": {
+          "catalogCompleteness": { "numerator": 706, "denominator": 706, "label": "catalog size: …" },
+          "reviewedMappings": { … }, "applicableAssessed": { … }, "unknown": { … } } },
+      "techniques": [ { "key": "enterprise-attack/T1021@20.1", "id": "T1021", "domain": "enterprise-attack",
+          "applicability": "applicable|not-applicable|unknown", "assessability": "automated|manual|unassessed",
+          "controlEvidence": "pass|fail|mixed|unknown", "telemetry": "missing|unknown",
+          "detectionValidation": "not-assessed", "mappings": ["MAP-…"], "gap": { "owner": "assessment operator", "reason": "…" } } ] } },
+  "analysis": {
+    "blastRadius": { "edges": [ { "attack": "T1021", "attackMappings": [ { "id", "technique", "domain", "mappingType", "status" } ],
+                                  "attackNeedsEvidence": [ { "mappingId", "technique", "assetId", "missingFact", "status", "explanation" } ] } ] },
+    "twin": { "nodes": [ … ], "edges": [ … ], "truncated": false, "totals": { "nodes", "edges", "gaps", "conflicts", "twinTruncated" } }
+  },
+  "provenance": { "state": "legacy-unsigned|manifest-unsigned|signed" },   // replays only
+  "evidenceManifest": { … },                                                // replays of 3.0 packages only
+  "verify": { "format": "vsat-verify/1", "outcome": "trusted|self-asserted|unsigned|legacy|invalid", … } // -VerifyEvidence only
+}
+```
+
+`analysis.twin` is the report's projection of the twin (at most 2 000 nodes and 5 000 edges, by service criticality);
+the full twin is in `twin.json`. Twin edge kinds are `runs-on`, `depends-on`, `feeds-power`, `cools`, `managed-by`,
+`authorized-for`, `routes`, `enforces`, `backed-up-by` and `observed-flow`; evidence `depends` maps to `depends-on` and
+`manages A->B` to `managed-by B->A`. Node and edge `status` is `observed`, `imported`, `declared` or `unknown`.
+
+**Mapping record** (`data/attack/mappings.json`, schema `data/attack/mappings.schema.json`):
+`{ id, group, subject: { edgeKind }, technique, domain, mappingType: exposure|mitigation|telemetry|impact, when?, factRefs,
+status: proposed|reviewed|verified, reviewer?, reviewedUtc?, sourceRef?, rationale, version, fixture }`. Inside a `group`
+the first match wins; every group fires. Rule `attack` blocks add one `mitigation` record per technique.
+
+**Evidence manifest** (`evidence-manifest.json`, schema `data/import-schemas/evidence-manifest-1.json`):
+`{ format: "vsat-evidence-manifest/1", tool, runId, createdUtc, classification, accessRestriction,
+digests: { rawEvidence, normalizedFacts, results, catalog, rules }, files: [ { name, sha256, bytes, role } ],
+collectionFailures, signoffs, parent? }`. The redacted package's manifest has `parent = { manifestSha256, redactionMethod }`.
+
+**Signature statement** (`<zip>.sigstatement.json`, signed into `<zip>.sig`, namespace `vsat-evidence`):
+`{ format: "vsat-evidence-signature/1", manifestSha256, package, signedUtc, signerFingerprint, keyType: ED25519|ECDSA-P256,
+timeSource: "signer clock (asserted, not trusted)" }`.
+
+<!-- TODO Task 9: scenarios (results.analysis.scenarios, scenarios.json) -->
+<!-- TODO Task 11: plan (results.analysis.plan, plan.json) -->
+
+## 4. Result semantics
 
 | Result | Meaning |
 |---|---|

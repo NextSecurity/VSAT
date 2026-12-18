@@ -56,6 +56,12 @@ The collector runs elevated on the host (or through PowerShell remoting with an 
 
 The collector needs no root for the AI & GPU reads: `/proc/cmdline`, `/proc/mounts`, `/etc/exports`, `/sys/kernel/iommu_groups`, `/sys/class/iommu` and `/sys/bus/mdev` are world-readable on common distributions, `virsh --readonly domifaddr` works on a read-only connection, and `nvidia-smi -q -x` runs only if it is already on the `PATH`. `lspci` hides PCIe ACS capability details from unprivileged users; VSAT then records the `acs` fact as `unsupported` instead of guessing.
 
+## Imports and signing
+
+`-ImportEvidence` reads exported files from a local folder and needs no account on any target: VSAT never signs in to NetBox, a BMC, a DCIM or any other source. Whoever exports the files needs read access to that source; give VSAT the exported files, never an account. Files that hold a password, token or private key are rejected whole.
+
+`-SignEvidence` and `-VerifyEvidence` need no target account either. Signing needs your own SSH key (a private key file, or its `.pub` file with the key in ssh-agent or on a hardware token); verifying needs only the signers' public keys in an `allowed_signers` file.
+
 ## Missing privileges in results
 
 When a read is denied, VSAT:

@@ -28,12 +28,15 @@
 
 ---
 
-## What's new in 2.8
+## What's new in 3.0
 
-- **Progress you can follow.** Each step prints its status, object count and time. In a terminal, a live line shows items done and an ETA. A step timing table prints before the receipt code, which stays the last line.
-- **`-Guided`.** Asks for the addresses, shows each certificate fingerprint, pins it only after you type `YES`, then asks for the accounts and runs.
-- **Domain accounts.** Login prompts and the UI show the accepted user name formats. A rejected NSX login says what to check. See [accounts](docs/quickstart.md#step-5-pick-the-right-accounts).
-- **Fixes** for URLs and comma lists in `-Server`, the Ctrl+C handle error and TLS 1.2 on Windows PowerShell. Details in the [CHANGELOG](CHANGELOG.md).
+- **ATT&CK Enterprise and ICS.** The embedded catalog is ATT&CK 20.1 for both domains (706 Enterprise and 104 ICS active techniques: catalog size, not coverage). Every run writes one Navigator layer per domain and `attack-coverage.json` with numerator and denominator for each measure. Every mapping is proposed by VSAT until reviewed (0 reviewed today). This is a configuration audit with no detection validation.
+- **Imported inventory and a dependency twin.** `-ImportEvidence` reads facility, network, identity and backup exports from files (VSAT CSV or JSON, NetBox and Redfish JSON) and never calls their APIs. `twin.json` and the report's Dependencies page show what depends on what, with unknown dependencies drawn as unknown.
+- **Signed, checkable evidence.** Every full package (not `-CollectOnly`) carries `evidence-manifest.json`. `-SignEvidence` signs it with your own OpenSSH key; `-VerifyEvidence` checks every file and the signature, then replays the package. A signature proves the package is unchanged and that the signer held the key, nothing more.
+<!-- TODO Task 9: offline what-if scenarios (-Scenario) -->
+<!-- TODO Task 11: plan-only remediation impact (-Plan) -->
+
+Upgrading from 2.x: 2.x packages replay unchanged. Read [docs/migration-from-2x.md](docs/migration-from-2x.md) for the few changed answers.
 
 ### What a run looks like
 
@@ -174,14 +177,24 @@ Each result is one of `PASS`, `FAIL`, `MANUAL`, `NOT_APPLICABLE`, `UNKNOWN` or `
 2. **OT segmentation lens:** give scope zones a Purdue level and six `OT-*` rules check that OT and IT workloads do not share hosts, virtual switches, management planes, admin accounts or network paths.
 3. **Ransomware readiness:** "could one stolen account encrypt every hypervisor and the backups?" Declare your backup systems and VSAT checks whether an attacker path reaches them, whether they run alongside production, and whether production admins also control them. A card shows how many hypervisors each account controls, worst first.
 4. **AI & GPU isolation:** GPU passthrough, vGPU and MIG sharing, IOMMU and interrupt remapping, ACS overrides, SR-IOV next to management traffic, model and dataset storage exposure, and Kubernetes control planes reachable from other workloads. VMs with accelerators are found automatically; declare roles with `aiWorkloads`.
-5. **Audit pack:** `-AuditPack` writes one control matrix across NIST SP 800-53 Rev. 5, IEC 62443-3-3, DISA STIG (vSphere 8) and MITRE ATT&CK mitigations, with your sign-offs for manual checks and your exception register, plus the evidence package and its receipt. CIS works with your own licensed benchmark through the included importer. Every mapping shows its review status (`proposed` or `verified`).
-6. **MITRE ATT&CK mapping:** each attack-path hop and rule is mapped to ATT&CK techniques, and every run writes `attack-layer.json` for the ATT&CK Navigator.
+5. **Audit pack:** `-AuditPack` writes one control matrix across NIST SP 800-53 Rev. 5, IEC 62443-3-3, DISA STIG (vSphere 8) and MITRE ATT&CK mitigations, with your sign-offs for manual checks and your exception register, plus the evidence package and its receipt. CIS works with your own licensed benchmark through the included importer. EU 2024/2690 Annex points are added as proposed rows. Every mapping shows its review status (`proposed`, `reviewed` or `verified`).
+6. **MITRE ATT&CK mapping:** each attack-path hop and rule is mapped to Enterprise and, with OT context, ICS techniques. Every mapping is proposed by VSAT until reviewed. Every run writes one Navigator layer per domain and `attack-coverage.json`. No technique is assigned from an open port alone.
 7. **Drift:** `-Baseline <previous .vsat.zip>` shows new, resolved, changed and unassessed items. Evidence that has disappeared is not treated as a resolved finding.
 8. **Explainable attack paths:** inferred from configuration. Each path lists the firewall rules and prerequisites involved, plus its uncertainty. These paths are not proof of exploitability.
 9. **Failure-impact explorer:** pick a host, uplink, datastore or Edge and see which workloads could be affected. This is a configuration model. VSAT injects no failures.
 10. **Remediation work packages:** findings grouped by corrective action and team, with impact, maintenance window, rollback and validation steps. VSAT writes guidance and never applies changes.
 11. **Audit integrity:** when the customer runs VSAT for you, the report shows what changed during the engagement (from vCenter events, NSX, Windows event logs and KVM host history), earlier runs by the same account, and a warning when log history is too short. `-CollectOnly` shows no findings, and a receipt code (`VSAT-XXXX-XXXX-XXXX-XXXX`) read aloud at the end of the session proves later that the package you received is the one from that session: `-Replay assessment.vsat.zip -Receipt <code>`.
 12. **Collect once, replay, share safely:** `-Replay` re-evaluates saved evidence offline. `-Redact` writes a separate sharing copy that uses consistent pseudonyms.
+13. **Dependency twin:** `-ImportEvidence` adds racks, power, cooling, switches, firewall rules, BMCs, identity groups, backup vaults and service dependencies from offline exports. Records are never merged on IP address or name.
+14. **Evidence signing:** `-SignEvidence <key>` signs the evidence manifest with your own SSH key through `ssh-keygen`; `-VerifyEvidence <zip>` checks it offline. VSAT holds no keys.
+
+To check a signed package:
+
+```powershell
+.\vsat.ps1 -VerifyEvidence .\assessment.vsat.zip -TrustedSigners .\allowed_signers -Cli
+```
+
+Exit `0` means every file matches and the signer is in your `allowed_signers` file; `2` means unsigned, 2.x or self-asserted; `3` means changed or unreadable. See [Signing and verifying evidence](docs/usage.md#signing-and-verifying-evidence).
 
 ## Sample report and topology
 
@@ -196,12 +209,19 @@ Every run writes these files to the output folder:
 | `findings.csv` / `worklist.csv` | Findings and the remediation worklist, protected against spreadsheet formula injection |
 | `changes.csv` | The engagement change timeline: who changed what, when, and which checks it touched |
 | `audit-pack/` | With `-AuditPack`: control matrix (CSV and HTML), sign-off and exception registers, evidence package and manifest |
-| `attack-layer.json` | A MITRE ATT&CK Navigator layer (format 4.5) scored by open attack paths and failing controls |
+| `attack-enterprise-layer.json` / `attack-ics-layer.json` | MITRE ATT&CK Navigator layers (format 4.5) scored by open attack paths and failing controls; `attack-layer.json` is the Enterprise layer under its 2.x name |
+| `attack-coverage.json` | Per-technique ATT&CK state with numerator and denominator per measure |
+| `twin.json` | The dependency twin of collected and imported assets |
+| `verify.json` | The `-VerifyEvidence` result (a `not-requested` stub on other runs) |
 | `collection.log` | Collection log with secrets redacted |
 | `manifest.json` | SHA-256 hashes of all outputs |
+| `evidence-manifest.json` | Canonical evidence manifest: separate digests for evidence, facts, results, catalog and rules, and every zipped file's hash |
 | `assessment.vsat.zip` | Evidence package for `-Replay` and `-Baseline` |
 
-With `-Redact` you also get `assessment.redacted.vsat.zip` and `report.redacted.html`.
+With `-Redact` you also get `assessment.redacted.vsat.zip` and `report.redacted.html`. With `-SignEvidence` you also get `assessment.vsat.zip.sig` and `assessment.vsat.zip.sigstatement.json`.
+<!-- TODO Task 9: scenarios.json; TODO Task 11: plan.json, plan.csv -->
+
+For the full list, see [docs/usage.md](docs/usage.md#outputs).
 
 ## Supported versions
 
@@ -232,7 +252,9 @@ For details, see [docs/offline-package.md](docs/offline-package.md).
 - **Local UI hardening.** The listener binds to loopback only. Each run gets a random token in the URL fragment. VSAT validates Host and Origin, requires a custom-header CSRF check and allows no CORS.
 - **Secrets** are kept in memory only and redacted from logs and outputs. VSAT does not use browser storage and never embeds credentials in reports.
 - **TLS trust** can be pinned per endpoint with `-TrustedThumbprint "host=SHA256"`. VSAT **never changes the global PowerCLI certificate policy**.
-- **Hostile inventory content** is treated as untrusted. Reports use a strict CSP with hashes and safe DOM rendering. CSV formulas are neutralized. ZIP imports have size limits and path validation.
+- **Hostile inventory content** is treated as untrusted. Reports use a strict CSP with hashes and safe DOM rendering. CSV formulas are neutralized. ZIP imports have size limits and path validation, and a zip with duplicate entry names is refused.
+- **Imported files** are bounded (64 files, 32 MiB and 200 000 rows per file) and a file holding a secret is rejected whole. Import makes no network call.
+- **Evidence signing** runs your own `ssh-keygen`, only for `-SignEvidence`, `-VerifyEvidence` and signed attestations. VSAT holds no keys and no crypto code, and never writes the key path to an output.
 
 The full threat model and residual risks are in [docs/threat-model.md](docs/threat-model.md). Recommended least privileges are in [docs/privileges.md](docs/privileges.md).
 
@@ -242,6 +264,8 @@ The full threat model and residual risks are in [docs/threat-model.md](docs/thre
 - Guest operating systems, the physical network beyond LLDP/CDP neighbors, and external backup products are not assessed.
 - In OT environments VSAT audits the virtualization layer that hosts OT workloads. Field devices (PLCs, RTUs) and industrial protocols are out of scope.
 - Attack paths and failure impact are inferred from configuration, not observed.
+- ATT&CK output is a configuration audit with no detection validation. Every ATT&CK and crosswalk mapping is proposed by VSAT until a named reviewer marks it reviewed.
+- A signature proves integrity and key possession, not that the assessment is complete. The signing time comes from the signer's clock and is asserted, not trusted.
 - PowerShell cannot guarantee that secrets are wiped from process memory.
 
 The complete list is in [docs/limitations.md](docs/limitations.md).
@@ -255,6 +279,7 @@ The complete list is in [docs/limitations.md](docs/limitations.md).
 | Security review of `vsat.ps1` | [docs/security-review.md](docs/security-review.md) |
 | Framework mappings | [docs/compliance-mapping.md](docs/compliance-mapping.md) |
 | Offline package | [docs/offline-package.md](docs/offline-package.md) |
+| Migrating from 2.x | [docs/migration-from-2x.md](docs/migration-from-2x.md) |
 | Migrating from 1.x | [docs/migration-from-1x.md](docs/migration-from-1x.md) |
 | Least privileges | [docs/privileges.md](docs/privileges.md) |
 | Threat model | [docs/threat-model.md](docs/threat-model.md) |
