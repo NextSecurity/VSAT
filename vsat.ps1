@@ -189,7 +189,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:VsatVersion = '2.8.0'
-$script:VsatBuildCommit = 'src-489810a1bc1c2ba2'
+$script:VsatBuildCommit = 'src-45bbbb6e8aa14d47'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -948,13 +948,17 @@ $script:VsatProgressScript = {
 # default encoder escapes '<', '>' and '&' as \uXXXX, which this format does not want.
 # String encoding is therefore implemented directly below rather than via JsonSerializer.
 
+$script:VsatJsonEscapeRx = [regex]::new('[\u0000-\u001F"\\\uD800-\uDFFF]')
+
 function ConvertTo-VsatJsonString {
     # Encodes a raw string as a JSON string literal: '"', '\', and control characters
     # (U+0000-U+001F) are escaped; everything else, including '<', '>' and '&', passes
     # through unchanged so output is stable across runtimes.
     param([string]$Value)
+    # Fast path: nothing to escape and no surrogate, so the literal is the string itself.
+    if (-not $script:VsatJsonEscapeRx.IsMatch($Value)) { return '"' + $Value + '"' }
     $inv = [Globalization.CultureInfo]::InvariantCulture
-    $sb = [System.Text.StringBuilder]::new($Value.Length + 2)
+    $sb =[System.Text.StringBuilder]::new($Value.Length + 2)
     [void]$sb.Append('"')
     $i = 0
     while ($i -lt $Value.Length) {
@@ -1009,37 +1013,62 @@ function ConvertTo-VsatJsonString {
 }
 
 function ConvertTo-VsatCanonicalJson {
+    # One loop over an explicit stack instead of one call per value: PowerShell function calls
+    # cost far more than the encoding itself (a recursive form took seconds for the demo lab).
+    # Stack items are values to encode, or [Tuple[string]] tokens appended as they are.
     param([AllowNull()]$Value)
     $inv = [Globalization.CultureInfo]::InvariantCulture
-    if ($null -eq $Value) { return 'null' }
-    if ($Value -is [bool]) { return $(if ($Value) { 'true' } else { 'false' }) }
-    if ($Value -is [datetime]) { return (ConvertTo-VsatJsonString $Value.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', $inv)) }
-    if ($Value -is [string] -or $Value -is [char] -or $Value -is [guid] -or $Value -is [enum]) { return (ConvertTo-VsatJsonString ([string]$Value)) }
-    if ($Value -is [double] -or $Value -is [single] -or $Value -is [decimal]) {
-        if (($Value -is [double] -or $Value -is [single]) -and ([double]::IsNaN($Value) -or [double]::IsInfinity($Value))) { throw 'Canonical JSON: non-finite number' }
-        if ($Value -is [decimal]) { return $Value.ToString($inv) }
-        # Documented divergence from RFC 8785's ECMAScript number form: 'R' round-trips
-        # ('-0' stays '-0' rather than '0', and large/small magnitudes render as '1E+21' /
-        # '1E-07' rather than ECMAScript's '1e+21' / '1e-7'). This format is stable within
-        # .NET 8 (the pinned runtime), so it is an intra-VSAT canonical form, not RFC 8785's.
-        return ([double]$Value).ToString('R', $inv)
+    $sb = [System.Text.StringBuilder]::new()
+    $stack = [System.Collections.Generic.Stack[object]]::new()
+    $stack.Push($Value)
+    while ($stack.Count -gt 0) {
+        $v = $stack.Pop()
+        if ($v -is [System.Tuple[string]]) { [void]$sb.Append($v.Item1); continue }
+        if ($v -is [System.Management.Automation.PSCustomObject]) {
+            $d = [ordered]@{}; foreach ($p in $v.PSObject.Properties) { $d[$p.Name] = $p.Value }
+            $v = $d
+        }
+        if ($null -eq $v) { [void]$sb.Append('null'); continue }
+        if ($v -is [bool]) { [void]$sb.Append($(if ($v) { 'true' } else { 'false' })); continue }
+        $s = $null
+        if ($v -is [datetime]) { $s = $v.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', $inv) }
+        elseif ($v -is [string] -or $v -is [char] -or $v -is [guid] -or $v -is [enum]) { $s = [string]$v }
+        elseif ($v -is [double] -or $v -is [single] -or $v -is [decimal]) {
+            if (($v -is [double] -or $v -is [single]) -and ([double]::IsNaN($v) -or [double]::IsInfinity($v))) { throw 'Canonical JSON: non-finite number' }
+            # Documented divergence from RFC 8785's ECMAScript number form: 'R' round-trips
+            # ('-0' stays '-0' rather than '0', and large/small magnitudes render as '1E+21' /
+            # '1E-07' rather than ECMAScript's '1e+21' / '1e-7'). This format is stable within
+            # .NET 8 (the pinned runtime), so it is an intra-VSAT canonical form, not RFC 8785's.
+            if ($v -is [decimal]) { [void]$sb.Append($v.ToString($inv)) } else { [void]$sb.Append(([double]$v).ToString('R', $inv)) }
+            continue
+        }
+        elseif ($v -is [int] -or $v -is [long] -or $v -is [int16] -or $v -is [byte] -or $v -is [uint32] -or $v -is [uint64] -or $v -is [sbyte] -or $v -is [uint16]) { [void]$sb.Append($v.ToString($inv)); continue }
+        elseif ($v -is [System.Collections.IDictionary]) {
+            $keys = [string[]]@($v.Keys | ForEach-Object { [string]$_ })
+            [Array]::Sort($keys, [StringComparer]::Ordinal)
+            [void]$sb.Append('{')
+            $stack.Push([System.Tuple]::Create('}'))
+            for ($i = $keys.Count - 1; $i -ge 0; $i--) {
+                $stack.Push($v[$keys[$i]])
+                $stack.Push([System.Tuple]::Create($(if ($i -gt 0) { ',' } else { '' }) + (ConvertTo-VsatJsonString $keys[$i]) + ':'))
+            }
+            continue
+        }
+        elseif ($v -is [System.Collections.IEnumerable]) {
+            $items = [System.Collections.Generic.List[object]]::new()
+            foreach ($x in $v) { $items.Add($x) }
+            [void]$sb.Append('[')
+            $stack.Push([System.Tuple]::Create(']'))
+            for ($i = $items.Count - 1; $i -ge 0; $i--) {
+                $stack.Push($items[$i])
+                if ($i -gt 0) { $stack.Push([System.Tuple]::Create(',')) }
+            }
+            continue
+        }
+        else { $s = $v.ToString() }
+        [void]$sb.Append($(if ($script:VsatJsonEscapeRx.IsMatch($s)) { ConvertTo-VsatJsonString $s } else { '"' + $s + '"' }))
     }
-    if ($Value -is [int] -or $Value -is [long] -or $Value -is [int16] -or $Value -is [byte] -or $Value -is [uint32] -or $Value -is [uint64] -or $Value -is [sbyte] -or $Value -is [uint16]) { return $Value.ToString($inv) }
-    if ($Value -is [System.Collections.IDictionary]) {
-        $keys = [string[]]@($Value.Keys | ForEach-Object { [string]$_ })
-        [Array]::Sort($keys, [StringComparer]::Ordinal)
-        $parts = foreach ($k in $keys) { (ConvertTo-VsatJsonString $k) + ':' + (ConvertTo-VsatCanonicalJson $Value[$k]) }
-        return '{' + ($parts -join ',') + '}'
-    }
-    if ($Value -is [System.Management.Automation.PSCustomObject]) {
-        $d = [ordered]@{}; foreach ($p in $Value.PSObject.Properties) { $d[$p.Name] = $p.Value }
-        return (ConvertTo-VsatCanonicalJson $d)
-    }
-    if ($Value -is [System.Collections.IEnumerable]) {
-        $parts = foreach ($i in $Value) { ConvertTo-VsatCanonicalJson $i }
-        return '[' + (@($parts) -join ',') + ']'
-    }
-    return (ConvertTo-VsatJsonString $Value.ToString())
+    return $sb.ToString()
 }
 
 function Get-VsatCanonicalHash {
@@ -8320,7 +8349,7 @@ function Write-VsatOutputs {
     # A writer that fails loses only its own file, never the package. Its last output is the content.
     $extra = @(foreach ($w in @($script:VsatOutputWriters | Sort-Object { [int]$_.order })) {
             try {
-                if ($w.name -notmatch '^[a-z0-9][a-z0-9.-]*$' -or $w.name -in $names) { throw "invalid or reserved file name '$($w.name)'" }
+                if ($w.name -notmatch '^[a-z0-9][a-z0-9.-]*$' -or $w.name -in @($names + 'manifest.json' + 'evidence-manifest.json')) { throw "invalid or reserved file name '$($w.name)'" }
                 $content = [string]@(& $w.write $Evidence $Results)[-1]
                 Write-VsatFile -Path (Join-Path $OutputDir $w.name) -Content $content
                 $w.name
@@ -8330,10 +8359,12 @@ function Write-VsatOutputs {
     $names += $extra
     $manifest = New-VsatManifest -Results $Results -OutputDir $OutputDir -Names $names
     Write-VsatFile -Path (Join-Path $OutputDir 'manifest.json') -Content (ConvertTo-VsatJson $manifest)
+    # Written once, after the pre-receipt manifest.json (which it lists) and before the zip.
+    $parentSha = Write-VsatEvidenceManifest -OutputDir $OutputDir -Names @($names + 'manifest.json') -Results $Results -Evidence $Evidence
     $zip = Join-Path $OutputDir 'assessment.vsat.zip'
-    New-VsatPackage -Path $zip -SourceDir $OutputDir -Names @($names + 'manifest.json')
-    $script:VsatLastReceipt = Complete-VsatReceipt -OutputDir $OutputDir -Manifest $manifest -Names $names
-    $out = @('report.html', 'results.json', 'evidence.json', 'attack-layer.json', 'findings.csv', 'worklist.csv', 'changes.csv', 'collection.log') + $extra + @('manifest.json', 'assessment.vsat.zip')
+    New-VsatPackage -Path $zip -SourceDir $OutputDir -Names @($names + 'manifest.json' + 'evidence-manifest.json')
+    $script:VsatLastReceipt = Complete-VsatReceipt -OutputDir $OutputDir -Manifest $manifest -Names @($names + 'evidence-manifest.json')
+    $out = @('report.html', 'results.json', 'evidence.json', 'attack-layer.json', 'findings.csv', 'worklist.csv', 'changes.csv', 'collection.log') + $extra + @('manifest.json', 'evidence-manifest.json', 'assessment.vsat.zip')
     if ($Redact) {
         $red = Get-VsatRedactedCopy -Evidence $Evidence -Results $Results
         $rdir = Join-Path $OutputDir 'redacted'
@@ -8345,7 +8376,10 @@ function Write-VsatOutputs {
         $rm = New-VsatManifest -Results $red.results -OutputDir $rdir -Names @('evidence.json', 'results.json', 'report.html', 'findings.csv')
         $rm.redacted = $true
         Write-VsatFile -Path (Join-Path $rdir 'manifest.json') -Content (ConvertTo-VsatJson $rm)
-        New-VsatPackage -Path (Join-Path $OutputDir 'assessment.redacted.vsat.zip') -SourceDir $rdir -Names @('evidence.json', 'results.json', 'report.html', 'findings.csv', 'manifest.json')
+        # Built from the redacted objects only; the parent is the original manifest's digest, no reverse map.
+        $rnames = @('evidence.json', 'results.json', 'report.html', 'findings.csv', 'manifest.json')
+        $null = Write-VsatEvidenceManifest -OutputDir $rdir -Names $rnames -Results $red.results -Evidence $red.evidence -Parent ([ordered]@{ manifestSha256 = $parentSha; redactionMethod = 'consistent pseudonyms (Get-VsatRedactedCopy)' })
+        New-VsatPackage -Path (Join-Path $OutputDir 'assessment.redacted.vsat.zip') -SourceDir $rdir -Names @($rnames + 'evidence-manifest.json')
         Copy-Item -LiteralPath (Join-Path $rdir 'report.html') -Destination (Join-Path $OutputDir 'report.redacted.html') -Force
         $out += @('report.redacted.html', 'assessment.redacted.vsat.zip')
     }
@@ -8446,7 +8480,9 @@ function Read-VsatPackage {
     $full = (Resolve-Path -LiteralPath $Path).ProviderPath
     if ($full -match '\.json$') {
         $txt = [System.IO.File]::ReadAllText($full)
-        return [ordered]@{ evidence = (ConvertFrom-VsatJson $txt); integrity = 'not-verified (plain evidence.json)'; manifest = $null; entries = [string[]]@() }
+        $ev = ConvertFrom-VsatJson $txt
+        $script:VsatPackageProvenance = @{ evidence = $ev; provenance = [ordered]@{ state = 'legacy-unsigned' } }
+        return [ordered]@{ evidence = $ev; integrity = 'not-verified (plain evidence.json)'; manifest = $null; entries = [string[]]@(); provenance = $script:VsatPackageProvenance.provenance }
     }
     $zip = [System.IO.Compression.ZipFile]::OpenRead($full)
     try {
@@ -8492,7 +8528,10 @@ function Read-VsatPackage {
         $ev = ConvertFrom-VsatJson $text
         # 3.x reads 2.x packages; facts a 2.x package lacks read as unknown downstream.
         if ([string]$ev.schemaVersion -notmatch '^(2|3)\.') { throw "Unsupported evidence schema version '$($ev.schemaVersion)'." }
-        return [ordered]@{ evidence = $ev; integrity = $integrity; manifest = $manifest; entries = [string[]]@($zip.Entries | ForEach-Object { $_.FullName }) }
+        # A package without evidence-manifest.json (2.x, or a v3 -CollectOnly package) is legacy.
+        $state = if ($seen.ContainsKey('evidence-manifest.json')) { 'manifest-unsigned' } else { 'legacy-unsigned' }
+        $script:VsatPackageProvenance = @{ evidence = $ev; provenance = [ordered]@{ state = $state } }
+        return [ordered]@{ evidence = $ev; integrity = $integrity; manifest = $manifest; entries = [string[]]@($zip.Entries | ForEach-Object { $_.FullName }); provenance = $script:VsatPackageProvenance.provenance }
     }
     finally { $zip.Dispose() }
 }
@@ -9041,6 +9080,89 @@ function New-VsatControlMatrixHtml {
     return $sb.ToString()
 }
 #endregion Audit pack
+
+# ---- src/85-EvidenceSignature.ps1 ----
+#region Evidence manifest (v3)
+# evidence-manifest.json (data/import-schemas/evidence-manifest-1.json): the canonical, versioned
+# record of one evidence package. Written once, before the zip, inside the zip and beside it, and
+# never rewritten. manifest.json is rewritten after the zip for the receipt, so it cannot be the
+# signed object; signing (Task 13) covers this file's sha256 instead.
+
+$script:VsatEvidenceManifestFormat = 'vsat-evidence-manifest/1'
+# The package Read-VsatPackage read last and the evidence object it returned, so the provenance
+# analyzer labels only results computed from that same object (never a later demo or live run).
+$script:VsatPackageProvenance = $null
+
+function Get-VsatNormalizedFactsDigest {
+    # Canonical hash of what the rules read: assets (id, type, facts) sorted by id, and relationships
+    # sorted by their own canonical JSON (they carry no id). Ordinal sorts, same on 5.1 and 7.
+    param([Parameter(Mandatory)]$Evidence)
+    # "<id> NUL <json>" sorts by id first (ids hold no NUL); PowerShell binds [Array]::Sort(keys, items)
+    # to an overload that leaves the items unsorted, so the key rides inside the string. IndexOf takes
+    # the char: the string overload is culture-sensitive on .NET 5+ and ignores NUL.
+    $nul = [string][char]0
+    $assets = [string[]]@($Evidence.assets | Where-Object { $_ } | ForEach-Object { [string]$_.id + $nul + (ConvertTo-VsatCanonicalJson ([ordered]@{ id = $_.id; type = $_.type; facts = $_.facts })) })
+    [Array]::Sort($assets, [StringComparer]::Ordinal)
+    $rels = [string[]]@($Evidence.relationships | Where-Object { $_ } | ForEach-Object { ConvertTo-VsatCanonicalJson $_ })
+    [Array]::Sort($rels, [StringComparer]::Ordinal)
+    $a = @($assets | ForEach-Object { $_.Substring($_.IndexOf([char]0) + 1) }) -join ','
+    return (Get-VsatSha256 -Text ('{"assets":[' + $a + '],"relationships":[' + ($rels -join ',') + ']}'))
+}
+
+function New-VsatEvidenceManifest {
+    # -Names: the package entries already written to -OutputDir (manifest.json included; this file
+    # cannot list itself). -Parent: lineage of a redacted package, never a reverse mapping.
+    param([Parameter(Mandatory)][string]$OutputDir, [Parameter(Mandatory)][string[]]$Names, [Parameter(Mandatory)]$Results, [Parameter(Mandatory)]$Evidence, $Parent)
+    $roles = @{ 'evidence.json' = 'raw-evidence'; 'results.json' = 'results'; 'manifest.json' = 'package-manifest'; 'report.html' = 'report'; 'collection.log' = 'log' }
+    $ruleNames = [string[]]@(Get-VsatEmbeddedNames 'rules/')
+    [Array]::Sort($ruleNames, [StringComparer]::Ordinal)
+    $m = [ordered]@{
+        format = $script:VsatEvidenceManifestFormat
+        tool = [ordered]@{ name = 'VSAT'; version = $script:VsatVersion; buildCommit = $script:VsatBuildCommit }
+        runId = [string]$Results.run.id
+        createdUtc = (Get-VsatUtcNow)
+        classification = 'sensitive infrastructure map'
+        accessRestriction = $(if ($Parent) { 'redacted copy; review before sharing' } else { 'owner-only; share the redacted package' })
+        digests = [ordered]@{
+            rawEvidence = (Get-VsatSha256 -Path (Join-Path $OutputDir 'evidence.json'))
+            normalizedFacts = (Get-VsatNormalizedFactsDigest -Evidence $Evidence)
+            results = (Get-VsatSha256 -Path (Join-Path $OutputDir 'results.json'))
+            catalog = (Get-VsatSha256 -Text (Get-VsatEmbeddedText 'data/attack/attack-catalog.json'))
+            rules = (Get-VsatCanonicalHash @($ruleNames | ForEach-Object { [ordered]@{ name = $_; sha256 = (Get-VsatSha256 -Text (Get-VsatEmbeddedText $_)) } }))
+        }
+        files = @(foreach ($n in $Names) {
+                $p = Join-Path $OutputDir $n
+                [ordered]@{ name = $n; sha256 = (Get-VsatSha256 -Path $p); bytes = (Get-Item -LiteralPath $p).Length; role = $(if ($roles.ContainsKey($n)) { $roles[$n] } else { 'output' }) }
+            })
+        collectionFailures = @(foreach ($c in @($Evidence.collection.collectors)) {
+                if ($c -and [string]$c.status -ne 'ok') { [ordered]@{ collector = [string]$c.name; endpoint = [string]$c.endpoint; status = [string]$c.status; error = $c.error } }
+            })
+        signoffs = @(Get-VsatProp $Evidence.scope 'signoffs' @())
+    }
+    if ($Parent) { $m.parent = $Parent }
+    return $m
+}
+
+function Write-VsatEvidenceManifest {
+    # Canonical JSON, written once. Returns the file's sha256 (the parent digest of a redacted copy).
+    param([Parameter(Mandatory)][string]$OutputDir, [Parameter(Mandatory)][string[]]$Names, [Parameter(Mandatory)]$Results, [Parameter(Mandatory)]$Evidence, $Parent)
+    $path = Join-Path $OutputDir 'evidence-manifest.json'
+    Write-VsatFile -Path $path -Content (ConvertTo-VsatCanonicalJson (New-VsatEvidenceManifest -OutputDir $OutputDir -Names $Names -Results $Results -Evidence $Evidence -Parent $Parent))
+    return (Get-VsatSha256 -Path $path)
+}
+
+# results.provenance on a replay: legacy-unsigned (no evidence manifest), manifest-unsigned
+# (evidence manifest, no signature checked); Task 13 sets signed. Fresh runs carry none.
+$script:VsatAnalyzers.Add(@{
+        name = 'provenance'; order = 0
+        run = {
+            param($Evidence, $Results)
+            $p = $script:VsatPackageProvenance
+            if ($p -and [object]::ReferenceEquals($p.evidence, $Evidence)) { $Results.provenance = $p.provenance }
+        }
+    })
+
+#endregion Evidence manifest (v3)
 
 # ---- src/90-Server.ps1 ----
 #region Local UI server
@@ -13775,6 +13897,75 @@ $script:VsatEmbedded = [ordered]@{
     {"ruleId":"VM-PASTE-DISABLE","framework":"disa-stig-vm-8","control":"VMCH-80-000192","relation":"supports","status":"proposed","basis":"setting 'isolation.tools.paste.disable' appears in STIG check text","sourceRef":"DISA VMware vSphere 8.0 Virtual Machine Security Technical Implementation Guide V2R1 (01 Aug 2024) (U_VMW_vSphere_8-0_Y26M07_STIG.zip sha256 4009353b08bd)"},
     {"ruleId":"VM-SETINFO-LIMIT","framework":"disa-stig-vm-8","control":"VMCH-80-000196","relation":"supports","status":"proposed","basis":"setting 'tools.setInfo.sizeLimit' appears in STIG check text","sourceRef":"DISA VMware vSphere 8.0 Virtual Machine Security Technical Implementation Guide V2R1 (01 Aug 2024) (U_VMW_vSphere_8-0_Y26M07_STIG.zip sha256 4009353b08bd)"}
   ]
+}
+'@
+    'data/import-schemas/evidence-manifest-1.json' = @'
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "evidence-manifest-1.json",
+  "title": "VSAT evidence manifest (vsat-evidence-manifest/1)",
+  "description": "evidence-manifest.json inside assessment.vsat.zip and beside it. Written once before the zip and never rewritten. Serialized as VSAT canonical JSON (ordinal key order, no whitespace; src/21-Canonical.ps1). It cannot list itself. The listed manifest.json and collection.log are the copies inside the zip; the copies beside the zip are rewritten after the zip to add the receipt.",
+  "type": "object",
+  "required": ["format", "tool", "runId", "createdUtc", "classification", "accessRestriction", "digests", "files", "collectionFailures", "signoffs"],
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": "vsat-evidence-manifest/1" },
+    "tool": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": { "name": { "const": "VSAT" }, "version": { "type": "string" }, "buildCommit": { "type": ["string", "null"] } }
+    },
+    "runId": { "type": "string" },
+    "createdUtc": { "type": "string", "format": "date-time" },
+    "classification": { "const": "sensitive infrastructure map" },
+    "accessRestriction": { "enum": ["owner-only; share the redacted package", "redacted copy; review before sharing"] },
+    "digests": {
+      "type": "object",
+      "description": "Lowercase hex SHA-256 values.",
+      "required": ["rawEvidence", "normalizedFacts", "results", "catalog", "rules"],
+      "additionalProperties": false,
+      "properties": {
+        "rawEvidence": { "$ref": "#/$defs/sha256", "description": "Bytes of evidence.json in the package." },
+        "normalizedFacts": { "$ref": "#/$defs/sha256", "description": "UTF-8 bytes of the canonical JSON {\"assets\":[...],\"relationships\":[...]}: assets as {id, type, facts}, sorted by id (ordinal); relationships as recorded, sorted by their own canonical JSON (ordinal)." },
+        "results": { "$ref": "#/$defs/sha256", "description": "Bytes of results.json in the package." },
+        "catalog": { "$ref": "#/$defs/sha256", "description": "UTF-8 bytes of the embedded data/attack/attack-catalog.json (line endings LF)." },
+        "rules": { "$ref": "#/$defs/sha256", "description": "Canonical JSON of [{name, sha256}] over the embedded rules/*.json, names in ordinal order, each sha256 over the file's UTF-8 bytes (line endings LF)." }
+      }
+    },
+    "files": {
+      "type": "array",
+      "description": "Every other entry of the zip, in package order.",
+      "items": {
+        "type": "object",
+        "required": ["name", "sha256", "bytes", "role"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string" },
+          "sha256": { "$ref": "#/$defs/sha256" },
+          "bytes": { "type": "integer", "minimum": 0 },
+          "role": { "enum": ["raw-evidence", "results", "package-manifest", "report", "log", "output"] }
+        }
+      }
+    },
+    "collectionFailures": {
+      "type": "array",
+      "description": "Collectors whose status is not ok.",
+      "items": {
+        "type": "object",
+        "required": ["collector", "endpoint", "status", "error"],
+        "properties": { "collector": { "type": "string" }, "endpoint": { "type": "string" }, "status": { "type": "string" }, "error": { "type": ["string", "null"] } }
+      }
+    },
+    "signoffs": { "type": "array", "description": "scope.signoffs as recorded." },
+    "parent": {
+      "type": "object",
+      "description": "Only in a redacted package: the original package's evidence-manifest.json digest. No reverse mapping is stored anywhere.",
+      "required": ["manifestSha256", "redactionMethod"],
+      "additionalProperties": false,
+      "properties": { "manifestSha256": { "$ref": "#/$defs/sha256" }, "redactionMethod": { "const": "consistent pseudonyms (Get-VsatRedactedCopy)" } }
+    }
+  },
+  "$defs": { "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" } }
 }
 '@
     'data/import-schemas/README.json' = @'

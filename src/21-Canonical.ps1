@@ -7,13 +7,17 @@
 # default encoder escapes '<', '>' and '&' as \uXXXX, which this format does not want.
 # String encoding is therefore implemented directly below rather than via JsonSerializer.
 
+$script:VsatJsonEscapeRx = [regex]::new('[\u0000-\u001F"\\\uD800-\uDFFF]')
+
 function ConvertTo-VsatJsonString {
     # Encodes a raw string as a JSON string literal: '"', '\', and control characters
     # (U+0000-U+001F) are escaped; everything else, including '<', '>' and '&', passes
     # through unchanged so output is stable across runtimes.
     param([string]$Value)
+    # Fast path: nothing to escape and no surrogate, so the literal is the string itself.
+    if (-not $script:VsatJsonEscapeRx.IsMatch($Value)) { return '"' + $Value + '"' }
     $inv = [Globalization.CultureInfo]::InvariantCulture
-    $sb = [System.Text.StringBuilder]::new($Value.Length + 2)
+    $sb =[System.Text.StringBuilder]::new($Value.Length + 2)
     [void]$sb.Append('"')
     $i = 0
     while ($i -lt $Value.Length) {
@@ -68,37 +72,62 @@ function ConvertTo-VsatJsonString {
 }
 
 function ConvertTo-VsatCanonicalJson {
+    # One loop over an explicit stack instead of one call per value: PowerShell function calls
+    # cost far more than the encoding itself (a recursive form took seconds for the demo lab).
+    # Stack items are values to encode, or [Tuple[string]] tokens appended as they are.
     param([AllowNull()]$Value)
     $inv = [Globalization.CultureInfo]::InvariantCulture
-    if ($null -eq $Value) { return 'null' }
-    if ($Value -is [bool]) { return $(if ($Value) { 'true' } else { 'false' }) }
-    if ($Value -is [datetime]) { return (ConvertTo-VsatJsonString $Value.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', $inv)) }
-    if ($Value -is [string] -or $Value -is [char] -or $Value -is [guid] -or $Value -is [enum]) { return (ConvertTo-VsatJsonString ([string]$Value)) }
-    if ($Value -is [double] -or $Value -is [single] -or $Value -is [decimal]) {
-        if (($Value -is [double] -or $Value -is [single]) -and ([double]::IsNaN($Value) -or [double]::IsInfinity($Value))) { throw 'Canonical JSON: non-finite number' }
-        if ($Value -is [decimal]) { return $Value.ToString($inv) }
-        # Documented divergence from RFC 8785's ECMAScript number form: 'R' round-trips
-        # ('-0' stays '-0' rather than '0', and large/small magnitudes render as '1E+21' /
-        # '1E-07' rather than ECMAScript's '1e+21' / '1e-7'). This format is stable within
-        # .NET 8 (the pinned runtime), so it is an intra-VSAT canonical form, not RFC 8785's.
-        return ([double]$Value).ToString('R', $inv)
+    $sb = [System.Text.StringBuilder]::new()
+    $stack = [System.Collections.Generic.Stack[object]]::new()
+    $stack.Push($Value)
+    while ($stack.Count -gt 0) {
+        $v = $stack.Pop()
+        if ($v -is [System.Tuple[string]]) { [void]$sb.Append($v.Item1); continue }
+        if ($v -is [System.Management.Automation.PSCustomObject]) {
+            $d = [ordered]@{}; foreach ($p in $v.PSObject.Properties) { $d[$p.Name] = $p.Value }
+            $v = $d
+        }
+        if ($null -eq $v) { [void]$sb.Append('null'); continue }
+        if ($v -is [bool]) { [void]$sb.Append($(if ($v) { 'true' } else { 'false' })); continue }
+        $s = $null
+        if ($v -is [datetime]) { $s = $v.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', $inv) }
+        elseif ($v -is [string] -or $v -is [char] -or $v -is [guid] -or $v -is [enum]) { $s = [string]$v }
+        elseif ($v -is [double] -or $v -is [single] -or $v -is [decimal]) {
+            if (($v -is [double] -or $v -is [single]) -and ([double]::IsNaN($v) -or [double]::IsInfinity($v))) { throw 'Canonical JSON: non-finite number' }
+            # Documented divergence from RFC 8785's ECMAScript number form: 'R' round-trips
+            # ('-0' stays '-0' rather than '0', and large/small magnitudes render as '1E+21' /
+            # '1E-07' rather than ECMAScript's '1e+21' / '1e-7'). This format is stable within
+            # .NET 8 (the pinned runtime), so it is an intra-VSAT canonical form, not RFC 8785's.
+            if ($v -is [decimal]) { [void]$sb.Append($v.ToString($inv)) } else { [void]$sb.Append(([double]$v).ToString('R', $inv)) }
+            continue
+        }
+        elseif ($v -is [int] -or $v -is [long] -or $v -is [int16] -or $v -is [byte] -or $v -is [uint32] -or $v -is [uint64] -or $v -is [sbyte] -or $v -is [uint16]) { [void]$sb.Append($v.ToString($inv)); continue }
+        elseif ($v -is [System.Collections.IDictionary]) {
+            $keys = [string[]]@($v.Keys | ForEach-Object { [string]$_ })
+            [Array]::Sort($keys, [StringComparer]::Ordinal)
+            [void]$sb.Append('{')
+            $stack.Push([System.Tuple]::Create('}'))
+            for ($i = $keys.Count - 1; $i -ge 0; $i--) {
+                $stack.Push($v[$keys[$i]])
+                $stack.Push([System.Tuple]::Create($(if ($i -gt 0) { ',' } else { '' }) + (ConvertTo-VsatJsonString $keys[$i]) + ':'))
+            }
+            continue
+        }
+        elseif ($v -is [System.Collections.IEnumerable]) {
+            $items = [System.Collections.Generic.List[object]]::new()
+            foreach ($x in $v) { $items.Add($x) }
+            [void]$sb.Append('[')
+            $stack.Push([System.Tuple]::Create(']'))
+            for ($i = $items.Count - 1; $i -ge 0; $i--) {
+                $stack.Push($items[$i])
+                if ($i -gt 0) { $stack.Push([System.Tuple]::Create(',')) }
+            }
+            continue
+        }
+        else { $s = $v.ToString() }
+        [void]$sb.Append($(if ($script:VsatJsonEscapeRx.IsMatch($s)) { ConvertTo-VsatJsonString $s } else { '"' + $s + '"' }))
     }
-    if ($Value -is [int] -or $Value -is [long] -or $Value -is [int16] -or $Value -is [byte] -or $Value -is [uint32] -or $Value -is [uint64] -or $Value -is [sbyte] -or $Value -is [uint16]) { return $Value.ToString($inv) }
-    if ($Value -is [System.Collections.IDictionary]) {
-        $keys = [string[]]@($Value.Keys | ForEach-Object { [string]$_ })
-        [Array]::Sort($keys, [StringComparer]::Ordinal)
-        $parts = foreach ($k in $keys) { (ConvertTo-VsatJsonString $k) + ':' + (ConvertTo-VsatCanonicalJson $Value[$k]) }
-        return '{' + ($parts -join ',') + '}'
-    }
-    if ($Value -is [System.Management.Automation.PSCustomObject]) {
-        $d = [ordered]@{}; foreach ($p in $Value.PSObject.Properties) { $d[$p.Name] = $p.Value }
-        return (ConvertTo-VsatCanonicalJson $d)
-    }
-    if ($Value -is [System.Collections.IEnumerable]) {
-        $parts = foreach ($i in $Value) { ConvertTo-VsatCanonicalJson $i }
-        return '[' + (@($parts) -join ',') + ']'
-    }
-    return (ConvertTo-VsatJsonString $Value.ToString())
+    return $sb.ToString()
 }
 
 function Get-VsatCanonicalHash {

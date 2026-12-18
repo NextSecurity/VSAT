@@ -129,8 +129,9 @@ Describe 'v3 seams' {
         $script:VsatOutputWriters.Add(@{ name = 'v3-test.json'; order = 50; write = { param($Evidence, $Results) 'stray'; '{"rules":' + @($Results.rules).Count + '}' } })
         $script:VsatOutputWriters.Add(@{ name = 'v3-broken.json'; order = 40; write = { param($Evidence, $Results) throw 'writer bug' } })
         $script:VsatOutputWriters.Add(@{ name = 'results.json'; order = 45; write = { param($Evidence, $Results) '{}' } })
+        $script:VsatOutputWriters.Add(@{ name = 'evidence-manifest.json'; order = 46; write = { param($Evidence, $Results) '{}' } })
         try { $files = Write-VsatOutputs -Evidence $script:Ev -Results $script:Res -OutputDir $out }
-        finally { 1..3 | ForEach-Object { $script:VsatOutputWriters.RemoveAt($script:VsatOutputWriters.Count - 1) } }
+        finally { 1..4 | ForEach-Object { $script:VsatOutputWriters.RemoveAt($script:VsatOutputWriters.Count - 1) } }
         # A failing or clashing writer loses only its own file; the package and receipt are still written.
         Join-Path $out 'v3-broken.json' | Should -Not -Exist
         (Get-Content -Raw (Join-Path $out 'results.json') | ConvertFrom-Json).findings | Should -Not -BeNullOrEmpty
@@ -139,6 +140,7 @@ Describe 'v3 seams' {
         (Get-Content -Raw (Join-Path $out 'v3-test.json') | ConvertFrom-Json).rules | Should -Be @($script:Res.rules).Count
         (Get-Content -Raw (Join-Path $out 'manifest.json') | ConvertFrom-Json).files.name | Should -Contain 'v3-test.json'
         (Read-VsatPackage -Path (Join-Path $out 'assessment.vsat.zip')).entries | Should -Contain 'v3-test.json'
+        (Get-Content -Raw (Join-Path $out 'evidence-manifest.json') | ConvertFrom-Json).format | Should -Be 'vsat-evidence-manifest/1'
     }
     It 'runs registered analyzers in order and survives one that throws' {
         $script:VsatAnalyzers.Add(@{ name = 'seam-b'; order = 20; run = { param($Evidence, $Results) throw "seam-a ran first: $($Results.analysis.Contains('seam-a'))" } })

@@ -239,7 +239,7 @@ function Write-VsatOutputs {
     # A writer that fails loses only its own file, never the package. Its last output is the content.
     $extra = @(foreach ($w in @($script:VsatOutputWriters | Sort-Object { [int]$_.order })) {
             try {
-                if ($w.name -notmatch '^[a-z0-9][a-z0-9.-]*$' -or $w.name -in $names) { throw "invalid or reserved file name '$($w.name)'" }
+                if ($w.name -notmatch '^[a-z0-9][a-z0-9.-]*$' -or $w.name -in @($names + 'manifest.json' + 'evidence-manifest.json')) { throw "invalid or reserved file name '$($w.name)'" }
                 $content = [string]@(& $w.write $Evidence $Results)[-1]
                 Write-VsatFile -Path (Join-Path $OutputDir $w.name) -Content $content
                 $w.name
@@ -249,10 +249,12 @@ function Write-VsatOutputs {
     $names += $extra
     $manifest = New-VsatManifest -Results $Results -OutputDir $OutputDir -Names $names
     Write-VsatFile -Path (Join-Path $OutputDir 'manifest.json') -Content (ConvertTo-VsatJson $manifest)
+    # Written once, after the pre-receipt manifest.json (which it lists) and before the zip.
+    $parentSha = Write-VsatEvidenceManifest -OutputDir $OutputDir -Names @($names + 'manifest.json') -Results $Results -Evidence $Evidence
     $zip = Join-Path $OutputDir 'assessment.vsat.zip'
-    New-VsatPackage -Path $zip -SourceDir $OutputDir -Names @($names + 'manifest.json')
-    $script:VsatLastReceipt = Complete-VsatReceipt -OutputDir $OutputDir -Manifest $manifest -Names $names
-    $out = @('report.html', 'results.json', 'evidence.json', 'attack-layer.json', 'findings.csv', 'worklist.csv', 'changes.csv', 'collection.log') + $extra + @('manifest.json', 'assessment.vsat.zip')
+    New-VsatPackage -Path $zip -SourceDir $OutputDir -Names @($names + 'manifest.json' + 'evidence-manifest.json')
+    $script:VsatLastReceipt = Complete-VsatReceipt -OutputDir $OutputDir -Manifest $manifest -Names @($names + 'evidence-manifest.json')
+    $out = @('report.html', 'results.json', 'evidence.json', 'attack-layer.json', 'findings.csv', 'worklist.csv', 'changes.csv', 'collection.log') + $extra + @('manifest.json', 'evidence-manifest.json', 'assessment.vsat.zip')
     if ($Redact) {
         $red = Get-VsatRedactedCopy -Evidence $Evidence -Results $Results
         $rdir = Join-Path $OutputDir 'redacted'
@@ -264,7 +266,10 @@ function Write-VsatOutputs {
         $rm = New-VsatManifest -Results $red.results -OutputDir $rdir -Names @('evidence.json', 'results.json', 'report.html', 'findings.csv')
         $rm.redacted = $true
         Write-VsatFile -Path (Join-Path $rdir 'manifest.json') -Content (ConvertTo-VsatJson $rm)
-        New-VsatPackage -Path (Join-Path $OutputDir 'assessment.redacted.vsat.zip') -SourceDir $rdir -Names @('evidence.json', 'results.json', 'report.html', 'findings.csv', 'manifest.json')
+        # Built from the redacted objects only; the parent is the original manifest's digest, no reverse map.
+        $rnames = @('evidence.json', 'results.json', 'report.html', 'findings.csv', 'manifest.json')
+        $null = Write-VsatEvidenceManifest -OutputDir $rdir -Names $rnames -Results $red.results -Evidence $red.evidence -Parent ([ordered]@{ manifestSha256 = $parentSha; redactionMethod = 'consistent pseudonyms (Get-VsatRedactedCopy)' })
+        New-VsatPackage -Path (Join-Path $OutputDir 'assessment.redacted.vsat.zip') -SourceDir $rdir -Names @($rnames + 'evidence-manifest.json')
         Copy-Item -LiteralPath (Join-Path $rdir 'report.html') -Destination (Join-Path $OutputDir 'report.redacted.html') -Force
         $out += @('report.redacted.html', 'assessment.redacted.vsat.zip')
     }
@@ -365,7 +370,9 @@ function Read-VsatPackage {
     $full = (Resolve-Path -LiteralPath $Path).ProviderPath
     if ($full -match '\.json$') {
         $txt = [System.IO.File]::ReadAllText($full)
-        return [ordered]@{ evidence = (ConvertFrom-VsatJson $txt); integrity = 'not-verified (plain evidence.json)'; manifest = $null; entries = [string[]]@() }
+        $ev = ConvertFrom-VsatJson $txt
+        $script:VsatPackageProvenance = @{ evidence = $ev; provenance = [ordered]@{ state = 'legacy-unsigned' } }
+        return [ordered]@{ evidence = $ev; integrity = 'not-verified (plain evidence.json)'; manifest = $null; entries = [string[]]@(); provenance = $script:VsatPackageProvenance.provenance }
     }
     $zip = [System.IO.Compression.ZipFile]::OpenRead($full)
     try {
@@ -411,7 +418,10 @@ function Read-VsatPackage {
         $ev = ConvertFrom-VsatJson $text
         # 3.x reads 2.x packages; facts a 2.x package lacks read as unknown downstream.
         if ([string]$ev.schemaVersion -notmatch '^(2|3)\.') { throw "Unsupported evidence schema version '$($ev.schemaVersion)'." }
-        return [ordered]@{ evidence = $ev; integrity = $integrity; manifest = $manifest; entries = [string[]]@($zip.Entries | ForEach-Object { $_.FullName }) }
+        # A package without evidence-manifest.json (2.x, or a v3 -CollectOnly package) is legacy.
+        $state = if ($seen.ContainsKey('evidence-manifest.json')) { 'manifest-unsigned' } else { 'legacy-unsigned' }
+        $script:VsatPackageProvenance = @{ evidence = $ev; provenance = [ordered]@{ state = $state } }
+        return [ordered]@{ evidence = $ev; integrity = $integrity; manifest = $manifest; entries = [string[]]@($zip.Entries | ForEach-Object { $_.FullName }); provenance = $script:VsatPackageProvenance.provenance }
     }
     finally { $zip.Dispose() }
 }

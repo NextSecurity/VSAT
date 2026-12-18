@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "evidence-manifest-1.json",
+  "title": "VSAT evidence manifest (vsat-evidence-manifest/1)",
+  "description": "evidence-manifest.json inside assessment.vsat.zip and beside it. Written once before the zip and never rewritten. Serialized as VSAT canonical JSON (ordinal key order, no whitespace; src/21-Canonical.ps1). It cannot list itself. The listed manifest.json and collection.log are the copies inside the zip; the copies beside the zip are rewritten after the zip to add the receipt.",
+  "type": "object",
+  "required": ["format", "tool", "runId", "createdUtc", "classification", "accessRestriction", "digests", "files", "collectionFailures", "signoffs"],
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": "vsat-evidence-manifest/1" },
+    "tool": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": { "name": { "const": "VSAT" }, "version": { "type": "string" }, "buildCommit": { "type": ["string", "null"] } }
+    },
+    "runId": { "type": "string" },
+    "createdUtc": { "type": "string", "format": "date-time" },
+    "classification": { "const": "sensitive infrastructure map" },
+    "accessRestriction": { "enum": ["owner-only; share the redacted package", "redacted copy; review before sharing"] },
+    "digests": {
+      "type": "object",
+      "description": "Lowercase hex SHA-256 values.",
+      "required": ["rawEvidence", "normalizedFacts", "results", "catalog", "rules"],
+      "additionalProperties": false,
+      "properties": {
+        "rawEvidence": { "$ref": "#/$defs/sha256", "description": "Bytes of evidence.json in the package." },
+        "normalizedFacts": { "$ref": "#/$defs/sha256", "description": "UTF-8 bytes of the canonical JSON {\"assets\":[...],\"relationships\":[...]}: assets as {id, type, facts}, sorted by id (ordinal); relationships as recorded, sorted by their own canonical JSON (ordinal)." },
+        "results": { "$ref": "#/$defs/sha256", "description": "Bytes of results.json in the package." },
+        "catalog": { "$ref": "#/$defs/sha256", "description": "UTF-8 bytes of the embedded data/attack/attack-catalog.json (line endings LF)." },
+        "rules": { "$ref": "#/$defs/sha256", "description": "Canonical JSON of [{name, sha256}] over the embedded rules/*.json, names in ordinal order, each sha256 over the file's UTF-8 bytes (line endings LF)." }
+      }
+    },
+    "files": {
+      "type": "array",
+      "description": "Every other entry of the zip, in package order.",
+      "items": {
+        "type": "object",
+        "required": ["name", "sha256", "bytes", "role"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string" },
+          "sha256": { "$ref": "#/$defs/sha256" },
+          "bytes": { "type": "integer", "minimum": 0 },
+          "role": { "enum": ["raw-evidence", "results", "package-manifest", "report", "log", "output"] }
+        }
+      }
+    },
+    "collectionFailures": {
+      "type": "array",
+      "description": "Collectors whose status is not ok.",
+      "items": {
+        "type": "object",
+        "required": ["collector", "endpoint", "status", "error"],
+        "properties": { "collector": { "type": "string" }, "endpoint": { "type": "string" }, "status": { "type": "string" }, "error": { "type": ["string", "null"] } }
+      }
+    },
+    "signoffs": { "type": "array", "description": "scope.signoffs as recorded." },
+    "parent": {
+      "type": "object",
+      "description": "Only in a redacted package: the original package's evidence-manifest.json digest. No reverse mapping is stored anywhere.",
+      "required": ["manifestSha256", "redactionMethod"],
+      "additionalProperties": false,
+      "properties": { "manifestSha256": { "$ref": "#/$defs/sha256" }, "redactionMethod": { "const": "consistent pseudonyms (Get-VsatRedactedCopy)" } }
+    }
+  },
+  "$defs": { "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" } }
+}

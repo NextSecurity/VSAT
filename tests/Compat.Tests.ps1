@@ -31,8 +31,7 @@ Describe 'VSAT 2.8.0 compatibility' {
         $now.Count | Should -Be $then.Count
         @(Compare-Object $then $now) | Should -BeNullOrEmpty
     }
-    It 'marks the package provenance unverified (legacy, unsigned)' -Skip:$true {
-        # Task 12 adds results.provenance and removes this skip.
+    It 'marks the package provenance unverified (legacy, unsigned)' {
         $script:Results.provenance.state | Should -Be 'legacy-unsigned'
     }
 }
