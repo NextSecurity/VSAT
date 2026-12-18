@@ -25,6 +25,8 @@ var VsatTwinView = (function () {
   function num(v) { const n = Number(v); return isFinite(n) ? n : 0; }
   function fmtN(v) { return num(v).toLocaleString('en-US'); }
   function ord(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
+  // ISO UTC -> 'YYYY-MM-DD HH:MM UTC' (seconds dropped); anything else is shown as written.
+  function when(v) { return str(v).replace('T', ' ').replace(/:\d\d(\.\d+)?Z$/, ' UTC'); }
   function ends(e) { return REVERSED[e.kind] ? { consumer: e.target, provider: e.source } : { consumer: e.source, provider: e.target }; }
 
   // ------------------------------------------------------------------ model (pure)
@@ -109,7 +111,7 @@ var VsatTwinView = (function () {
       return {
         id: str(e.id), source: x.source, target: x.target, sourceName: nameOf(x.source), targetName: nameOf(x.target), kind: x.kind,
         status: x.status, dashed: x.status === 'unknown', label: x.status, confidence: str(e.confidence), sourceRecordId: str(e.sourceRecordId),
-        collectedUtc: str(e.collectedUtc), validUntil: str(e.validUntil), owner: str(e.owner)
+        collectedUtc: str(e.collectedUtc), collected: when(e.collectedUtc), owner: str(e.owner)
       };
     });
 
@@ -198,7 +200,6 @@ var VsatTwinView = (function () {
     return el;
   }
   function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
-  function when(v) { return str(v).replace('T', ' ').replace(/(:\d\d)(\.\d+)?Z$/, ' UTC').replace(/:\d\d UTC$/, ' UTC'); }
   function fit(t, max) { return t.length > max ? t.slice(0, max - 1) + '…' : t; }
   function prov(status) { return h('span', { class: 'tw-prov tw-p-' + status }, status); }
 
@@ -305,7 +306,7 @@ var VsatTwinView = (function () {
           { label: 'Provenance', get: function (r) { return prov(r.status); } },
           { label: 'Confidence', get: function (r) { return r.confidence; }, cls: 'tw-nw' },
           { label: 'Source record', get: function (r) { return h('span', { class: 'mono' }, r.sourceRecordId); } },
-          { label: 'Collected', get: function (r) { return when(r.collectedUtc); }, cls: 'tw-nw' },
+          { label: 'Collected', get: function (r) { return r.collected; }, cls: 'tw-nw' },
           { label: 'Owner', get: function (r) { return r.owner; }, cls: 'tw-nw' }
         ], m.edges, 'No edge matches these filters.')));
       tables.appendChild(h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', null, 'Nodes'), h('span', { class: 'muted small' }, 'Assets and imported records in the filter')),

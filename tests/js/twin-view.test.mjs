@@ -105,6 +105,11 @@ test('missing dependencies, conflicts and merges are flagged in text', () => {
   assert.equal(m.nodes.filter((n) => n.missing).length, 2);
 });
 
+test('collected time keeps hours and minutes', () => {
+  const e = view.model(fixture()).edges.find((x) => x.source === 'import:svc:svc-erp' && x.target === 'unknown:import:nb-devices:ldap-01');
+  assert.equal(e.collected, '2026-12-12 08:00 UTC');
+});
+
 test('truncation is stated from shown and totals, without percentages', () => {
   const ok = view.model(fixture());
   assert.equal(ok.truncated, false);

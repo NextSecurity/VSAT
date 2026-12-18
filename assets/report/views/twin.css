@@ -60,3 +60,4 @@ td.tw-nw { white-space: nowrap; }
 @media (max-width: 640px) {
   #page-twin .toolbar select, #page-twin .toolbar .btn, #page-twin .pager .btn { min-height: 44px; }
 }
+#page-twin select { cursor: pointer; }
