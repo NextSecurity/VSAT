@@ -56,9 +56,15 @@ Describe 'Offline modes' {
         Mock Invoke-VsatLiveCollection { throw 'network' }
         Mock Invoke-VsatPlatformCollection { throw 'network' }
         $out = Join-Path ([IO.Path]::GetTempPath()) ('vsat-offline-' + [guid]::NewGuid().ToString('N'))
-        try { $all = @(Invoke-VsatMain -A @{ Replay = (Join-Path $PSScriptRoot 'fixtures/compat-2.8/assessment.vsat.zip'); Cli = $true; NoBrowser = $true; OutputPath = $out } 6>$null) }
-        finally { Remove-Item -LiteralPath $out -Recurse -Force -ErrorAction SilentlyContinue }
+        try {
+            $all = @(Invoke-VsatMain -A @{ Replay = (Join-Path $PSScriptRoot 'fixtures/compat-2.8/assessment.vsat.zip'); Cli = $true; NoBrowser = $true; OutputPath = $out } 6>$null)
+            # -VerifyEvidence of the same 2.8 package: legacy, replayed, exit 2 (never the findings exit 1).
+            $ver = @(Invoke-VsatMain -A @{ VerifyEvidence = (Join-Path $PSScriptRoot 'fixtures/compat-2.8/assessment.vsat.zip'); Cli = $true; NoBrowser = $true; OutputPath = "$out-verify" } 6>$null)
+            (ConvertFrom-VsatJson ([IO.File]::ReadAllText("$out-verify/verify.json"))).outcome | Should -Be 'legacy'
+        }
+        finally { Remove-Item -LiteralPath $out, "$out-verify" -Recurse -Force -ErrorAction SilentlyContinue }
         @($all | Where-Object { $_ -is [int] })[-1] | Should -Be 1
+        @($ver | Where-Object { $_ -is [int] })[-1] | Should -Be 2
         Should -Invoke Connect-VsatTarget -Times 0 -Exactly
         Should -Invoke Invoke-VsatRest -Times 0 -Exactly
         Should -Invoke Invoke-VsatLiveCollection -Times 0 -Exactly

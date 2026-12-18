@@ -393,16 +393,7 @@ function Read-VsatPackage {
             if ($n -in @('evidence.json', 'manifest.json')) { $wanted[$n] = $e }
         }
         if (-not $wanted.ContainsKey('evidence.json')) { throw 'Package does not contain evidence.json.' }
-        $read = {
-            param($entry)
-            $s = $entry.Open(); $ms = New-Object System.IO.MemoryStream
-            try {
-                $buf = New-Object byte[] 65536; $sum = 0L
-                while (($r = $s.Read($buf, 0, $buf.Length)) -gt 0) { $sum += $r; if ($sum -gt $script:VsatZipLimits.MaxEntryBytes) { throw 'Entry exceeded size limit while reading.' }; $ms.Write($buf, 0, $r) }
-                return , $ms.ToArray()
-            }
-            finally { $s.Dispose(); $ms.Dispose() }
-        }
+        $read = { param($entry) Read-VsatZipEntryBytes $entry }
         $evBytes = & $read $wanted['evidence.json']
         $integrity = 'no-manifest'
         $manifest = $null
@@ -424,6 +415,18 @@ function Read-VsatPackage {
         return [ordered]@{ evidence = $ev; integrity = $integrity; manifest = $manifest; entries = [string[]]@($zip.Entries | ForEach-Object { $_.FullName }); provenance = $script:VsatPackageProvenance.provenance }
     }
     finally { $zip.Dispose() }
+}
+
+function Read-VsatZipEntryBytes {
+    # One package entry, bounded while reading (the size in the zip header may lie).
+    param([Parameter(Mandatory)]$Entry)
+    $s = $Entry.Open(); $ms = New-Object System.IO.MemoryStream
+    try {
+        $buf = New-Object byte[] 65536; $sum = 0L
+        while (($r = $s.Read($buf, 0, $buf.Length)) -gt 0) { $sum += $r; if ($sum -gt $script:VsatZipLimits.MaxEntryBytes) { throw 'Entry exceeded size limit while reading.' }; $ms.Write($buf, 0, $r) }
+        return , $ms.ToArray()
+    }
+    finally { $s.Dispose(); $ms.Dispose() }
 }
 
 function ConvertTo-VsatLiveEvidence {

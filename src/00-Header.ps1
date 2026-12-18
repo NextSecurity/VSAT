@@ -92,12 +92,22 @@
 .PARAMETER Plan
     Plan file from an earlier run, checked against this run's evidence. Not available in this build yet.
 .PARAMETER VerifyEvidence
-    Check an assessment.vsat.zip and its detached signature, then replay it. Runs alone.
-    Not available in this build yet.
+    Check an assessment.vsat.zip (every file against evidence-manifest.json) and its detached
+    signature (<zip>.sig over <zip>.sigstatement.json), then replay it into -OutputPath and write
+    verify.json. Goes only with -TrustedSigners, -OutputPath, -Cli and -NoBrowser. Exits 0 when the
+    signer is in -TrustedSigners, 2 when the package is unsigned, legacy or only self-asserted, and
+    3 on tampering, a wrong or expired key or an unreadable package (nothing is replayed then).
+    Never exits 1. Needs OpenSSH ssh-keygen 8.1 or later on PATH for signed packages.
 .PARAMETER SignEvidence
-    Sign the evidence package with this SSH key (ssh-keygen -Y). Not available in this build yet.
+    Sign the evidence package with this SSH key (Ed25519 or ECDSA P-256) through the local OpenSSH
+    ssh-keygen -Y sign. Give a private key file, or its .pub file when the key is in ssh-agent or
+    on a hardware token. Writes <zip>.sigstatement.json and <zip>.sig beside the zip (and beside
+    the redacted zip with -Redact); the zip and its receipt do not change. Not with -CollectOnly:
+    replay that package with -SignEvidence instead.
 .PARAMETER TrustedSigners
     OpenSSH allowed_signers file for -VerifyEvidence and signed attestations in -ImportEvidence.
+    valid-after/valid-before apply at the package's creation time; write those dates with a Z
+    suffix (for example 20270101000000Z), otherwise OpenSSH reads them as local time.
 
 .EXAMPLE
     .\vsat.ps1

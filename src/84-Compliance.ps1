@@ -308,6 +308,10 @@ function Write-VsatAuditPack {
     Write-VsatFile -Path (Join-Path $dir 'control-matrix.html') -Content (New-VsatControlMatrixHtml -Results $Results -Receipt $receipt)
     Copy-Item -LiteralPath $zip -Destination (Join-Path $dir 'assessment.vsat.zip') -Force
     $names = @('control-matrix.csv', 'control-matrix.html', 'signoffs.csv', 'exceptions.csv', 'assessment.vsat.zip')
+    # -SignEvidence ran before the pack: its signature and signed statement travel with the copy.
+    foreach ($s in @('assessment.vsat.zip.sigstatement.json', 'assessment.vsat.zip.sig')) {
+        if (Test-Path -LiteralPath (Join-Path $OutputDir $s)) { Copy-Item -LiteralPath (Join-Path $OutputDir $s) -Destination (Join-Path $dir $s) -Force; $names += $s }
+    }
     $manifest = [ordered]@{
         schemaVersion = $script:VsatSchemaVersion
         tool = [ordered]@{ name = 'VSAT'; version = $script:VsatVersion; buildCommit = $script:VsatBuildCommit }

@@ -202,6 +202,9 @@ Sources, all read-only: vCenter and ESXi events (`Get-VIEvent`, window start, at
 | `-CollectOnly` | Write only `assessment.vsat.zip`, `collection.log` and `manifest.json`, then show the receipt code. No findings, no report. Exit `0` on success, `3` when nothing could be collected. |
 | `-Receipt <code>` | With `-Replay`: verify the package against the receipt code read out when it was collected. Match: report banner "Receipt verified". Mismatch: message and exit `3`. |
 | `-AuditPack` | Also write `audit-pack/`: the control matrix as CSV and offline HTML, the sign-off and exception registers, a copy of `assessment.vsat.zip` and a manifest with hashes and the receipt code. Works on live runs, `-Demo` and `-Replay`. See [Audit pack](#audit-pack). |
+| `-SignEvidence <key>` | Sign the package with your own OpenSSH key. See [Signing and verifying evidence](#signing-and-verifying-evidence). |
+| `-VerifyEvidence <zip>` | Check a package and its signature, then replay it. Exits `0`, `2` or `3`, never `1`. See [Signing and verifying evidence](#signing-and-verifying-evidence). |
+| `-TrustedSigners <file>` | OpenSSH `allowed_signers` file for `-VerifyEvidence` and signed attestations in `-ImportEvidence` |
 | `-HyperVServer`, `-HyperVCredential`, `-HyperVEvidence` | Hyper-V hosts over PowerShell remoting, or import of offline collector output |
 | `-KvmServer`, `-KvmUser`, `-KvmEvidence` | KVM/libvirt hosts over SSH, or import of offline collector output |
 | `-ExportCollector hyperv\|kvm` | Write the read-only offline collector script and exit |
@@ -403,6 +406,33 @@ A mapping is `verified` only when it carries a reviewer, a review date, a confir
 | `manifest.json` | SHA-256 of every file above and the package's receipt code |
 
 CSV cells beginning with `=`, `+`, `-` or `@` are prefixed with a quote. The report's **Compliance** page shows the same matrix with a framework selector.
+
+## Signing and verifying evidence
+
+```powershell
+.\vsat.ps1 -Replay .\assessment.vsat.zip -Cli -SignEvidence ~\.ssh\id_ed25519
+.\vsat.ps1 -VerifyEvidence .\assessment.vsat.zip -TrustedSigners .\allowed_signers -Cli
+```
+
+Both need the OpenSSH client with `ssh-keygen -Y` (OpenSSH 8.1 or later) on `PATH`. Older Windows inbox clients (OpenSSH 7.7) lack `-Y`; install a newer OpenSSH client then. VSAT holds no keys and no crypto code.
+
+`-SignEvidence` works on any run that writes a package, except `-CollectOnly` (that package has no evidence manifest; sign it when you replay it). It writes `assessment.vsat.zip.sigstatement.json` and `assessment.vsat.zip.sig` beside the zip, and the same pair beside `assessment.redacted.vsat.zip` with `-Redact`. The zip and its receipt do not change. Keys: Ed25519 or ECDSA P-256. For a key in ssh-agent or on a hardware token, give its `.pub` file. A key with a passphrase needs ssh-agent. The signing time in the statement comes from the signer's clock and is reported as asserted, not trusted.
+
+`-VerifyEvidence` checks every file in the zip against `evidence-manifest.json`, then the signature. It goes only with `-TrustedSigners`, `-OutputPath`, `-Cli` and `-NoBrowser`. It writes `verify.json` and prints two separate lines: `Signature:` and `Assessment status:`. A signature proves the package is unchanged and that the signer held the key; it does not make the assessment complete.
+
+| Exit | Meaning |
+|---|---|
+| `0` | Files match and the signer is listed in `-TrustedSigners` |
+| `2` | Files match, but the package is unsigned, from VSAT 2.x (legacy), or signed without `-TrustedSigners` (self-asserted) |
+| `3` | A file was changed, added or removed, the zip is unsafe, the manifest format is unknown, the key is wrong or outside its validity window, or OpenSSH is missing. Nothing is replayed. |
+
+When the check passes, the package is replayed into `-OutputPath` as with `-Replay`, and the receipt line stays last.
+
+**Key validity.** OpenSSH signatures carry no time, so `valid-after` and `valid-before` in `allowed_signers` are checked at the package's `createdUtc` from its evidence manifest, not at today's date. A key that expired after the package was made still verifies; a key that had already expired does not. Write those dates with a `Z` suffix (`valid-before="20270101000000Z"`); without it OpenSSH reads them as local time. `createdUtc` is written by whoever made the package, so a window does not stop the holder of an expired key from signing a package dated inside it: remove a key you no longer trust from `allowed_signers`.
+
+To check a signature without VSAT: `ssh-keygen -Y verify -f allowed_signers -I <principal> -n vsat-evidence -s assessment.vsat.zip.sig < assessment.vsat.zip.sigstatement.json`, then compare the statement's `manifestSha256` with the sha256 of `evidence-manifest.json` inside the zip.
+
+A manual attestation in `-ImportEvidence` may carry `<file>.sig` (namespace `vsat-attestation`). Its records show `signed-trusted`, `signed-self-asserted` (no `-TrustedSigners`) or `unsigned`; a signature that does not verify rejects the file.
 
 ## Result and coverage states
 

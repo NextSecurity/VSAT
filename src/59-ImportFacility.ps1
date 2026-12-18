@@ -376,10 +376,12 @@ function Resolve-VsatImportFile {
 function Read-VsatImportSource {
     # Reads and checks one source file. Returns @{ records } or @{ error }; nothing is added to the
     # evidence here, so a rejected file contributes zero records.
-    param([Parameter(Mandatory)]$Source, [Parameter(Mandatory)][string]$Dir)
+    param([Parameter(Mandatory)]$Source, [Parameter(Mandatory)][string]$Dir, [string]$TrustedSigners)
     try {
         $full = Resolve-VsatImportFile -Dir $Dir -File $Source.file
         if ((Get-Item -LiteralPath $full).Length -gt $script:VsatImportLimits.maxBytes) { throw 'the file is larger than 32 MiB' }
+        # D6: an attestation may carry <file>.sig; a signature that does not verify rejects the file.
+        $signature = if ($Source.kind -eq 'attestation') { Test-VsatAttestationSignature -Path $full -TrustedSigners $TrustedSigners } else { $null }
         $reader = $script:VsatImportReaders[$Source.format]
         if (-not $reader) { throw "format $($Source.format) has no reader in this build" }
         $text = [IO.File]::ReadAllText($full)
@@ -425,7 +427,7 @@ function Read-VsatImportSource {
                 if ($kind -eq 'dependency' -and $r['type'] -and [string]$r['type'] -notin $relTypes) { throw "record ${n}: unknown dependency type '$($r['type'])'" }
             }
         }
-        return @{ records = $records }
+        return @{ records = $records; signature = $signature }
     }
     catch { return @{ error = $_.Exception.Message } }
 }
@@ -433,7 +435,7 @@ function Read-VsatImportSource {
 function Add-VsatImportRecords {
     # Adds the checked records of one source: things become assets import:<sourceId>:<id> of type
     # <kind>; dependency and observed-flow records become relationships. Returns the count added.
-    param([Parameter(Mandatory)]$Evidence, [Parameter(Mandatory)]$Source, [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Records)
+    param([Parameter(Mandatory)]$Evidence, [Parameter(Mandatory)]$Source, [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Records, [string]$Signature)
     $ns = "import:$($Source.id)"
     $now = Get-VsatUtcNow
     $native = $Source.format -in $script:VsatImportNativeFormats
@@ -445,6 +447,7 @@ function Add-VsatImportRecords {
             confidence = $(if ($kind -eq 'attestation') { 'declared' } else { 'imported' })
             owner = $(if ($r['owner']) { [string]$r['owner'] } else { $Source.owner }); approvedBy = $Source.approvedBy
         }
+        if ($kind -eq 'attestation') { $prov.signature = $(if ($Signature) { $Signature } else { 'unsigned' }) }
         if ($kind -in $script:VsatImportEdgeKinds) {
             $type = if ($kind -eq 'observed-flow') { 'observed-flow' } elseif ($r['type']) { [string]$r['type'] } else { 'depends' }
             $props = [ordered]@{}
@@ -473,8 +476,9 @@ function Add-VsatImportRecords {
 function Import-VsatFacilityEvidence {
     # Reads <Path>/import.json and every source it lists, each through Invoke-VsatCollector as
     # import:<sourceId>. Records evidence.import (sources with status, reconcile pairs).
-    param([Parameter(Mandatory)]$Evidence, [Parameter(Mandatory)][string]$Path)
+    param([Parameter(Mandatory)]$Evidence, [Parameter(Mandatory)][string]$Path, [string]$TrustedSigners)
     $manifest = Read-VsatImportManifest -Path $Path
+    $vsatImpSigners = $TrustedSigners
     # Add-VsatAsset dedupes on this index; rebuild it so it matches this evidence.
     $script:VsatAssetIndex = @{}; foreach ($x in $Evidence.assets) { $script:VsatAssetIndex[$x.id] = $x }
     if ($script:VsatProgress) { $script:VsatProgress.totalSteps += $manifest.sources.Count }
@@ -482,9 +486,9 @@ function Import-VsatFacilityEvidence {
     foreach ($vsatImpSrc in $manifest.sources) {
         Write-VsatLog -Source 'import' -Message "Importing $($vsatImpSrc.kind) records from $($vsatImpSrc.file) (source $($vsatImpSrc.id))"
         Invoke-VsatCollector -Evidence $Evidence -Name "import:$($vsatImpSrc.id)" -Endpoint $vsatImpSrc.file -Affects @($vsatImpSrc.kind) -Script {
-            $vsatImpRead = Read-VsatImportSource -Source $vsatImpSrc -Dir $manifest.dir
+            $vsatImpRead = Read-VsatImportSource -Source $vsatImpSrc -Dir $manifest.dir -TrustedSigners $vsatImpSigners
             if ($vsatImpRead.error) { return @{ count = 0; status = 'error'; error = "file rejected: $($vsatImpRead.error)" } }
-            return @{ count = (Add-VsatImportRecords -Evidence $Evidence -Source $vsatImpSrc -Records $vsatImpRead.records) }
+            return @{ count = (Add-VsatImportRecords -Evidence $Evidence -Source $vsatImpSrc -Records $vsatImpRead.records -Signature $vsatImpRead.signature) }
         }
         $rec = $Evidence.collection.collectors[$Evidence.collection.collectors.Count - 1]
         $s = [ordered]@{}
@@ -553,7 +557,7 @@ function Get-VsatImportCoverage {
 
 $script:VsatModeHandlers['ImportEvidence'] = @{
     validate       = { param($A) $null = Read-VsatImportManifest -Path ([string]$A.ImportEvidence) }
-    beforeAnalysis = { param($A, $Evidence) Import-VsatFacilityEvidence -Evidence $Evidence -Path ([string]$A.ImportEvidence) }
+    beforeAnalysis = { param($A, $Evidence) Import-VsatFacilityEvidence -Evidence $Evidence -Path ([string]$A.ImportEvidence) -TrustedSigners ([string]$A.TrustedSigners) }
 }
 
 #endregion Facility and inventory import

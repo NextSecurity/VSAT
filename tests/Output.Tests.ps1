@@ -164,6 +164,7 @@ Describe 'v3 seams' {
             beforeAnalysis = { param($A, $Evidence) $seen.Add("before:$(@($Evidence.assets).Count -gt 0)"); 0 }.GetNewClosure()
             afterPackage = { param($A, $OutputDir, $Results) $seen.Add("after:$(Test-Path (Join-Path $OutputDir 'assessment.vsat.zip')):$($Results.status.exitCode):pack=$(Test-Path (Join-Path $OutputDir 'audit-pack'))"); 4 }.GetNewClosure()
         }
+        $savedVerify = $script:VsatModeHandlers['VerifyEvidence']
         $script:VsatModeHandlers['VerifyEvidence'] = @{ validate = { param($A) }; beforeReplay = { param($A, $OutputDir) 7; @{ exitCode = 2 } } }
         $script:VsatSummaryLines.Add({ param($Results) 'stray summary'; 3 })
         $key = Join-Path $script:Out 'scenario.json'; [IO.File]::WriteAllText($key, '{}')
@@ -171,7 +172,7 @@ Describe 'v3 seams' {
             $demo = @(Invoke-VsatMain -A @{ Demo = $true; Cli = $true; Scenario = $key; AuditPack = $true; NoBrowser = $true; OutputPath = (Join-Path $script:Out 'hooks') } 6>$null)
             $ver = @(Invoke-VsatMain -A @{ VerifyEvidence = (Join-Path $PSScriptRoot 'fixtures/compat-2.8/assessment.vsat.zip'); Cli = $true; NoBrowser = $true; OutputPath = (Join-Path $script:Out 'hooks-v') } 6>$null)
         }
-        finally { $script:VsatModeHandlers.Remove('Scenario'); $script:VsatModeHandlers.Remove('VerifyEvidence'); $script:VsatSummaryLines.RemoveAt($script:VsatSummaryLines.Count - 1) }
+        finally { $script:VsatModeHandlers.Remove('Scenario'); $script:VsatModeHandlers['VerifyEvidence'] = $savedVerify; $script:VsatSummaryLines.RemoveAt($script:VsatSummaryLines.Count - 1) }
         @($demo | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] }) | Should -Be @(1)
         @($ver | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] }) | Should -Be @(2)
         # afterPackage (signing) runs after the zip and before the audit pack, which then copies it.
