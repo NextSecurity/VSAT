@@ -124,6 +124,53 @@ function Get-VsatScenarioPolicy {
     return @($out)
 }
 
+function Get-VsatImportPolicyNodes {
+    # Evidence assets in the twin node shape the policy model reads (id, kind, name, zone,
+    # sourceRecordId), for callers that run before the twin exists (rule evaluators). Zone as in
+    # New-VsatTwin: the asset's scope zone, else the imported record's zone.
+    param($Evidence)
+    return @(foreach ($a in @($Evidence.assets)) {
+            if (-not $a) { continue }
+            $rec = Get-VsatProp $a 'facts.import.value' $null
+            $z = [string]$a['zone']; if (-not $z -and $rec -is [System.Collections.IDictionary]) { $z = [string]$rec['zone'] }
+            [ordered]@{ id = [string]$a.id; kind = [string]$a.type; name = [string]$a.name; zone = $(if ($z) { $z } else { $null }); sourceRecordId = (Get-VsatProp $a 'provenance.recordId' $null) }
+        })
+}
+
+function New-VsatImportPolicyModel {
+    # The imported policy (Get-VsatScenarioPolicy) plus the zone groups Get-VsatDfwDecision needs.
+    # Zone groups: members known for zones named by a node, a zone record or the scope. A pair with
+    # a zoneless end reads every zone as unknown membership (the 'blind' groups).
+    param($Evidence, $Nodes, $Policy)
+    if ($null -eq $Policy) { $Policy = @(Get-VsatScenarioPolicy $Evidence) }
+    $node = @{}; foreach ($n in @($Nodes)) { if ($n) { $node[[string]$n.id] = $n } }
+    $zones = @{}
+    foreach ($n in $node.Values) { if ($n.zone) { if (-not $zones.ContainsKey($n.zone)) { $zones[$n.zone] = @{} }; $zones[$n.zone][$n.id] = $true } }
+    foreach ($n in @($node.Values | Where-Object { $_.kind -eq 'zone' })) { foreach ($z in @($n.name, $n.sourceRecordId)) { if ($z -and -not $zones.ContainsKey($z)) { $zones[$z] = @{} } } }
+    foreach ($z in @(Get-VsatProp $Evidence 'scope.zones' @())) { $zn = [string](Get-VsatProp $z 'name' ''); if ($zn -and -not $zones.ContainsKey($zn)) { $zones[$zn] = @{} } }
+    $known = @{}; $blind = @{}
+    foreach ($ref in @($Policy | ForEach-Object { @($_.props.sources) + @($_.props.destinations) } | Where-Object { $_ -ne 'ANY' } | Select-Object -Unique)) {
+        if ($zones.ContainsKey($ref)) { $known["import:$ref"] = @{ known = $true; vms = $zones[$ref]; ips = @{} }; $blind["import:$ref"] = @{ known = $false; vms = @{}; ips = @{} } }
+        elseif ($node.ContainsKey($ref)) { $known["import:$ref"] = @{ known = $true; vms = @{ $ref = $true }; ips = @{} }; $blind["import:$ref"] = $known["import:$ref"] }
+        else { $known["import:$ref"] = @{ known = $false; vms = @{}; ips = @{} }; $blind["import:$ref"] = $known["import:$ref"] }
+    }
+    return @{ policy = @($Policy); node = $node; known = $known; blind = $blind }
+}
+
+function Get-VsatImportPolicyDecision {
+    # First-match decision of an imported rule list for any traffic from node Source to node Target:
+    # @{ decision = allow|deny|unknown; rule (name); ruleId (asset id); uncertainty }. Rules is the
+    # model's policy or a changed copy of it (a rule removed, an action flipped by a plan patch).
+    param([Parameter(Mandatory)]$Model, [AllowEmptyCollection()]$Rules, [string]$Source, [string]$Target)
+    $g = if ($Model.node[$Source].zone -and $Model.node[$Target].zone) { $Model.known } else { $Model.blind }
+    $vm = { param($id) @{ name = $id; props = @{ instanceUuid = $id; ipAddresses = @() } } }
+    $d = Get-VsatDfwDecision -Src (& $vm $Source) -Dst (& $vm $Target) -Rules @($Rules) -Groups $g -Endpoint 'import'
+    $u = @($d.uncertainty | Where-Object { ([string]$_).StartsWith("rule '") })
+    # An allow after a rule VSAT could not decide is not an allow (unknown stays unknown).
+    $dec = if ($d.decision -eq 'allow' -and $u.Count) { 'unknown' } else { [string]$d.decision }
+    return @{ decision = $dec; rule = $(if ($d.final) { [string]$d.final.name } else { $null }); ruleId = $(if ($d.final) { [string]$d.final.ruleAssetId } else { $null }); uncertainty = @($d.uncertainty) }
+}
+
 function Invoke-VsatScenario {
     # One scenario over a twin. Returns @{ id; title; label; affected; facts; modeled; assumptions;
     # truncated; bounds; inputs }. Never changes the twin or the evidence.
@@ -331,28 +378,8 @@ function Invoke-VsatScenario {
         if ($drop.Count -and $entries.Count) {
             $after = @($policy | Where-Object { -not $drop.ContainsKey($_.id) })
             $removedRules = @($policy | Where-Object { $drop.ContainsKey($_.id) })
-            # Zone groups: members known for zones named by a node, a zone record or the scope. A pair
-            # with a zoneless end reads every zone as unknown membership.
-            $zones = @{}
-            foreach ($n in $Twin.nodes) { if ($n.zone) { if (-not $zones.ContainsKey($n.zone)) { $zones[$n.zone] = @{} }; $zones[$n.zone][$n.id] = $true } }
-            foreach ($n in @($Twin.nodes | Where-Object { $_.kind -eq 'zone' })) { foreach ($z in @($n.name, $n.sourceRecordId)) { if ($z -and -not $zones.ContainsKey($z)) { $zones[$z] = @{} } } }
-            foreach ($z in @(Get-VsatProp $Evidence 'scope.zones' @())) { $zn = [string](Get-VsatProp $z 'name' ''); if ($zn -and -not $zones.ContainsKey($zn)) { $zones[$zn] = @{} } }
-            $known = @{}; $blind = @{}
-            foreach ($ref in @($policy | ForEach-Object { @($_.props.sources) + @($_.props.destinations) } | Where-Object { $_ -ne 'ANY' } | Select-Object -Unique)) {
-                if ($zones.ContainsKey($ref)) { $known["import:$ref"] = @{ known = $true; vms = $zones[$ref]; ips = @{} }; $blind["import:$ref"] = @{ known = $false; vms = @{}; ips = @{} } }
-                elseif ($node.ContainsKey($ref)) { $known["import:$ref"] = @{ known = $true; vms = @{ $ref = $true }; ips = @{} }; $blind["import:$ref"] = $known["import:$ref"] }
-                else { $known["import:$ref"] = @{ known = $false; vms = @{}; ips = @{} }; $blind["import:$ref"] = $known["import:$ref"] }
-            }
-            $asVm = { param($id) @{ name = $id; props = @{ instanceUuid = $id; ipAddresses = @() } } }
-            $decide = {
-                param($rules, $s, $t)
-                $g = if ($node[$s].zone -and $node[$t].zone) { $known } else { $blind }
-                $d = Get-VsatDfwDecision -Src (& $asVm $s) -Dst (& $asVm $t) -Rules $rules -Groups $g -Endpoint 'import'
-                $u = @($d.uncertainty | Where-Object { ([string]$_).StartsWith("rule '") })
-                # An allow after a rule VSAT could not decide is not an allow (unknown stays unknown).
-                $dec = if ($d.decision -eq 'allow' -and $u.Count) { 'unknown' } else { [string]$d.decision }
-                @{ decision = $dec; rule = $(if ($d.final) { [string]$d.final.name } else { $null }); uncertainty = @($d.uncertainty) }
-            }
+            $pm = New-VsatImportPolicyModel -Evidence $Evidence -Nodes $Twin.nodes -Policy $policy
+            $decide = { param($rules, $s, $t) Get-VsatImportPolicyDecision -Model $pm -Rules $rules -Source $s -Target $t }
             $targets = @($Twin.nodes | Where-Object { ($_.kind -in $script:VsatScenarioTargetKinds -or $_.criticality -in @('high', 'critical')) -and $_.id -notin $entries } | ForEach-Object { $_.id })
             $ctl = [string[]]@(Get-VsatOrdinalSorted @($drop.Keys))
             $opened = 0; $undecided = 0
