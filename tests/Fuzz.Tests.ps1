@@ -183,11 +183,15 @@ Describe 'Parser fuzzing (Task 18, R82)' {
         $null = Add-VsatAsset -Evidence $ev -Id 'ep-fz:host-1' -Type 'host' -Name 'esx-fz-1' -Endpoint 'ep-fz'
         $null = Add-VsatAsset -Evidence $ev -Id 'ep-fz:vm-1' -Type 'vm' -Name 'vm-fz-1' -Endpoint 'ep-fz'
         Add-VsatRelationship -Evidence $ev -Source 'ep-fz:vm-1' -Target 'ep-fz:host-1' -Type 'runs-on'
+        # Fixed ids and times: the same seed package, so the same cases, on every run.
+        $ev.run.id = '00000000-0000-4000-8000-0000000f0221'; $ev.run.startedUtc = '2026-12-17T00:00:00Z'
+        foreach ($a in $ev.assets) { $a.observedUtc = '2026-12-17T00:00:00Z' }
         $utf8 = [System.Text.UTF8Encoding]::new($false)
         [IO.File]::WriteAllText((Join-Path $pk 'evidence.json'), (ConvertTo-VsatJson $ev), $utf8)
         [IO.File]::WriteAllText((Join-Path $pk 'results.json'), '{"run":{"id":"fuzz"}}', $utf8)
         [IO.File]::WriteAllText((Join-Path $pk 'manifest.json'), (ConvertTo-VsatJson ([ordered]@{ statusLabel = 'Complete'; files = @([ordered]@{ name = 'evidence.json'; sha256 = (Get-VsatSha256 -Path (Join-Path $pk 'evidence.json')) }) })), $utf8)
         $em = New-VsatEvidenceManifest -OutputDir $pk -Names @('evidence.json', 'results.json', 'manifest.json') -Results @{ run = @{ id = 'fuzz' } } -Evidence $ev
+        $em.createdUtc = '2026-12-17T00:00:00Z'
         [IO.File]::WriteAllText((Join-Path $pk 'evidence-manifest.json'), (ConvertTo-VsatCanonicalJson $em), $utf8)
         $listed = @('evidence.json', 'results.json', 'manifest.json')
         $seedEntries = @(foreach ($n in @($listed + 'evidence-manifest.json')) { , @($n, [IO.File]::ReadAllText((Join-Path $pk $n))) })
@@ -198,6 +202,7 @@ Describe 'Parser fuzzing (Task 18, R82)' {
         $case = Join-Path $TestDrive 'pkgcase'
         $null = New-Item -ItemType Directory -Path $case
         $zipPath = Join-Path $case 'assessment.vsat.zip'
+        $when = [DateTimeOffset]::new(2026, 12, 17, 0, 0, 0, [TimeSpan]::Zero)   # fixed entry times: same zip bytes on every run
         Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
         $make = {
             param($i, $R)
@@ -239,7 +244,7 @@ Describe 'Parser fuzzing (Task 18, R82)' {
             $fs = [IO.File]::Open($zipPath, 'CreateNew')
             try {
                 $zip = [System.IO.Compression.ZipArchive]::new($fs, [System.IO.Compression.ZipArchiveMode]::Create)
-                foreach ($e in $entries) { $w = [IO.StreamWriter]::new($zip.CreateEntry($e[0]).Open(), $utf8); $w.Write($e[1]); $w.Dispose() }
+                foreach ($e in $entries) { $ze = $zip.CreateEntry($e[0]); $ze.LastWriteTime = $when; $w = [IO.StreamWriter]::new($ze.Open(), $utf8); $w.Write($e[1]); $w.Dispose() }
                 $zip.Dispose()
             }
             finally { $fs.Dispose() }
