@@ -131,6 +131,50 @@ function Invoke-VsatCheckRwSharedAdmin {
     return (New-VsatFinding -Rule $Rule -Asset $Asset -Result PASS -Observed "$admins administrator(s) of $($pl.host.name), none of them administers a production hypervisor" -Expected $exp -Facts @('props') -Confidence inferred)
 }
 
+function Get-VsatImportVaultReach {
+    # Decision of an imported rule list for every entry point -> vault pair:
+    # [@{ entry; decision allow|deny|unknown; rule; ruleId; uncertainty }], entries in ordinal order.
+    param([Parameter(Mandatory)]$Model, [AllowEmptyCollection()]$Rules, [string]$VaultId, [string[]]$Entries)
+    return @(foreach ($e in (Get-VsatOrdinalSorted @($Entries))) {
+            $d = Get-VsatImportPolicyDecision -Model $Model -Rules $Rules -Source $e -Target $VaultId
+            @{ entry = $e; decision = $d.decision; rule = $d.rule; ruleId = $d.ruleId; uncertainty = @($d.uncertainty) }
+        })
+}
+
+function Get-VsatImportVaultContext {
+    # Imported policy model and entry points for the vault rule, built once per rule context.
+    # Entries are the blast-radius entry points that are evidence assets (principals have no
+    # network position). Imports never enter the blast-radius graph (C5): the policy is read from
+    # the evidence assets, not from ctx.in/ctx.out.
+    param($Context)
+    if ($Context.Contains('importVault')) { return $Context.importVault }
+    $policy = @(Get-VsatScenarioPolicy $Context.evidence)
+    $entries = @()
+    if ($policy.Count) { $entries = @(@((Get-VsatContextGraph -Context $Context).blast.entries) | Where-Object { $_ -and $Context.assets.ContainsKey([string]$_) } | ForEach-Object { [string]$_ }) }
+    $Context.importVault = @{ model = (New-VsatImportPolicyModel -Evidence $Context.evidence -Nodes (Get-VsatImportPolicyNodes $Context.evidence) -Policy $policy); entries = $entries }
+    return $Context.importVault
+}
+
+function Invoke-VsatCheckRwImportFwBackup {
+    # FAIL when an imported allow passes entry-zone traffic to the vault, UNKNOWN when the imported
+    # policy does not decide every entry -> vault pair, PASS only when an explicit deny decides each.
+    param($Rule, $Asset, $Check, $Context)
+    $exp = 'The imported firewall policy denies every entry zone access to this backup vault'
+    $iv = Get-VsatImportVaultContext -Context $Context
+    if (-not $iv.model.policy.Count) { return (New-VsatFinding -Rule $Rule -Asset $Asset -Result UNKNOWN -Observed 'No imported firewall policy; whether an entry zone reaches this vault is unknown' -Expected $exp -Facts @('import')) }
+    if (-not $iv.entries.Count) { return (New-VsatFinding -Rule $Rule -Asset $Asset -Result UNKNOWN -Observed 'No blast-radius entry point is a collected asset, so no entry zone is known' -Expected $exp -Facts @('import')) }
+    $reach = @(Get-VsatImportVaultReach -Model $iv.model -Rules $iv.model.policy -VaultId $Asset.id -Entries $iv.entries)
+    $label = { param($id) $a = $Context.assets[$id]; "$(if ($a) { $a.name } else { $id })$(if ($iv.model.node[$id].zone) { " (zone $($iv.model.node[$id].zone))" } else { ' (no zone)' })" }
+    $allow = @($reach | Where-Object { $_.decision -eq 'allow' })
+    if ($allow.Count) {
+        $more = if ($allow.Count -gt 1) { " (+$($allow.Count - 1) more entry point(s))" } else { '' }
+        return (New-VsatFinding -Rule $Rule -Asset $Asset -Result FAIL -Observed "Entry $(& $label $allow[0].entry) reaches the vault: imported rule '$($allow[0].rule)' ($($allow[0].ruleId)) allows it$more" -Expected $exp -Facts @('import') -Confidence inferred)
+    }
+    $open = @($reach | Where-Object { $_.decision -ne 'deny' })
+    if ($open.Count) { return (New-VsatFinding -Rule $Rule -Asset $Asset -Result UNKNOWN -Observed "The imported policy does not decide $($open.Count) of $($reach.Count) entry point(s), first $(& $label $open[0].entry): $(@($open[0].uncertainty) -join '; ')" -Expected $exp -Facts @('import')) }
+    return (New-VsatFinding -Rule $Rule -Asset $Asset -Result PASS -Observed "An imported deny decides all $($reach.Count) entry point(s), first rule '$($reach[0].rule)'" -Expected $exp -Facts @('import') -Confidence inferred)
+}
+
 function Get-VsatRansomwareAnalysis {
     # results.analysis.ransomware: one-account reach over hypervisor hosts (admin-of, directly,
     # through a group or through a management plane that controls the host), status counts of

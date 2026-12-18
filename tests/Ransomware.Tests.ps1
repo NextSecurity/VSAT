@@ -89,9 +89,12 @@ Describe 'Ransomware readiness domain' {
         $d.mandatory | Should -BeFalse
         (@($d.evidence) -join ' ') | Should -Match 'backup01'
     }
-    It 'defines the three RW rules, their severities, ATT&CK T1486/T1490 and the WP-RANSOMWARE work package' {
+    It 'defines the RW rules, their severities, ATT&CK T1486/T1490 and the WP-RANSOMWARE work package' {
         $rw = @((Get-VsatRulePack).rules | Where-Object domain -eq 'ransomware-readiness')
-        (@($rw | ForEach-Object id | Sort-Object) -join ',') | Should -Be ($script:RwIds -join ',')
+        # The three VM rules plus the v3 imported-vault rule (Task 11), which only imported backup-vault assets reach.
+        (@($rw | ForEach-Object id | Sort-Object) -join ',') | Should -Be ((@($script:RwIds + 'RW-IMPORT-FW-BACKUP') | Sort-Object) -join ',')
+        ($rw | Where-Object id -eq 'RW-IMPORT-FW-BACKUP').severity | Should -Be 'high'
+        @(($rw | Where-Object id -eq 'RW-IMPORT-FW-BACKUP').assetType) | Should -Be @('backup-vault')
         ($rw | Where-Object id -eq 'RW-BACKUP-REACHABLE').severity | Should -Be 'critical'
         ($rw | Where-Object id -eq 'RW-BACKUP-COLOCATED').severity | Should -Be 'high'
         ($rw | Where-Object id -eq 'RW-BACKUP-SHARED-ADMIN').severity | Should -Be 'high'

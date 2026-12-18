@@ -65,7 +65,7 @@ $table = @(
     @{ m = '^VC-KEY-PROVIDER$'; nist = 'SC-12'; iec = 'SR 4.3'; basis = 'encryption key provider is redundant and independent' }
     @{ m = 'BACKUP|RECOVERY-EVIDENCE$|^VC-APPLIANCE$'; nist = 'CP-9'; iec = 'SR 7.3'; basis = 'backups exist and are protected' }
     @{ m = 'RECOVERY-EVIDENCE$|^RW-BACKUP-(COLOCATED|SHARED-ADMIN)$|^CL-HA$|^CL-HA-ADMISSION$|^CL-MULTIHOST$|^NSX-MGR-CLUSTER$|^ST-DATASTORE-ACCESSIBLE$'; nist = 'CP-10'; iec = 'SR 7.4'; basis = 'the service can be recovered after a failure or attack' }
-    @{ m = '^RW-BACKUP-REACHABLE$|^RW-BACKUP-COLOCATED$'; nist = 'SC-7', 'SC-32'; iec = 'SR 5.1'; basis = 'backups are isolated from the production attack surface' }
+    @{ m = '^RW-BACKUP-REACHABLE$|^RW-BACKUP-COLOCATED$|^RW-IMPORT-FW-BACKUP$'; nist = 'SC-7', 'SC-32'; iec = 'SR 5.1'; basis = 'backups are isolated from the production attack surface' }
     @{ m = '^CL-DRS$|^NET-UPLINK-REDUNDANCY$'; nist = 'SC-6'; iec = 'SR 7.1', 'SR 7.2'; basis = 'capacity and path redundancy keep resources available' }
     @{ m = 'SNAPSHOT-AGE$|CHECKPOINT-AGE$'; nist = 'CM-6', 'SI-12'; iec = 'SR 7.6'; basis = 'old snapshots hold stale data and weaken configuration control' }
     @{ m = '^VC-APPLIANCE$'; nist = 'CM-6', 'CM-7'; iec = 'SR 7.6', 'SR 7.7'; basis = 'appliance shell, SSH and firewall configuration' }

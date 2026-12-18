@@ -17,6 +17,12 @@
       "check": { "type": "script", "name": "RwSharedAdmin" },
       "rationale": "When the principal that administers the backup system's hypervisor also administers production hypervisors (directly, through a group or through a vCenter that manages both), one stolen credential is enough to encrypt production and destroy the backups.",
       "mitigation": { "summary": "Administer backup hypervisors with dedicated accounts and groups that hold no production rights.", "steps": ["Create backup-only admin groups", "Grant them rights on the backup hosts or backup cluster only", "Remove production admin groups from the backup hosts"], "workPackage": "WP-RANSOMWARE" },
-      "limitations": "Derived from collected vCenter permissions, Hyper-V local groups and KVM admin groups; AD group nesting is followed only when declared in identityGroups.", "vsat": true }
+      "limitations": "Derived from collected vCenter permissions, Hyper-V local groups and KVM admin groups; AD group nesting is followed only when declared in identityGroups.", "vsat": true },
+    { "id": "RW-IMPORT-FW-BACKUP", "title": "Imported firewall policy denies entry zones access to backup vaults", "domain": "ransomware-readiness", "assetType": ["backup-vault"], "severity": "high",
+      "attack": { "mitigates": ["T1490", "T1486"], "mitigation": "M1053", "status": "proposed" },
+      "check": { "type": "script", "name": "RwImportFwBackup" },
+      "rationale": "A backup vault that an entry zone can reach through the firewall can be deleted or encrypted from the same foothold as production, so recovery fails.",
+      "mitigation": { "summary": "Change the imported firewall entry that allows entry-zone traffic to the vault into a deny, after confirming the backup jobs that need that path.", "steps": ["Find the allowing entry named in the finding in the firewall export", "Confirm no backup job or proxy needs that path, or narrow the entry to those sources", "Set the entry to deny and export the policy again for the next VSAT run"], "workPackage": "WP-RANSOMWARE" },
+      "limitations": "Reads the imported firewall-rule records only (first match in file order, zones and node ids as written); the path through a specific firewall is not modeled. Entry zones are the zones of the blast-radius entry points. Not applicable without imported backup vaults.", "vsat": true }
   ]
 }

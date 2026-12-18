@@ -1,0 +1,32 @@
+{
+  "note": "Plan template cases for tests/Plan.Tests.ps1. Each case is one failing asset (type, props, facts with status ok). preconditionFail overrides props or facts so a precondition fails; missing names the fact the patch needs, removed for the unknown case. RW-IMPORT-FW-BACKUP is tested on the plan estate (estate-acl.csv) instead.",
+  "cases": {
+    "ESXI-SVC-SSH": { "type": "host", "props": { "connectionState": "connected" },
+      "facts": { "services": [ { "key": "TSM-SSH", "label": "SSH", "running": true, "policy": "on" } ] },
+      "preconditionFail": { "props": { "connectionState": "notResponding" } }, "missing": "services" },
+    "ESXI-LOCKDOWN": { "type": "host", "props": { "connectionState": "connected" },
+      "facts": { "lockdown": { "mode": "lockdownDisabled" } },
+      "preconditionFail": { "props": { "connectionState": "disconnected" } }, "missing": "lockdown" },
+    "ESXI-ACCOUNT-LOCK": { "type": "host", "props": { "connectionState": "connected" },
+      "facts": { "advanced": { "Security.AccountLockFailures": 10, "UserVars.DcuiTimeOut": 600 } },
+      "preconditionFail": { "props": { "connectionState": "disconnected" } }, "missing": "advanced" },
+    "NET-VSS-PROMISC": { "type": "portgroup", "props": { "vlan": 20, "vswitch": "vSwitch0" },
+      "facts": { "policy": { "security": { "allowPromiscuous": true, "macChanges": false, "forgedTransmits": false } } },
+      "preconditionFail": { "props": { "vlan": 4095 } }, "missing": "policy" },
+    "NET-VDS-FORGED": { "type": "dvportgroup", "props": { "uplink": false, "vlan": 30, "vlanType": "VmwareDistributedVirtualSwitchVlanIdSpec" },
+      "facts": { "policy": { "security": { "allowPromiscuous": false, "macChanges": false, "forgedTransmits": true } } },
+      "preconditionFail": { "props": { "vlanType": "VmwareDistributedVirtualSwitchTrunkVlanSpec" } }, "missing": "policy" },
+    "NSX-MGR-AUTH-LOCKOUT": { "type": "nsx-manager", "props": { },
+      "facts": { "authPolicy": { "api_max_auth_failures": 10, "api_failed_auth_lockout_period": 900 } },
+      "preconditionFail": { "facts": { "authPolicy": { "api_max_auth_failures": 10, "api_failed_auth_lockout_period": 0 } } }, "missing": "authPolicy" },
+    "HV-SMB1": { "type": "hyperv-host", "props": { "installationType": "Server" },
+      "facts": { "smb": { "smb1": true, "requireSigning": true, "encryptData": false } },
+      "preconditionFail": { "props": { "installationType": "Client" } }, "missing": "smb" },
+    "HV-SMB-SIGNING": { "type": "hyperv-host", "props": { "installationType": "Server Core" },
+      "facts": { "smb": { "smb1": false, "requireSigning": false, "encryptData": false } },
+      "preconditionFail": { "props": { "installationType": "Client" } }, "missing": "smb" },
+    "KVM-SSH-PASSWORD": { "type": "kvm-host", "props": { },
+      "facts": { "sshd": { "PermitRootLogin": "no", "PasswordAuthentication": "yes" } },
+      "preconditionFail": { "facts": { "sshd": { "PermitRootLogin": "no", "PasswordAuthentication": "yes", "PubkeyAuthentication": "no" } } }, "missing": "sshd" }
+  }
+}

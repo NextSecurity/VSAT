@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "plan-1.json",
+  "title": "VSAT remediation plan (vsat-plan/1)",
+  "description": "plan.json, written on every run from the failing findings that have a template in data/plan-templates.json, and read back with -Plan <file> on a later run. A plan is a recommendation file: each item holds a data-only patch simulated on a copy of the evidence, labeled simulated. VSAT never applies a plan. -Plan checks which items closed: an item closes only when every validator rule is PASS on the same asset with the same rule version, from evidence collected after createdUtc (imported records: provenance.collectedUtc; collected assets: observedUtc). A -Plan file that breaks the required part of this contract stops the run with exit 3 before any output; other keys are ignored on read.",
+  "type": "object",
+  "required": ["format", "planId", "createdUtc", "items"],
+  "properties": {
+    "format": { "const": "vsat-plan/1" },
+    "planId": { "type": "string", "pattern": "^P-[0-9a-f]{16}$", "description": "sha256 over the rule pack version and each item's id, evidence digest and patch; createdUtc is not part of it." },
+    "createdUtc": { "type": "string", "description": "End of the evidence run (run.endedUtc, else run.startedUtc), not the clock, so a replay gives the same plan." },
+    "label": { "const": "simulated" },
+    "statement": { "type": "string" },
+    "rulePack": { "type": "string" },
+    "weights": { "$ref": "#/$defs/weights" },
+    "notes": { "type": "array", "items": { "type": "string" } },
+    "items": { "type": "array", "maxItems": 20000, "items": { "$ref": "#/$defs/item" } },
+    "closure": {
+      "type": "object",
+      "description": "status not-requested, or checked with the earlier plan's id, its createdUtc, the plan file sha256, counts and one entry per earlier item.",
+      "properties": {
+        "status": { "enum": ["not-requested", "checked"] },
+        "items": { "type": "array", "items": { "type": "object", "properties": {
+          "itemId": { "type": "string" }, "state": { "enum": ["closed", "open", "unsupported"] },
+          "reason": { "enum": [null, "absent-evidence", "stale-evidence", "applicability-changed", "still-failing", "unsupported-change"] },
+          "detail": { "type": "array", "items": { "type": "string" } } } } }
+      }
+    }
+  },
+  "$defs": {
+    "weights": { "type": "object", "description": "score = 5*severity + 3*criticality + 2*affectedServices + 2*exposure - 1*effort. severity critical 4, high 3, medium 2, low 1, info 0; criticality high 3, medium 2, low 1, unset 0 (listed in unknownInputs); affectedServices = twin services the scenario solver finds affected when the asset is removed; exposure 1 when the asset is an entry, crown or hop end of a blast-radius path; effort 1, plus 1 when the work package needs a maintenance window. No percentages." },
+    "patch": { "type": "object", "required": ["fact"], "properties": {
+      "assetId": { "type": "string" }, "fact": { "type": "string" }, "key": { "type": ["string", "null"] }, "path": { "type": ["string", "null"] },
+      "before": {}, "value": { "type": ["string", "number", "boolean", "null"] } } },
+    "item": {
+      "type": "object",
+      "required": ["itemId", "ruleId", "assetId", "templateId", "validatorIds"],
+      "properties": {
+        "itemId": { "type": "string", "pattern": "^PLAN-[0-9a-f]{12}$", "description": "sha256 of ruleId|assetId, stable across runs." },
+        "templateId": { "type": "string", "maxLength": 4096 },
+        "ruleId": { "type": "string", "maxLength": 4096 },
+        "ruleVersion": { "type": "integer" },
+        "assetId": { "type": "string", "maxLength": 4096 },
+        "validatorIds": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "patch": { "type": "array", "items": { "$ref": "#/$defs/patch" }, "description": "On -Plan, an entry whose fact, key and path the template does not define makes the item unsupported." },
+        "findingIds": { "type": "array", "items": { "type": "string" } },
+        "findingKeys": { "type": "array", "items": { "type": "string" } },
+        "workPackage": { "type": "string" },
+        "owner": { "type": "string", "description": "The work package team, else unknown." },
+        "recordOwner": { "type": "array", "items": { "type": "string" }, "description": "Owners of the imported records the patch changes." },
+        "changeWindow": { "type": "boolean", "description": "The work package needs a maintenance window." },
+        "prerequisites": { "type": "array", "items": { "type": "string" } },
+        "operationalImpact": { "type": "string" },
+        "validation": { "type": "string" },
+        "evidenceDigest": { "type": "string", "description": "Canonical sha256 over id, type and facts of the finding asset and every patched asset." },
+        "applicability": { "enum": ["applicable", "not-applicable", "unknown"] },
+        "preconditions": { "type": "array", "items": { "type": "object", "properties": { "assetId": { "type": "string" }, "text": { "type": "string" }, "state": { "enum": ["pass", "fail", "unknown"] } } } },
+        "impact": { "type": "object", "properties": {
+          "before": { "type": "string" }, "after": { "type": "string", "description": "The validator result on the overlay copy; UNKNOWN when the change cannot be modeled." },
+          "residual": { "type": "array", "items": { "type": "string" } }, "unassessed": { "type": "array", "items": { "type": "string" } },
+          "dependencyRisks": { "type": "array", "items": { "type": "object", "properties": { "kind": { "enum": ["backup-path-cut", "change-window"] }, "nodeId": { "type": "string" }, "target": { "type": "string" }, "reason": { "type": "string" } } } },
+          "techniques": { "type": "array", "items": { "type": "object", "properties": { "id": { "type": "string" }, "before": { "type": "string" }, "after": { "type": "string", "description": "ATT&CK control evidence with every applicable item of the plan applied." } } } } } },
+        "rollbackRef": { "type": "object", "properties": { "patch": { "type": "array", "items": { "$ref": "#/$defs/patch" } }, "text": { "type": "string" }, "workPackage": { "type": "string" } } },
+        "manualSteps": { "type": "array", "items": { "type": "string" } },
+        "confidence": { "enum": ["modeled", "low"] },
+        "rank": { "type": "integer" }, "score": { "type": "integer" }, "weights": { "$ref": "#/$defs/weights" },
+        "inputs": { "type": "object" }, "unknown": { "type": "boolean" }, "unknownInputs": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

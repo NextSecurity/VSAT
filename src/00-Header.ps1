@@ -92,7 +92,7 @@
     firewall rules and see what is affected (known, possible or unknown). Simulated on the model;
     no target is contacted. Writes scenarios.json. Works with -Cli, -Demo and -Replay.
 .PARAMETER Plan
-    Plan file from an earlier run, checked against this run's evidence. Not available in this build yet.
+    plan.json from an earlier run. Each item closes only when every validator rule passes on evidence collected after that plan; otherwise it stays open with a reason. Every run writes its own plan.json and plan.csv; VSAT never applies a plan.
 .PARAMETER VerifyEvidence
     Check an assessment.vsat.zip (every file against evidence-manifest.json) and its detached
     signature (<zip>.sig over <zip>.sigstatement.json), then replay it into -OutputPath and write

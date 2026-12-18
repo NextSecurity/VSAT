@@ -1,0 +1,6 @@
+id,name,action,from,to,port
+rule-1,deny user to mgmt,deny,user,mgmt,any
+rule-0,allow user and app to backup,allow,user;app,backup,any
+rule-2,deny user to backup,deny,user,backup,any
+rule-3,deny user to backup-2,deny,user,backup-2,any
+rule-4,allow user to mgmt and backup,allow,user,mgmt;backup,any

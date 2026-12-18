@@ -110,7 +110,7 @@
     firewall rules and see what is affected (known, possible or unknown). Simulated on the model;
     no target is contacted. Writes scenarios.json. Works with -Cli, -Demo and -Replay.
 .PARAMETER Plan
-    Plan file from an earlier run, checked against this run's evidence. Not available in this build yet.
+    plan.json from an earlier run. Each item closes only when every validator rule passes on evidence collected after that plan; otherwise it stays open with a reason. Every run writes its own plan.json and plan.csv; VSAT never applies a plan.
 .PARAMETER VerifyEvidence
     Check an assessment.vsat.zip (every file against evidence-manifest.json) and its detached
     signature (<zip>.sig over <zip>.sigstatement.json), then replay it into -OutputPath and write
@@ -203,7 +203,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:VsatVersion = '2.8.0'
-$script:VsatBuildCommit = 'src-85a65aac7d184e5a'
+$script:VsatBuildCommit = 'src-8635680a68f3d102'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -7872,6 +7872,50 @@ function Invoke-VsatCheckRwSharedAdmin {
     return (New-VsatFinding -Rule $Rule -Asset $Asset -Result PASS -Observed "$admins administrator(s) of $($pl.host.name), none of them administers a production hypervisor" -Expected $exp -Facts @('props') -Confidence inferred)
 }
 
+function Get-VsatImportVaultReach {
+    # Decision of an imported rule list for every entry point -> vault pair:
+    # [@{ entry; decision allow|deny|unknown; rule; ruleId; uncertainty }], entries in ordinal order.
+    param([Parameter(Mandatory)]$Model, [AllowEmptyCollection()]$Rules, [string]$VaultId, [string[]]$Entries)
+    return @(foreach ($e in (Get-VsatOrdinalSorted @($Entries))) {
+            $d = Get-VsatImportPolicyDecision -Model $Model -Rules $Rules -Source $e -Target $VaultId
+            @{ entry = $e; decision = $d.decision; rule = $d.rule; ruleId = $d.ruleId; uncertainty = @($d.uncertainty) }
+        })
+}
+
+function Get-VsatImportVaultContext {
+    # Imported policy model and entry points for the vault rule, built once per rule context.
+    # Entries are the blast-radius entry points that are evidence assets (principals have no
+    # network position). Imports never enter the blast-radius graph (C5): the policy is read from
+    # the evidence assets, not from ctx.in/ctx.out.
+    param($Context)
+    if ($Context.Contains('importVault')) { return $Context.importVault }
+    $policy = @(Get-VsatScenarioPolicy $Context.evidence)
+    $entries = @()
+    if ($policy.Count) { $entries = @(@((Get-VsatContextGraph -Context $Context).blast.entries) | Where-Object { $_ -and $Context.assets.ContainsKey([string]$_) } | ForEach-Object { [string]$_ }) }
+    $Context.importVault = @{ model = (New-VsatImportPolicyModel -Evidence $Context.evidence -Nodes (Get-VsatImportPolicyNodes $Context.evidence) -Policy $policy); entries = $entries }
+    return $Context.importVault
+}
+
+function Invoke-VsatCheckRwImportFwBackup {
+    # FAIL when an imported allow passes entry-zone traffic to the vault, UNKNOWN when the imported
+    # policy does not decide every entry -> vault pair, PASS only when an explicit deny decides each.
+    param($Rule, $Asset, $Check, $Context)
+    $exp = 'The imported firewall policy denies every entry zone access to this backup vault'
+    $iv = Get-VsatImportVaultContext -Context $Context
+    if (-not $iv.model.policy.Count) { return (New-VsatFinding -Rule $Rule -Asset $Asset -Result UNKNOWN -Observed 'No imported firewall policy; whether an entry zone reaches this vault is unknown' -Expected $exp -Facts @('import')) }
+    if (-not $iv.entries.Count) { return (New-VsatFinding -Rule $Rule -Asset $Asset -Result UNKNOWN -Observed 'No blast-radius entry point is a collected asset, so no entry zone is known' -Expected $exp -Facts @('import')) }
+    $reach = @(Get-VsatImportVaultReach -Model $iv.model -Rules $iv.model.policy -VaultId $Asset.id -Entries $iv.entries)
+    $label = { param($id) $a = $Context.assets[$id]; "$(if ($a) { $a.name } else { $id })$(if ($iv.model.node[$id].zone) { " (zone $($iv.model.node[$id].zone))" } else { ' (no zone)' })" }
+    $allow = @($reach | Where-Object { $_.decision -eq 'allow' })
+    if ($allow.Count) {
+        $more = if ($allow.Count -gt 1) { " (+$($allow.Count - 1) more entry point(s))" } else { '' }
+        return (New-VsatFinding -Rule $Rule -Asset $Asset -Result FAIL -Observed "Entry $(& $label $allow[0].entry) reaches the vault: imported rule '$($allow[0].rule)' ($($allow[0].ruleId)) allows it$more" -Expected $exp -Facts @('import') -Confidence inferred)
+    }
+    $open = @($reach | Where-Object { $_.decision -ne 'deny' })
+    if ($open.Count) { return (New-VsatFinding -Rule $Rule -Asset $Asset -Result UNKNOWN -Observed "The imported policy does not decide $($open.Count) of $($reach.Count) entry point(s), first $(& $label $open[0].entry): $(@($open[0].uncertainty) -join '; ')" -Expected $exp -Facts @('import')) }
+    return (New-VsatFinding -Rule $Rule -Asset $Asset -Result PASS -Observed "An imported deny decides all $($reach.Count) entry point(s), first rule '$($reach[0].rule)'" -Expected $exp -Facts @('import') -Confidence inferred)
+}
+
 function Get-VsatRansomwareAnalysis {
     # results.analysis.ransomware: one-account reach over hypervisor hosts (admin-of, directly,
     # through a group or through a management plane that controls the host), status counts of
@@ -9965,6 +10009,465 @@ $script:VsatOutputWriters.Add(@{ name = 'scenarios.json'; order = 30; write = {
     })
 
 #endregion Scenario solver
+
+# ---- src/82-Plan.ps1 ----
+#region Plan overlay (v3, K4)
+
+# A plan is a recommendation file. For each failing finding that has a template
+# (data/plan-templates.json) it holds a typed, data-only patch, the before and after of the rule on
+# an overlay copy, the owner, change window, prerequisites, rollback and validation of the finding's
+# work package (Get-VsatWorkPackages), dependency risks and a rank with its weights. VSAT never
+# applies a plan and never changes the evidence: the overlay copies each patched asset and swaps it
+# into a shallow copy of the evidence. -Plan <file> on a later run checks which items closed.
+
+$script:VsatPlanLimits = @{ maxBytes = 16MB; maxItems = 20000; maxScenarioAssets = 50; scenarioBudgetMs = 2000; planBudgetMs = 10000; maxRisks = 20 }
+$script:VsatPlanWeights = [ordered]@{ severity = 5; criticality = 3; affectedServices = 2; exposure = 2; effort = -1 }
+$script:VsatPlanSeverity = @{ critical = 4; high = 3; medium = 2; low = 1; info = 0 }
+$script:VsatPlanCriticality = @{ high = 3; medium = 2; low = 1 }
+$script:VsatPlanStatement = 'Proposed changes, simulated on a copy of the evidence. VSAT applied nothing and contacted no target. A simulated PASS is not a fix: an item closes only when a later run, with -Plan, collects fresh evidence that passes every validator rule.'
+$script:VsatPlanTemplateCache = $null
+
+function Test-VsatPlanTemplateData {
+    # Throws when template data holds executable content: a key named script, command or
+    # scriptblock, or a string with braces or a $( subexpression. Templates are data only.
+    param($Value, [string]$Where = 'template')
+    if ($Value -is [System.Collections.IDictionary]) {
+        foreach ($k in $Value.Keys) {
+            if ([string]$k -match '^(?i)(script|command|scriptblock)$') { throw "$Where holds the executable key '$k'" }
+            Test-VsatPlanTemplateData $Value[$k] "$Where.$k"
+        }
+        return
+    }
+    if ($Value -is [string]) { if ($Value -match '[{}]|\$\(') { throw "$Where holds scriptblock or subexpression text" }; return }
+    if ($Value -is [System.Collections.IEnumerable]) { foreach ($v in $Value) { Test-VsatPlanTemplateData $v $Where } }
+}
+
+function Get-VsatPlanTemplates {
+    # The checked templates, keyed by rule id. Throws on a malformed or executable template.
+    param($Data)
+    if (-not $Data -and $script:VsatPlanTemplateCache) { return $script:VsatPlanTemplateCache }
+    $cache = -not $Data
+    if (-not $Data) { $Data = ConvertFrom-VsatJson (Get-VsatEmbeddedText 'data/plan-templates.json') }
+    if ($Data['format'] -ne 'vsat-plan-templates/1') { throw "plan templates: format must be 'vsat-plan-templates/1'" }
+    $rules = @{}; foreach ($r in (Get-VsatRulePack).rules) { $rules[$r.id] = $r }
+    $out = @{}
+    foreach ($t in @($Data['templates'])) {
+        Test-VsatPlanTemplateData $t "template $($t['id'])"
+        $id = [string]$t['id']
+        if (-not $rules.ContainsKey([string]$t['ruleId'])) { throw "template ${id}: unknown rule '$($t['ruleId'])'" }
+        if ($out.ContainsKey([string]$t['ruleId'])) { throw "template ${id}: rule $($t['ruleId']) has two templates" }
+        if ($t['target'] -notin @('asset', 'import-allow-rule')) { throw "template ${id}: target must be asset or import-allow-rule" }
+        if (-not @($t['patch']).Count) { throw "template ${id}: patch lists nothing" }
+        foreach ($p in @($t['patch'])) {
+            if (-not ([string]$p['fact']) -or [string]$p['fact'] -eq 'props') { throw "template ${id}: a patch names a collected fact (not props)" }
+            $profs = Get-VsatProp $p 'profiles' $null
+            foreach ($v in @(, $p['value']) + @(if ($profs) { foreach ($pk in $profs.Keys) { , $profs[$pk]['value'] } })) {
+                if ($null -ne $v -and $v -isnot [string] -and $v -isnot [bool] -and $v -isnot [int] -and $v -isnot [long] -and $v -isnot [double]) { throw "template ${id}: a patch value must be a string, number or boolean" }
+            }
+        }
+        foreach ($c in @($t['preconditions'])) { if (-not $c['fact'] -or -not $c['op'] -or -not $c['text']) { throw "template ${id}: a precondition needs fact, op and text" } }
+        foreach ($v in @($t['validatorIds'])) { if (-not $rules.ContainsKey([string]$v)) { throw "template ${id}: unknown validator '$v'" } }
+        if (-not @($t['validatorIds']).Count) { throw "template ${id}: validatorIds lists nothing" }
+        if ($t['reversible'] -ne $true) { throw "template ${id}: only reversible templates are allowed" }
+        $out[[string]$t['ruleId']] = $t
+    }
+    if ($cache) { $script:VsatPlanTemplateCache = $out }
+    return $out
+}
+
+function ConvertTo-VsatPlanUtc {
+    # A time from evidence or a plan file (DateTime or ISO text) as UTC, else $null.
+    param($Value)
+    if ($Value -is [datetime]) { return $Value.ToUniversalTime() }
+    $t = [datetime]::MinValue
+    if ($Value -and [datetime]::TryParse([string]$Value, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]'AdjustToUniversal,AssumeUniversal', [ref]$t)) { return $t }
+    return $null
+}
+
+function Get-VsatPlanCopy {
+    # Deep copy of one asset (JSON round trip): the overlay never touches the original.
+    param($Asset)
+    return (ConvertFrom-VsatJson (ConvertTo-VsatJson $Asset))
+}
+
+function Set-VsatPlanPatch {
+    # Applies one patch entry to an asset copy. Returns @{ ok; before; reason }. The slot is the
+    # fact value, a key inside it (a dictionary key, or the entry of a list whose 'key' matches,
+    # like services) and a dotted path. A fact that was not collected, or a missing parent, is not
+    # patched (ok = $false): VSAT does not model a change to something it did not see.
+    param($Asset, $Patch, [string]$ProfileName)
+    $fact = [string]$Patch['fact']
+    if (-not $Asset.facts.Contains($fact)) { return @{ ok = $false; reason = "fact $fact was not collected" } }
+    $f = $Asset.facts[$fact]
+    if ([string]$f['status'] -ne 'ok') { return @{ ok = $false; reason = "fact $fact is $($f['status'])" } }
+    $cur = $f; $segs = [System.Collections.Generic.List[string]]::new(); $segs.Add('value')
+    $key = [string](Get-VsatProp $Patch 'key' '')
+    if ($key) {
+        $v = $f['value']
+        if ($v -is [System.Collections.IDictionary]) {
+            $hit = $key; foreach ($k in $v.Keys) { if ([string]::Equals([string]$k, $key, 'OrdinalIgnoreCase')) { $hit = [string]$k; break } }
+            $segs.Add($hit)
+        }
+        elseif ($v -is [System.Collections.IEnumerable] -and $v -isnot [string]) {
+            $el = @($v | Where-Object { $_ -is [System.Collections.IDictionary] -and [string]$_['key'] -eq $key })[0]
+            if (-not $el) { return @{ ok = $false; reason = "$fact has no entry $key" } }
+            $cur = $el; $segs.Clear()
+        }
+        else { return @{ ok = $false; reason = "$fact holds no keyed values" } }
+    }
+    $path = [string](Get-VsatProp $Patch 'path' '')
+    if ($path) { foreach ($s in $path.Split('.')) { $segs.Add($s) } }
+    if (-not $segs.Count) { return @{ ok = $false; reason = 'the patch names no field' } }
+    for ($i = 0; $i -lt $segs.Count - 1; $i++) {
+        if ($cur -isnot [System.Collections.IDictionary] -or -not $cur.Contains($segs[$i])) { return @{ ok = $false; reason = "$fact has no $($segs[$i])" } }
+        $cur = $cur[$segs[$i]]
+    }
+    $leaf = $segs[$segs.Count - 1]
+    if ($cur -isnot [System.Collections.IDictionary]) { return @{ ok = $false; reason = "$fact cannot hold $leaf" } }
+    $value = $Patch['value']
+    $prof = Get-VsatProp $Patch "profiles.$ProfileName" $null
+    if ($prof -and $prof.Contains('value')) { $value = $prof['value'] }
+    $before = if ($cur.Contains($leaf)) { $cur[$leaf] } else { $null }
+    $cur[$leaf] = $value
+    return @{ ok = $true; before = $before; value = $value }
+}
+
+function Test-VsatPlanPrecondition {
+    # pass | fail | unknown for one precondition on an asset (the rule engine's resolver and operators).
+    param($Asset, $Condition)
+    $r = Resolve-VsatFactValue -Asset $Asset -Fact ([string]$Condition['fact']) -Key (Get-VsatProp $Condition 'key') -Path (Get-VsatProp $Condition 'path')
+    if ($r.state -in @('missing-key', 'absent')) { $a = [string](Get-VsatProp $Condition 'absent' 'unknown'); return $(if ($a -in @('pass', 'fail')) { $a } else { 'unknown' }) }
+    if ($r.state -ne 'ok') { return 'unknown' }
+    return $(if (Test-VsatOperator $r.value ([string]$Condition['op']) (Get-VsatProp $Condition 'value')) { 'pass' } else { 'fail' })
+}
+
+function Get-VsatPlanTargets {
+    # The assets a template patches for one finding: the finding's asset, or for an import
+    # template the imported firewall entries whose allow decides an entry point -> vault pair.
+    param($Template, $Asset, $Context)
+    if ($Template['target'] -eq 'asset') { return @($Asset) }
+    $iv = Get-VsatImportVaultContext -Context $Context
+    $ids = @(Get-VsatImportVaultReach -Model $iv.model -Rules $iv.model.policy -VaultId $Asset.id -Entries $iv.entries | Where-Object { $_.decision -eq 'allow' -and $_.ruleId } | ForEach-Object { $_.ruleId } | Select-Object -Unique)
+    return @(foreach ($id in (Get-VsatOrdinalSorted $ids)) { if ($Context.assets[$id]) { $Context.assets[$id] } })
+}
+
+function Invoke-VsatPlanOverlay {
+    # Before/after of one template on one finding's asset, on copies. Returns @{ applicability
+    # applicable|not-applicable|unknown; reasons; preconditions; patch (resolved, with before values);
+    # after; observedAfter; copies (asset id -> patched copy); overlayContext }.
+    param([Parameter(Mandatory)]$Template, [Parameter(Mandatory)]$Asset, [Parameter(Mandatory)]$Context, [string]$Before)
+    $res = [ordered]@{ applicability = 'applicable'; reasons = [System.Collections.Generic.List[string]]::new(); preconditions = @(); patch = @(); after = $Before; observedAfter = ''; copies = @{}; overlayContext = $null }
+    $targets = @(Get-VsatPlanTargets -Template $Template -Asset $Asset -Context $Context)
+    if (-not $targets.Count) { $res.applicability = 'unknown'; $res.reasons.Add('No imported firewall entry allows an entry point to reach this vault; nothing to patch'); $res.after = 'UNKNOWN'; return $res }
+    $pre = [System.Collections.Generic.List[object]]::new(); $patch = [System.Collections.Generic.List[object]]::new()
+    foreach ($t in $targets) {
+        foreach ($c in @($Template['preconditions'])) {
+            $st = Test-VsatPlanPrecondition -Asset $t -Condition $c
+            $pre.Add([ordered]@{ assetId = $t.id; text = [string]$c['text']; state = $st })
+            if ($st -eq 'fail') { $res.applicability = 'not-applicable'; $res.reasons.Add("Precondition not met on $($t.name): $($c['text'])") }
+            elseif ($st -eq 'unknown' -and $res.applicability -eq 'applicable') { $res.applicability = 'unknown'; $res.reasons.Add("Precondition not confirmed on $($t.name): $($c['text'])") }
+        }
+        $copy = Get-VsatPlanCopy $t
+        foreach ($p in @($Template['patch'])) {
+            $s = Set-VsatPlanPatch -Asset $copy -Patch $p -ProfileName $Context.profile
+            if (-not $s.ok) { if ($res.applicability -ne 'not-applicable') { $res.applicability = 'unknown' }; $res.reasons.Add("Cannot model the change on $($t.name): $($s.reason)"); continue }
+            $patch.Add([ordered]@{ assetId = $t.id; fact = [string]$p['fact']; key = (Get-VsatProp $p 'key' $null); path = (Get-VsatProp $p 'path' $null); before = $s.before; value = $s.value })
+        }
+        $res.copies[$t.id] = $copy
+    }
+    $res.preconditions = @($pre); $res.patch = @($patch)
+    if ($res.applicability -eq 'not-applicable') { $res.observedAfter = 'Not simulated: a precondition is not met'; return $res }
+    if ($res.applicability -eq 'unknown') { $res.after = 'UNKNOWN'; $res.observedAfter = 'Not simulated: the change cannot be modeled on the collected facts'; return $res }
+    # Overlay: a shallow copy of the context whose evidence and asset index hold the patched copies.
+    # The blast-radius graph cache is kept: imports never enter it (C5) and asset patches change
+    # facts, not relationships.
+    $ctx = [ordered]@{}; foreach ($k in $Context.Keys) { $ctx[$k] = $Context[$k] }
+    if ($ctx.Contains('importVault')) { $ctx.Remove('importVault') }
+    $ev = [ordered]@{}; foreach ($k in $Context.evidence.Keys) { $ev[$k] = $Context.evidence[$k] }
+    $ev.assets = @(foreach ($a in $Context.evidence.assets) { if ($res.copies.ContainsKey([string]$a.id)) { $res.copies[[string]$a.id] } else { $a } })
+    $idx = @{}; foreach ($k in $Context.assets.Keys) { $idx[$k] = $Context.assets[$k] }; foreach ($k in $res.copies.Keys) { $idx[$k] = $res.copies[$k] }
+    $ctx.evidence = $ev; $ctx.assets = $idx
+    $subject = if ($res.copies.ContainsKey([string]$Asset.id)) { $res.copies[[string]$Asset.id] } else { $Asset }
+    $rules = @{}; foreach ($r in (Get-VsatRulePack).rules) { $rules[$r.id] = $r }
+    $after = 'PASS'; $obs = [System.Collections.Generic.List[string]]::new()
+    foreach ($v in @($Template['validatorIds'])) {
+        $f = @(Invoke-VsatRuleOnAsset -Rule $rules[[string]$v] -Asset $subject -Context $ctx)[0]
+        $obs.Add("${v}: $($f.observed)")
+        if ($f.result -ne 'PASS' -and $after -eq 'PASS') { $after = [string]$f.result }
+    }
+    $res.after = $after; $res.observedAfter = $obs -join ' | '; $res.overlayContext = $ctx
+    return $res
+}
+
+function Get-VsatPlanBackupRisks {
+    # Adverse dependencies of an import patch: twin backed-up-by edges whose consumer reached its
+    # vault through the imported policy before the patch and no longer does after it.
+    param($Twin, $Context, $OverlayContext)
+    if (-not $OverlayContext) { return @() }
+    $before = Get-VsatImportVaultContext -Context $Context
+    $after = @(Get-VsatScenarioPolicy $OverlayContext.evidence)
+    return @(foreach ($e in @($Twin.edges | Where-Object { $_.kind -eq 'backed-up-by' } | Sort-Object -Property id)) {
+            if (-not $before.model.node.ContainsKey([string]$e.source) -or -not $before.model.node.ContainsKey([string]$e.target)) { continue }
+            $x = Get-VsatImportPolicyDecision -Model $before.model -Rules $before.model.policy -Source $e.source -Target $e.target
+            if ($x.decision -ne 'allow') { continue }
+            $y = Get-VsatImportPolicyDecision -Model $before.model -Rules $after -Source $e.source -Target $e.target
+            if ($y.decision -eq 'allow') { continue }
+            [ordered]@{ kind = 'backup-path-cut'; nodeId = [string]$e.source; target = [string]$e.target; before = 'allow'; after = $y.decision; reason = "$($e.source) is backed up by $($e.target): imported rule '$($x.rule)' allowed that path and the patched policy reads $($y.decision)" }
+        })
+}
+
+function New-VsatPlan {
+    # The plan for one results object. Never changes the evidence or the results it reads.
+    param([Parameter(Mandatory)]$Results, [Parameter(Mandatory)]$Evidence, $Twin, [Parameter(Mandatory)]$Context, [string[]]$TemplateIds)
+    $L = $script:VsatPlanLimits
+    $tpl = Get-VsatPlanTemplates
+    $rules = @{}; foreach ($r in (Get-VsatRulePack).rules) { $rules[$r.id] = $r }
+    $wpOf = @{}; foreach ($w in @(Get-VsatProp $Results 'analysis.workPackages' @())) { foreach ($fid in @($w.findingIds)) { $wpOf[[string]$fid] = $w } }
+    $twinNode = @{}; if ($Twin) { foreach ($n in $Twin.nodes) { $twinNode[[string]$n.id] = $n } }
+    # Exposure: the asset is an entry, a crown or a hop end of a blast-radius path.
+    $blast = Get-VsatProp $Results 'analysis.blastRadius' $null
+    $onPath = @{}
+    $edgeById = @{}; foreach ($e in @(Get-VsatProp $blast 'edges' @())) { if ($e) { $edgeById[[string]$e.id] = $e } }
+    foreach ($p in @(Get-VsatProp $blast 'paths' @())) {
+        if (-not $p) { continue }
+        $onPath[[string]$p.entry] = $true; $onPath[[string]$p.crown] = $true
+        foreach ($eid in @($p.edgeIds)) { $e = $edgeById[[string]$eid]; if ($e) { $onPath[[string]$e.source] = $true; $onPath[[string]$e.target] = $true } }
+    }
+    $byAsset = @{}; foreach ($f in @($Results.findings)) { if (-not $byAsset.ContainsKey([string]$f.assetId)) { $byAsset[[string]$f.assetId] = [System.Collections.Generic.List[object]]::new() }; $byAsset[[string]$f.assetId].Add($f) }
+    $cands = @($Results.findings | Where-Object { $_.result -eq 'FAIL' -and -not ($_.exception -and $_.exception.active) -and $tpl.ContainsKey([string]$_.ruleId) -and (-not $TemplateIds -or [string]$tpl[[string]$_.ruleId]['id'] -in $TemplateIds) })
+    $notes = [System.Collections.Generic.List[string]]::new()
+    $scen = @{}; $scenRuns = 0; $scenCut = $false
+    # One clock for the whole plan: no new scenario starts after planBudgetMs, so a large estate
+    # cannot spend minutes here; the items left over list their services as not simulated.
+    $planSw = [Diagnostics.Stopwatch]::StartNew()
+    $items = [System.Collections.Generic.List[object]]::new()
+    $afterOf = @{}
+    foreach ($f in $cands) {
+        $t = $tpl[[string]$f.ruleId]
+        $asset = $Context.assets[[string]$f.assetId]
+        if (-not $asset) { continue }
+        $ov = Invoke-VsatPlanOverlay -Template $t -Asset $asset -Context $Context -Before $f.result
+        $wp = $wpOf[[string]$f.id]
+        $window = [bool](Get-VsatProp $wp 'maintenanceWindow' $false)
+        # Dependency risks: an import patch is checked against backup paths; a change that needs a
+        # maintenance window is checked with the scenario solver (the asset unavailable meanwhile).
+        $risks = @()
+        $svc = $null
+        if ($t['target'] -eq 'import-allow-rule') { if ($Twin) { $risks = @(Get-VsatPlanBackupRisks -Twin $Twin -Context $Context -OverlayContext $ov.overlayContext) } }
+        if ($Twin -and $twinNode.ContainsKey([string]$asset.id)) {
+            $due = -not $scen.ContainsKey([string]$asset.id) -and $scenRuns -lt $L.maxScenarioAssets
+            if ($due -and $planSw.ElapsedMilliseconds -ge $L.planBudgetMs) { $scenCut = $true; $due = $false }
+            if ($due) {
+                $scenRuns++
+                $s = Invoke-VsatScenario -Twin $Twin -Blast $blast -Evidence $Evidence -Bounds @{ budgetMs = $L.scenarioBudgetMs } -Scenario ([ordered]@{ id = "plan-$($asset.id)"; title = 'change window'; remove = @([ordered]@{ nodeId = [string]$asset.id }); assumptions = @() })
+                $scen[[string]$asset.id] = $s
+            }
+            $s = $scen[[string]$asset.id]
+            if ($s -and -not $s.truncated) {
+                $svc = @($s.affected | Where-Object { $_.nodeKind -eq 'service' }).Count
+                if ($window) {
+                    $risks = @($risks) + @($s.affected | Where-Object { $_.nodeId -ne [string]$asset.id } | Select-Object -First $L.maxRisks | ForEach-Object { [ordered]@{ kind = 'change-window'; nodeId = $_.nodeId; target = [string]$asset.id; impact = $_.impact; reason = "$($_.name) depends on $($asset.name) ($($_.impact)) while the change window takes it down: $(@($_.reasons)[0])" } })
+                }
+            }
+        }
+        $owner = [string](Get-VsatProp $wp 'team' ''); if (-not $owner) { $owner = 'unknown' }
+        $recordOwner = @(foreach ($id in (Get-VsatOrdinalSorted @($ov.copies.Keys))) { [string](Get-VsatProp $Context.assets[$id] 'provenance.owner' '') }) | Where-Object { $_ } | Select-Object -Unique
+        $others = @($byAsset[[string]$asset.id] | Where-Object { $_.id -ne $f.id })
+        $residual = @(@($others | Where-Object { $_.result -eq 'FAIL' } | ForEach-Object { "$($_.ruleId) is still FAIL on this asset" }) + @($(if ($ov.after -ne 'PASS') { "$($f.ruleId) reads $($ov.after) in the overlay" })))
+        $unassessed = @(@($others | Where-Object { $_.result -in @('UNKNOWN', 'ERROR') } | ForEach-Object { "$($_.ruleId) is $($_.result) on this asset" }) + @($ov.preconditions | Where-Object { $_.state -eq 'unknown' } | ForEach-Object { "precondition not confirmed: $($_.text)" }))
+        if ($null -eq $svc) { $unassessed = @($unassessed) + 'dependent services were not simulated (asset not in the twin, scenario limit or time budget)' }
+        $crit = [string]$asset['criticality']
+        $in = [ordered]@{
+            severity = [int]$script:VsatPlanSeverity[[string]$f.severity]
+            criticality = $(if ($script:VsatPlanCriticality.ContainsKey($crit)) { $script:VsatPlanCriticality[$crit] } else { 0 })
+            affectedServices = $(if ($null -ne $svc) { [int]$svc } else { 0 })
+            exposure = [int][bool]$onPath[[string]$asset.id]
+            effort = 1 + [int]$window
+        }
+        $score = 0; foreach ($k in $script:VsatPlanWeights.Keys) { $score += $script:VsatPlanWeights[$k] * $in[$k] }
+        $unknownInputs = @($(if (-not $script:VsatPlanCriticality.ContainsKey($crit)) { 'criticality' }); $(if ($null -eq $svc) { 'affectedServices' }); $(if ($ov.applicability -ne 'applicable') { 'applicability' }))
+        $digest = Get-VsatCanonicalHash @(foreach ($id in (Get-VsatOrdinalSorted @(@($ov.copies.Keys) + [string]$asset.id | Select-Object -Unique))) { $a = $Context.assets[$id]; [ordered]@{ id = $id; type = $a.type; facts = $a.facts } })
+        $itemId = 'PLAN-' + (Get-VsatSha256 -Text "$($f.ruleId)|$($asset.id)").Substring(0, 12)
+        $afterOf[[string]$f.id] = $ov.after
+        $items.Add([ordered]@{
+                itemId = $itemId; label = 'simulated'; state = 'open'; templateId = [string]$t['id']; ruleId = [string]$f.ruleId; ruleVersion = [int]$f.ruleVersion
+                assetId = [string]$asset.id; assetName = [string]$asset.name; assetType = [string]$asset.type; platform = [string]$t['platform']
+                findingIds = @([string]$f.id); findingKeys = @([string]$f.key)
+                workPackage = [string](Get-VsatProp $wp 'id' (Get-VsatProp $f 'mitigation.workPackage' '')); owner = $owner; recordOwner = @($recordOwner)
+                changeWindow = $window; prerequisites = @(Get-VsatProp $wp 'prerequisites' @()); operationalImpact = [string](Get-VsatProp $wp 'impact' ''); validation = [string](Get-VsatProp $wp 'validation' '')
+                evidenceDigest = $digest; patch = @($ov.patch); applicability = $ov.applicability; applicabilityReasons = @($ov.reasons); preconditions = @($ov.preconditions)
+                impact = [ordered]@{ before = [string]$f.result; after = $ov.after; observedBefore = [string]$f.observed; observedAfter = $ov.observedAfter; residual = @($residual); unassessed = @($unassessed); dependencyRisks = @($risks); techniques = @() }
+                rollbackRef = [ordered]@{ patch = @($ov.patch | ForEach-Object { [ordered]@{ assetId = $_.assetId; fact = $_.fact; key = $_.key; path = $_.path; value = $_.before } }); text = [string]$t['rollback']['text']; workPackage = [string](Get-VsatProp $wp 'rollback' '') }
+                validatorIds = @($t['validatorIds']); manualSteps = @($t['manualSteps'])
+                confidence = $(if ($ov.applicability -eq 'applicable' -and $ov.after -in @('PASS', 'FAIL')) { 'modeled' } else { 'low' })
+                rank = 0; score = $score; weights = $script:VsatPlanWeights; inputs = $in; unknown = [bool]$unknownInputs.Count; unknownInputs = @($unknownInputs)
+            })
+    }
+    if ($scenRuns -ge $L.maxScenarioAssets) { $notes.Add("Dependent services were simulated for the first $($L.maxScenarioAssets) assets only.") }
+    if ($scenCut) { $notes.Add("Dependent services were simulated for $scenRuns asset(s) before the plan time budget of $($L.planBudgetMs) ms ran out.") }
+    # ATT&CK: control evidence per technique before and with every applicable item applied
+    # (Get-VsatAttackCoverage is pure over a results object; the copy swaps finding results).
+    $tech = @{}
+    if ($items.Count -and (Get-VsatProp $Results 'attack.coverage' $null)) {
+        $sim = [ordered]@{}; foreach ($k in $Results.Keys) { $sim[$k] = $Results[$k] }
+        $sim.findings = @(foreach ($f in $Results.findings) { if ($afterOf.ContainsKey([string]$f.id) -and $afterOf[[string]$f.id] -in @('PASS', 'FAIL')) { $c = [ordered]@{}; foreach ($k in $f.Keys) { $c[$k] = $f[$k] }; $c.result = $afterOf[[string]$f.id]; $c } else { $f } })
+        $before = @{}; foreach ($x in $Results.attack.coverage.techniques) { $before[[string]$x.id] = $x.controlEvidence }
+        foreach ($x in (Get-VsatAttackCoverage -Results $sim).techniques) { $tech[[string]$x.id] = @{ before = $before[[string]$x.id]; after = $x.controlEvidence } }
+    }
+    foreach ($it in $items) {
+        $it.impact.techniques = @(foreach ($id in @(Get-VsatProp $rules[$it.ruleId] 'attack.mitigates' @())) { if ($tech.ContainsKey([string]$id)) { [ordered]@{ id = [string]$id; before = $tech[[string]$id].before; after = $tech[[string]$id].after } } })
+    }
+    # Rank: highest score first, then item id (ordinal), so the order never depends on input order.
+    $map = @{}; foreach ($it in $items) { $map['{0:d6}|{1}' -f (500000 - [int]$it.score), $it.itemId] = $it }
+    $keys = [string[]]@($map.Keys); [Array]::Sort($keys, [StringComparer]::Ordinal)
+    $ordered = @(foreach ($k in $keys) { $map[$k] }); $i = 0; foreach ($it in $ordered) { $i++; $it.rank = $i }
+    # createdUtc is the end of the evidence run, not the clock: the plan of a replay is identical,
+    # and evidence from the same run is never newer than its plan (closure needs fresh evidence).
+    $cu = ConvertTo-VsatPlanUtc (Get-VsatProp $Evidence 'run.endedUtc' $null)
+    if (-not $cu) { $cu = ConvertTo-VsatPlanUtc (Get-VsatProp $Evidence 'run.startedUtc' $null) }
+    $createdUtc = if ($cu) { $cu.ToString('yyyy-MM-ddTHH:mm:ssZ') } else { '' }
+    $idLines = @(foreach ($it in $ordered) { "$($it.itemId)|$($it.evidenceDigest)|$(ConvertTo-VsatCanonicalJson $it.patch)" })
+    return [ordered]@{
+        format = 'vsat-plan/1'; label = 'simulated'; statement = $script:VsatPlanStatement
+        planId = 'P-' + (Get-VsatSha256 -Text ("$((Get-VsatRulePackMeta).version)`n" + ($idLines -join "`n"))).Substring(0, 16)
+        createdUtc = $createdUtc; rulePack = [string](Get-VsatRulePackMeta).version
+        weights = $script:VsatPlanWeights; items = @($ordered); notes = @($notes)
+        closure = [ordered]@{ status = 'not-requested' }
+    }
+}
+
+function Read-VsatPlanFile {
+    # Loads and checks a plan.json written by an earlier run. Throws on any problem; the -Plan
+    # validate hook turns that into exit 3 before any output.
+    param([Parameter(Mandatory)][string]$Path)
+    $full = (Resolve-Path -LiteralPath $Path -ErrorAction Stop).ProviderPath
+    $L = $script:VsatPlanLimits
+    if ((Get-Item -LiteralPath $full).Length -gt $L.maxBytes) { throw 'the plan file is larger than 16 MiB' }
+    $text = [IO.File]::ReadAllText($full)
+    if (-not (Test-VsatImportJsonDepth $text)) { throw 'the plan file is nested too deeply' }
+    try { $m = ConvertFrom-VsatJson $text } catch { throw 'the plan file is not valid JSON' }
+    if ($m -isnot [System.Collections.IDictionary] -or $m['format'] -ne 'vsat-plan/1') { throw "format must be 'vsat-plan/1'" }
+    if ([string]$m['planId'] -cnotmatch '^P-[0-9a-f]{16}$') { throw 'planId is missing or malformed' }
+    $created = ConvertTo-VsatPlanUtc $m['createdUtc']
+    if (-not $created) { throw 'createdUtc is missing or not a time' }
+    $list = @($m['items'] | Where-Object { $null -ne $_ })
+    if ($list.Count -gt $L.maxItems) { throw "more than $($L.maxItems) items" }
+    $seen = @{}
+    $items = foreach ($it in $list) {
+        if ($it -isnot [System.Collections.IDictionary]) { throw 'each item must be an object' }
+        $id = [string]$it['itemId']
+        if ($id -cnotmatch '^PLAN-[0-9a-f]{12}$') { throw "item id '$id' is malformed" }
+        if ($seen.ContainsKey($id)) { throw "item $id is listed twice" }
+        $seen[$id] = $true
+        foreach ($k in 'ruleId', 'assetId', 'templateId') { if (-not ([string]$it[$k]) -or ([string]$it[$k]).Length -gt 4096) { throw "item ${id}: $k is missing" } }
+        $vals = @($it['validatorIds'] | Where-Object { $_ })
+        if (-not $vals.Count) { throw "item ${id}: validatorIds lists nothing" }
+        $patch = @(foreach ($p in @($it['patch'] | Where-Object { $null -ne $_ })) {
+                if ($p -isnot [System.Collections.IDictionary]) { throw "item ${id}: each patch entry must be an object" }
+                [ordered]@{ assetId = [string]$p['assetId']; fact = [string]$p['fact']; key = [string]$p['key']; path = [string]$p['path'] }
+            })
+        [ordered]@{ itemId = $id; ruleId = [string]$it['ruleId']; assetId = [string]$it['assetId']; templateId = [string]$it['templateId']; ruleVersion = [int]$it['ruleVersion']; validatorIds = [string[]]$vals; patch = @($patch) }
+    }
+    return [ordered]@{ planId = [string]$m['planId']; createdUtc = $created.ToUniversalTime(); sha256 = (Get-VsatSha256 -Path $full); items = @($items) }
+}
+
+function Get-VsatPlanClosure {
+    # Checks an earlier plan against this run. An item closes only when every validator rule is
+    # PASS on the same asset with the same rule version, from evidence collected after the plan was
+    # created. Otherwise it stays open with a reason: absent-evidence, stale-evidence,
+    # applicability-changed or still-failing; a patch the template does not define is unsupported.
+    param([Parameter(Mandatory)]$File, [Parameter(Mandatory)]$Results, [Parameter(Mandatory)]$Evidence)
+    $tpl = Get-VsatPlanTemplates
+    $tplById = @{}; foreach ($t in $tpl.Values) { $tplById[[string]$t['id']] = $t }
+    $rules = @{}; foreach ($r in (Get-VsatRulePack).rules) { $rules[$r.id] = $r }
+    $find = @{}; foreach ($f in $Results.findings) { $find[[string]$f.key] = $f }
+    $assets = @{}; foreach ($a in $Evidence.assets) { $assets[[string]$a.id] = $a }
+    $out = foreach ($it in $File.items) {
+        $state = 'closed'; $reason = $null; $detail = [System.Collections.Generic.List[string]]::new()
+        $t = $tplById[$it.templateId]
+        $allowed = @{}; if ($t) { foreach ($p in @($t['patch'])) { $allowed["$($p['fact'])|$([string](Get-VsatProp $p 'key' ''))|$([string](Get-VsatProp $p 'path' ''))"] = $true } }
+        $bad = @($it.patch | Where-Object { -not $allowed.ContainsKey("$($_.fact)|$($_.key)|$($_.path)") })
+        if (-not $t -or $t['ruleId'] -ne $it.ruleId -or $bad.Count) { [ordered]@{ itemId = $it.itemId; ruleId = $it.ruleId; assetId = $it.assetId; state = 'unsupported'; reason = 'unsupported-change'; detail = @('the item changes facts its template does not define; VSAT does not model it') }; continue }
+        foreach ($v in $it.validatorIds) {
+            $f = $find["$v|$($it.assetId)"]
+            $r = $null
+            if (-not $f) { $r = 'absent-evidence'; $detail.Add("${v}: no finding for this asset in this run") }
+            elseif (-not $rules.ContainsKey($v) -or [int]$f.ruleVersion -ne [int](Get-VsatProp $rules[$v] 'version' 1) -or ($v -eq $it.ruleId -and $it.ruleVersion -and [int]$f.ruleVersion -ne $it.ruleVersion) -or $f.result -eq 'NOT_APPLICABLE') { $r = 'applicability-changed'; $detail.Add("${v}: rule version or applicability changed ($($f.result), version $($f.ruleVersion))") }
+            elseif ($f.result -ne 'PASS') { $r = 'still-failing'; $detail.Add("${v}: $($f.result)") }
+            else {
+                # Freshness: the newest time across the finding asset and every patched asset (a
+                # firewall-only re-export proves an import fix). Imported records carry their export
+                # time, collected assets their observation time.
+                $at = $null
+                foreach ($id in @(@([string]$it.assetId) + @($it.patch | ForEach-Object { $_.assetId } | Where-Object { $_ }))) {
+                    $a = $assets[$id]
+                    if (-not $a) { continue }
+                    $t1 = ConvertTo-VsatPlanUtc $(if (Get-VsatProp $a 'provenance.collectedUtc' $null) { Get-VsatProp $a 'provenance.collectedUtc' $null } else { $a['observedUtc'] })
+                    if ($t1 -and (-not $at -or $t1 -gt $at)) { $at = $t1 }
+                }
+                if (-not $at -or $at -le $File.createdUtc) { $r = 'stale-evidence'; $detail.Add("${v}: PASS, but the evidence was collected at $(if ($at) { $at.ToString('yyyy-MM-ddTHH:mm:ssZ') } else { 'an unknown time' }), not after the plan ($($File.createdUtc.ToString('yyyy-MM-ddTHH:mm:ssZ')))") }
+                else { $detail.Add("${v}: PASS on evidence collected $($at.ToString('yyyy-MM-ddTHH:mm:ssZ'))") }
+            }
+            if ($r -and $state -eq 'closed') { $state = 'open'; $reason = $r }
+        }
+        [ordered]@{ itemId = $it.itemId; ruleId = $it.ruleId; assetId = $it.assetId; state = $state; reason = $reason; detail = @($detail) }
+    }
+    $out = @($out)
+    return [ordered]@{
+        status = 'checked'; planId = $File.planId; planCreatedUtc = $File.createdUtc.ToString('yyyy-MM-ddTHH:mm:ssZ'); planFile = $File.sha256
+        counts = [ordered]@{ closed = @($out | Where-Object state -eq 'closed').Count; open = @($out | Where-Object state -eq 'open').Count; unsupported = @($out | Where-Object state -eq 'unsupported').Count }
+        items = $out
+    }
+}
+
+function ConvertTo-VsatPlanCsv {
+    # plan.csv text: one row per item, cells through ConvertTo-VsatCsvCell (formula neutralization).
+    param($Plan)
+    $cols = @('rank', 'itemId', 'ruleId', 'assetName', 'assetType', 'workPackage', 'owner', 'changeWindow', 'applicability', 'before', 'after', 'dependencyRisks', 'score', 'unknown', 'confidence', 'closure', 'closureReason')
+    $closed = @{}; foreach ($c in @(Get-VsatProp $Plan 'closure.items' @())) { if ($c) { $closed[[string]$c.itemId] = $c } }
+    $sb = [System.Text.StringBuilder]::new()
+    [void]$sb.AppendLine((($cols | ForEach-Object { ConvertTo-VsatCsvCell $_ }) -join ','))
+    foreach ($it in @($Plan.items)) {
+        $c = $closed[[string]$it.itemId]
+        $row = @($it.rank, $it.itemId, $it.ruleId, $it.assetName, $it.assetType, $it.workPackage, $it.owner, $it.changeWindow, $it.applicability, $it.impact.before, $it.impact.after, @($it.impact.dependencyRisks).Count, $it.score, $it.unknown, $it.confidence, $(if ($c) { $c.state } else { '' }), $(if ($c) { $c.reason } else { '' }))
+        [void]$sb.AppendLine((($row | ForEach-Object { ConvertTo-VsatCsvCell $_ }) -join ','))
+    }
+    return $sb.ToString()
+}
+
+# validate checks the file before any output (exit 3); beforeAnalysis binds it to this run's
+# evidence, so a later run in the same session without -Plan never reuses it.
+$script:VsatModeHandlers['Plan'] = @{
+    validate       = { param($A) $script:VsatPlanInput = Read-VsatPlanFile -Path ([string]$A.Plan) }
+    beforeAnalysis = { param($A, $Evidence) $script:VsatPlanRun = @{ evidence = $Evidence; file = $script:VsatPlanInput } }
+}
+$script:VsatAnalyzers.Add(@{ name = 'plan'; order = 40; run = {
+            param($Evidence, $Results, $Eval, $Graph, $Blast)
+            $plan = New-VsatPlan -Results $Results -Evidence $Evidence -Twin (Get-VsatTwin -Evidence $Evidence -Results $Results) -Context $Eval.context
+            $run = $script:VsatPlanRun
+            if ($run -and [object]::ReferenceEquals($run.evidence, $Evidence)) { $plan.closure = Get-VsatPlanClosure -File $run.file -Results $Results -Evidence $Evidence }
+            $Results.analysis.plan = $plan
+        }
+    })
+# Both files are written on every run: the plan is computed from the findings (no input file), and
+# it is the input of a later -Plan run. They serialize results.analysis.plan, so the redacted
+# package gets the redacted plan.
+$script:VsatOutputWriters.Add(@{ name = 'plan.json'; order = 40; write = {
+            param($Evidence, $Results)
+            $p = Get-VsatProp $Results 'analysis.plan' $null
+            if (-not $p) { $p = [ordered]@{ format = 'vsat-plan/1'; label = 'simulated'; status = 'not-available'; items = @() } }
+            ConvertTo-VsatJson $p
+        }
+    })
+$script:VsatOutputWriters.Add(@{ name = 'plan.csv'; order = 41; write = {
+            param($Evidence, $Results)
+            $p = Get-VsatProp $Results 'analysis.plan' $null
+            if (-not $p) { $p = [ordered]@{ items = @() } }
+            ConvertTo-VsatPlanCsv $p
+        }
+    })
+
+#endregion Plan overlay
 
 # ---- src/84-Compliance.ps1 ----
 #region Compliance crosswalk
@@ -12774,7 +13277,13 @@ $script:VsatEmbedded = [ordered]@{
       "check": { "type": "script", "name": "RwSharedAdmin" },
       "rationale": "When the principal that administers the backup system's hypervisor also administers production hypervisors (directly, through a group or through a vCenter that manages both), one stolen credential is enough to encrypt production and destroy the backups.",
       "mitigation": { "summary": "Administer backup hypervisors with dedicated accounts and groups that hold no production rights.", "steps": ["Create backup-only admin groups", "Grant them rights on the backup hosts or backup cluster only", "Remove production admin groups from the backup hosts"], "workPackage": "WP-RANSOMWARE" },
-      "limitations": "Derived from collected vCenter permissions, Hyper-V local groups and KVM admin groups; AD group nesting is followed only when declared in identityGroups.", "vsat": true }
+      "limitations": "Derived from collected vCenter permissions, Hyper-V local groups and KVM admin groups; AD group nesting is followed only when declared in identityGroups.", "vsat": true },
+    { "id": "RW-IMPORT-FW-BACKUP", "title": "Imported firewall policy denies entry zones access to backup vaults", "domain": "ransomware-readiness", "assetType": ["backup-vault"], "severity": "high",
+      "attack": { "mitigates": ["T1490", "T1486"], "mitigation": "M1053", "status": "proposed" },
+      "check": { "type": "script", "name": "RwImportFwBackup" },
+      "rationale": "A backup vault that an entry zone can reach through the firewall can be deleted or encrypted from the same foothold as production, so recovery fails.",
+      "mitigation": { "summary": "Change the imported firewall entry that allows entry-zone traffic to the vault into a deny, after confirming the backup jobs that need that path.", "steps": ["Find the allowing entry named in the finding in the firewall export", "Confirm no backup job or proxy needs that path, or narrow the entry to those sources", "Set the entry to deny and export the policy again for the next VSAT run"], "workPackage": "WP-RANSOMWARE" },
+      "limitations": "Reads the imported firewall-rule records only (first match in file order, zones and node ids as written); the path through a specific firewall is not modeled. Entry zones are the zones of the blast-radius entry points. Not applicable without imported backup vaults.", "vsat": true }
   ]
 }
 '@
@@ -13523,6 +14032,84 @@ $script:VsatEmbedded = [ordered]@{
       "verifiedDate": "2026-09-23",
       "note": "FAQ lists EOL as 'tba' (Debian 13 base). Not confirmed -> null."
     }
+  ]
+}
+'@
+    'data/plan-templates.json' = @'
+{
+  "format": "vsat-plan-templates/1",
+  "note": "Data-only remediation templates for the plan overlay (src/82-Plan.ps1). A patch entry addresses a fact the way a rule check does (fact, key, path) and sets one scalar value. VSAT never applies a plan; it simulates the patch on a copy of the evidence.",
+  "templates": [
+    { "id": "TPL-ESXI-SVC-SSH", "ruleId": "ESXI-SVC-SSH", "platform": "vmware-esxi", "target": "asset",
+      "patch": [ { "fact": "services", "key": "TSM-SSH", "path": "running", "value": false }, { "fact": "services", "key": "TSM-SSH", "path": "policy", "value": "off" } ],
+      "preconditions": [ { "fact": "props", "path": "connectionState", "op": "eq", "value": "connected", "absent": "unknown", "text": "The host is connected to vCenter, so the change can be made and checked again" } ],
+      "validatorIds": ["ESXI-SVC-SSH"],
+      "rollback": { "text": "Start the SSH service again and restore the recorded startup policy." },
+      "manualSteps": ["Confirm no automation or vendor support session needs SSH on this host"],
+      "reversible": true },
+    { "id": "TPL-ESXI-LOCKDOWN", "ruleId": "ESXI-LOCKDOWN", "platform": "vmware-esxi", "target": "asset",
+      "patch": [ { "fact": "lockdown", "path": "mode", "value": "lockdownNormal", "profiles": { "strict": { "value": "lockdownStrict" } } } ],
+      "preconditions": [ { "fact": "props", "path": "connectionState", "op": "eq", "value": "connected", "absent": "unknown", "text": "The host is connected to vCenter, which stays the management path once lockdown is on" } ],
+      "validatorIds": ["ESXI-LOCKDOWN"],
+      "rollback": { "text": "Set lockdown mode back to the recorded mode from vCenter." },
+      "manualSteps": ["Add exception users for service accounts that must log in to the host directly"],
+      "reversible": true },
+    { "id": "TPL-ESXI-ACCOUNT-LOCK", "ruleId": "ESXI-ACCOUNT-LOCK", "platform": "vmware-esxi", "target": "asset",
+      "patch": [ { "fact": "advanced", "key": "Security.AccountLockFailures", "value": 5 } ],
+      "preconditions": [ { "fact": "props", "path": "connectionState", "op": "eq", "value": "connected", "absent": "unknown", "text": "The host is connected to vCenter, so the change can be made and checked again" } ],
+      "validatorIds": ["ESXI-ACCOUNT-LOCK"],
+      "rollback": { "text": "Restore the recorded Security.AccountLockFailures value." },
+      "manualSteps": ["Check that monitoring accounts with stored passwords will not lock themselves out"],
+      "reversible": true },
+    { "id": "TPL-NET-VSS-PROMISC", "ruleId": "NET-VSS-PROMISC", "platform": "vmware-network", "target": "asset",
+      "patch": [ { "fact": "policy", "path": "security.allowPromiscuous", "value": false } ],
+      "preconditions": [ { "fact": "props", "path": "vlan", "op": "ne", "value": 4095, "absent": "unknown", "text": "The port group is not a VLAN 4095 trunk, where sensors that need promiscuous mode usually sit" } ],
+      "validatorIds": ["NET-VSS-PROMISC"],
+      "rollback": { "text": "Set promiscuous mode back to the recorded value on the port group." },
+      "manualSteps": ["Confirm no packet capture or IDS sensor VM on this port group needs promiscuous mode"],
+      "reversible": true },
+    { "id": "TPL-NET-VDS-FORGED", "ruleId": "NET-VDS-FORGED", "platform": "vmware-network", "target": "asset",
+      "patch": [ { "fact": "policy", "path": "security.forgedTransmits", "value": false } ],
+      "preconditions": [ { "fact": "props", "path": "vlanType", "op": "ne", "value": "VmwareDistributedVirtualSwitchTrunkVlanSpec", "absent": "unknown", "text": "The port group is not a VLAN trunk; trunk port groups often carry nested hypervisors or appliances that need forged transmits" } ],
+      "validatorIds": ["NET-VDS-FORGED"],
+      "rollback": { "text": "Set forged transmits back to the recorded value on the distributed port group." },
+      "manualSteps": ["Confirm no nested hypervisor or load balancer on this port group sends frames with another source MAC"],
+      "reversible": true },
+    { "id": "TPL-NSX-MGR-AUTH-LOCKOUT", "ruleId": "NSX-MGR-AUTH-LOCKOUT", "platform": "nsx", "target": "asset",
+      "patch": [ { "fact": "authPolicy", "path": "api_max_auth_failures", "value": 5 } ],
+      "preconditions": [ { "fact": "authPolicy", "path": "api_failed_auth_lockout_period", "op": "gt", "value": 0, "absent": "unknown", "text": "A lockout period is set, so the failure limit has an effect" } ],
+      "validatorIds": ["NSX-MGR-AUTH-LOCKOUT"],
+      "rollback": { "text": "Restore the recorded api_max_auth_failures value in the NSX authentication policy." },
+      "manualSteps": ["Check that API clients with stored credentials will not lock the account out"],
+      "reversible": true },
+    { "id": "TPL-HV-SMB1", "ruleId": "HV-SMB1", "platform": "hyperv", "target": "asset",
+      "patch": [ { "fact": "smb", "path": "smb1", "value": false } ],
+      "preconditions": [ { "fact": "props", "path": "installationType", "op": "in", "value": ["Server", "Server Core"], "absent": "unknown", "text": "Windows Server installation (Server or Server Core); other installation types are outside this template" } ],
+      "validatorIds": ["HV-SMB1"],
+      "rollback": { "text": "Turn SMBv1 back on only if a client that needs it was found, then plan its replacement." },
+      "manualSteps": ["Check the SMB server audit log for SMBv1 clients before the change"],
+      "reversible": true },
+    { "id": "TPL-HV-SMB-SIGNING", "ruleId": "HV-SMB-SIGNING", "platform": "hyperv", "target": "asset",
+      "patch": [ { "fact": "smb", "path": "requireSigning", "value": true } ],
+      "preconditions": [ { "fact": "props", "path": "installationType", "op": "in", "value": ["Server", "Server Core"], "absent": "unknown", "text": "Windows Server installation (Server or Server Core); other installation types are outside this template" } ],
+      "validatorIds": ["HV-SMB-SIGNING"],
+      "rollback": { "text": "Set RequireSecuritySignature back to the recorded value." },
+      "manualSteps": ["Confirm every SMB client of this host supports signing"],
+      "reversible": true },
+    { "id": "TPL-KVM-SSH-PASSWORD", "ruleId": "KVM-SSH-PASSWORD", "platform": "kvm", "target": "asset",
+      "patch": [ { "fact": "sshd", "key": "PasswordAuthentication", "value": "no" } ],
+      "preconditions": [ { "fact": "sshd", "key": "PubkeyAuthentication", "op": "ne", "value": "no", "absent": "pass", "text": "Public key authentication is not turned off (the OpenSSH default is yes), so administrators keep a way in" } ],
+      "validatorIds": ["KVM-SSH-PASSWORD"],
+      "rollback": { "text": "Set PasswordAuthentication back to the recorded value and reload sshd." },
+      "manualSteps": ["Deploy and test administrator keys before the change"],
+      "reversible": true },
+    { "id": "TPL-RW-IMPORT-FW-BACKUP", "ruleId": "RW-IMPORT-FW-BACKUP", "platform": "import", "target": "import-allow-rule",
+      "patch": [ { "fact": "import", "path": "action", "value": "deny" } ],
+      "preconditions": [ { "fact": "import", "path": "from", "op": "ne", "value": "any", "absent": "unknown", "text": "The entry names its source zones; an entry from any source also carries the backup traffic and needs a narrower replacement, not a deny" } ],
+      "validatorIds": ["RW-IMPORT-FW-BACKUP"],
+      "rollback": { "text": "Set the firewall entry back to allow in the firewall, then export the policy again." },
+      "manualSteps": ["Check the dependency risks: a backup job whose workload sits in a zone this entry covers loses its path to the vault"],
+      "reversible": true }
   ]
 }
 '@
@@ -19368,6 +19955,10 @@ $script:VsatEmbedded = [ordered]@{
     {"ruleId":"RW-BACKUP-SHARED-ADMIN","framework":"nist-800-53r5","control":"AC-6","relation":"supports","status":"proposed","basis":"administrative access and accounts: account management and least privilege","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
     {"ruleId":"RW-BACKUP-SHARED-ADMIN","framework":"nist-800-53r5","control":"CP-10","relation":"supports","status":"proposed","basis":"the service can be recovered after a failure or attack","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
     {"ruleId":"RW-BACKUP-SHARED-ADMIN","framework":"nist-800-53r5","control":"CP-9","relation":"supports","status":"proposed","basis":"backups exist and are protected","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
+    {"ruleId":"RW-IMPORT-FW-BACKUP","framework":"nist-800-53r5","control":"AC-4","relation":"supports","status":"proposed","basis":"firewall policy at host, segment or gateway boundaries","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
+    {"ruleId":"RW-IMPORT-FW-BACKUP","framework":"nist-800-53r5","control":"CP-9","relation":"supports","status":"proposed","basis":"backups exist and are protected","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
+    {"ruleId":"RW-IMPORT-FW-BACKUP","framework":"nist-800-53r5","control":"SC-32","relation":"supports","status":"proposed","basis":"backups are isolated from the production attack surface","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
+    {"ruleId":"RW-IMPORT-FW-BACKUP","framework":"nist-800-53r5","control":"SC-7","relation":"supports","status":"proposed","basis":"firewall policy at host, segment or gateway boundaries","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
     {"ruleId":"ST-DATASTORE-ACCESSIBLE","framework":"nist-800-53r5","control":"CP-10","relation":"supports","status":"proposed","basis":"the service can be recovered after a failure or attack","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
     {"ruleId":"ST-NFS-AUTH","framework":"nist-800-53r5","control":"IA-3","relation":"supports","status":"proposed","basis":"storage peers authenticate each other","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
     {"ruleId":"ST-NFS-AUTH","framework":"nist-800-53r5","control":"SC-8","relation":"supports","status":"proposed","basis":"storage peers authenticate each other","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
@@ -19662,6 +20253,9 @@ $script:VsatEmbedded = [ordered]@{
     {"ruleId":"RW-BACKUP-SHARED-ADMIN","framework":"iec-62443-3-3","control":"SR 2.1","relation":"supports","status":"proposed","basis":"administrative access and accounts: account management and least privilege","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
     {"ruleId":"RW-BACKUP-SHARED-ADMIN","framework":"iec-62443-3-3","control":"SR 7.3","relation":"supports","status":"proposed","basis":"backups exist and are protected","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
     {"ruleId":"RW-BACKUP-SHARED-ADMIN","framework":"iec-62443-3-3","control":"SR 7.4","relation":"supports","status":"proposed","basis":"the service can be recovered after a failure or attack","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
+    {"ruleId":"RW-IMPORT-FW-BACKUP","framework":"iec-62443-3-3","control":"SR 5.1","relation":"supports","status":"proposed","basis":"firewall policy at host, segment or gateway boundaries","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
+    {"ruleId":"RW-IMPORT-FW-BACKUP","framework":"iec-62443-3-3","control":"SR 5.2","relation":"supports","status":"proposed","basis":"firewall policy at host, segment or gateway boundaries","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
+    {"ruleId":"RW-IMPORT-FW-BACKUP","framework":"iec-62443-3-3","control":"SR 7.3","relation":"supports","status":"proposed","basis":"backups exist and are protected","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
     {"ruleId":"ST-DATASTORE-ACCESSIBLE","framework":"iec-62443-3-3","control":"SR 7.4","relation":"supports","status":"proposed","basis":"the service can be recovered after a failure or attack","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
     {"ruleId":"ST-NFS-AUTH","framework":"iec-62443-3-3","control":"SR 1.2","relation":"supports","status":"proposed","basis":"storage peers authenticate each other","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
     {"ruleId":"ST-RECOVERY-EVIDENCE","framework":"iec-62443-3-3","control":"SR 7.3","relation":"supports","status":"proposed","basis":"backups exist and are protected","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
@@ -19852,6 +20446,7 @@ $script:VsatEmbedded = [ordered]@{
     {"ruleId":"RW-BACKUP-COLOCATED","framework":"mitre-attack-mitigations","control":"M1053","relation":"supports","status":"proposed","basis":"rule attack.mitigation","sourceRef":"rules attack.mitigation; ATT&CK v20.1"},
     {"ruleId":"RW-BACKUP-REACHABLE","framework":"mitre-attack-mitigations","control":"M1053","relation":"supports","status":"proposed","basis":"rule attack.mitigation","sourceRef":"rules attack.mitigation; ATT&CK v20.1"},
     {"ruleId":"RW-BACKUP-SHARED-ADMIN","framework":"mitre-attack-mitigations","control":"M1018","relation":"supports","status":"proposed","basis":"rule attack.mitigation","sourceRef":"rules attack.mitigation; ATT&CK v20.1"},
+    {"ruleId":"RW-IMPORT-FW-BACKUP","framework":"mitre-attack-mitigations","control":"M1053","relation":"supports","status":"proposed","basis":"rule attack.mitigation","sourceRef":"rules attack.mitigation; ATT&CK v20.1"},
     {"ruleId":"ST-NFS-AUTH","framework":"mitre-attack-mitigations","control":"M1041","relation":"supports","status":"proposed","basis":"rule attack.mitigation","sourceRef":"rules attack.mitigation; ATT&CK v20.1"},
     {"ruleId":"ST-RECOVERY-EVIDENCE","framework":"mitre-attack-mitigations","control":"M1053","relation":"supports","status":"proposed","basis":"rule attack.mitigation","sourceRef":"rules attack.mitigation; ATT&CK v20.1"},
     {"ruleId":"ST-SAN-SEGREGATION","framework":"mitre-attack-mitigations","control":"M1030","relation":"supports","status":"proposed","basis":"rule attack.mitigation","sourceRef":"rules attack.mitigation; ATT&CK v20.1"},
@@ -20101,6 +20696,9 @@ $script:VsatEmbedded = [ordered]@{
     {"ruleId":"RW-BACKUP-SHARED-ADMIN","framework":"eu-2024-2690","control":"11.2","relation":"supports","status":"proposed","basis":"administrative access and accounts: account management and least privilege (via NIST AC-2)","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
     {"ruleId":"RW-BACKUP-SHARED-ADMIN","framework":"eu-2024-2690","control":"11.3","relation":"supports","status":"proposed","basis":"administrative access and accounts: account management and least privilege (via NIST AC-2)","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
     {"ruleId":"RW-BACKUP-SHARED-ADMIN","framework":"eu-2024-2690","control":"4.2","relation":"supports","status":"proposed","basis":"backups exist and are protected (via NIST CP-9)","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
+    {"ruleId":"RW-IMPORT-FW-BACKUP","framework":"eu-2024-2690","control":"4.2","relation":"supports","status":"proposed","basis":"backups exist and are protected (via NIST CP-9)","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
+    {"ruleId":"RW-IMPORT-FW-BACKUP","framework":"eu-2024-2690","control":"6.7","relation":"supports","status":"proposed","basis":"firewall policy at host, segment or gateway boundaries (via NIST SC-7)","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
+    {"ruleId":"RW-IMPORT-FW-BACKUP","framework":"eu-2024-2690","control":"6.8","relation":"supports","status":"proposed","basis":"firewall policy at host, segment or gateway boundaries (via NIST SC-7)","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
     {"ruleId":"ST-DATASTORE-ACCESSIBLE","framework":"eu-2024-2690","control":"4.2","relation":"supports","status":"proposed","basis":"the service can be recovered after a failure or attack (via NIST CP-10)","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
     {"ruleId":"ST-NFS-AUTH","framework":"eu-2024-2690","control":"11.6","relation":"supports","status":"proposed","basis":"storage peers authenticate each other (via NIST IA-3)","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
     {"ruleId":"ST-NFS-AUTH","framework":"eu-2024-2690","control":"9","relation":"supports","status":"proposed","basis":"storage peers authenticate each other (via NIST SC-8)","sourceRef":"VSAT category table (build/New-CrosswalkSeed.ps1)"},
@@ -20273,6 +20871,79 @@ $script:VsatEmbedded = [ordered]@{
         "count": { "type": "integer" },
         "next": { "type": "null" },
         "results": { "type": "array", "items": { "type": "object", "required": ["id"] } }
+      }
+    }
+  }
+}
+'@
+    'data/import-schemas/plan-1.json' = @'
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "plan-1.json",
+  "title": "VSAT remediation plan (vsat-plan/1)",
+  "description": "plan.json, written on every run from the failing findings that have a template in data/plan-templates.json, and read back with -Plan <file> on a later run. A plan is a recommendation file: each item holds a data-only patch simulated on a copy of the evidence, labeled simulated. VSAT never applies a plan. -Plan checks which items closed: an item closes only when every validator rule is PASS on the same asset with the same rule version, from evidence collected after createdUtc (imported records: provenance.collectedUtc; collected assets: observedUtc). A -Plan file that breaks the required part of this contract stops the run with exit 3 before any output; other keys are ignored on read.",
+  "type": "object",
+  "required": ["format", "planId", "createdUtc", "items"],
+  "properties": {
+    "format": { "const": "vsat-plan/1" },
+    "planId": { "type": "string", "pattern": "^P-[0-9a-f]{16}$", "description": "sha256 over the rule pack version and each item's id, evidence digest and patch; createdUtc is not part of it." },
+    "createdUtc": { "type": "string", "description": "End of the evidence run (run.endedUtc, else run.startedUtc), not the clock, so a replay gives the same plan." },
+    "label": { "const": "simulated" },
+    "statement": { "type": "string" },
+    "rulePack": { "type": "string" },
+    "weights": { "$ref": "#/$defs/weights" },
+    "notes": { "type": "array", "items": { "type": "string" } },
+    "items": { "type": "array", "maxItems": 20000, "items": { "$ref": "#/$defs/item" } },
+    "closure": {
+      "type": "object",
+      "description": "status not-requested, or checked with the earlier plan's id, its createdUtc, the plan file sha256, counts and one entry per earlier item.",
+      "properties": {
+        "status": { "enum": ["not-requested", "checked"] },
+        "items": { "type": "array", "items": { "type": "object", "properties": {
+          "itemId": { "type": "string" }, "state": { "enum": ["closed", "open", "unsupported"] },
+          "reason": { "enum": [null, "absent-evidence", "stale-evidence", "applicability-changed", "still-failing", "unsupported-change"] },
+          "detail": { "type": "array", "items": { "type": "string" } } } } }
+      }
+    }
+  },
+  "$defs": {
+    "weights": { "type": "object", "description": "score = 5*severity + 3*criticality + 2*affectedServices + 2*exposure - 1*effort. severity critical 4, high 3, medium 2, low 1, info 0; criticality high 3, medium 2, low 1, unset 0 (listed in unknownInputs); affectedServices = twin services the scenario solver finds affected when the asset is removed; exposure 1 when the asset is an entry, crown or hop end of a blast-radius path; effort 1, plus 1 when the work package needs a maintenance window. No percentages." },
+    "patch": { "type": "object", "required": ["fact"], "properties": {
+      "assetId": { "type": "string" }, "fact": { "type": "string" }, "key": { "type": ["string", "null"] }, "path": { "type": ["string", "null"] },
+      "before": {}, "value": { "type": ["string", "number", "boolean", "null"] } } },
+    "item": {
+      "type": "object",
+      "required": ["itemId", "ruleId", "assetId", "templateId", "validatorIds"],
+      "properties": {
+        "itemId": { "type": "string", "pattern": "^PLAN-[0-9a-f]{12}$", "description": "sha256 of ruleId|assetId, stable across runs." },
+        "templateId": { "type": "string", "maxLength": 4096 },
+        "ruleId": { "type": "string", "maxLength": 4096 },
+        "ruleVersion": { "type": "integer" },
+        "assetId": { "type": "string", "maxLength": 4096 },
+        "validatorIds": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "patch": { "type": "array", "items": { "$ref": "#/$defs/patch" }, "description": "On -Plan, an entry whose fact, key and path the template does not define makes the item unsupported." },
+        "findingIds": { "type": "array", "items": { "type": "string" } },
+        "findingKeys": { "type": "array", "items": { "type": "string" } },
+        "workPackage": { "type": "string" },
+        "owner": { "type": "string", "description": "The work package team, else unknown." },
+        "recordOwner": { "type": "array", "items": { "type": "string" }, "description": "Owners of the imported records the patch changes." },
+        "changeWindow": { "type": "boolean", "description": "The work package needs a maintenance window." },
+        "prerequisites": { "type": "array", "items": { "type": "string" } },
+        "operationalImpact": { "type": "string" },
+        "validation": { "type": "string" },
+        "evidenceDigest": { "type": "string", "description": "Canonical sha256 over id, type and facts of the finding asset and every patched asset." },
+        "applicability": { "enum": ["applicable", "not-applicable", "unknown"] },
+        "preconditions": { "type": "array", "items": { "type": "object", "properties": { "assetId": { "type": "string" }, "text": { "type": "string" }, "state": { "enum": ["pass", "fail", "unknown"] } } } },
+        "impact": { "type": "object", "properties": {
+          "before": { "type": "string" }, "after": { "type": "string", "description": "The validator result on the overlay copy; UNKNOWN when the change cannot be modeled." },
+          "residual": { "type": "array", "items": { "type": "string" } }, "unassessed": { "type": "array", "items": { "type": "string" } },
+          "dependencyRisks": { "type": "array", "items": { "type": "object", "properties": { "kind": { "enum": ["backup-path-cut", "change-window"] }, "nodeId": { "type": "string" }, "target": { "type": "string" }, "reason": { "type": "string" } } } },
+          "techniques": { "type": "array", "items": { "type": "object", "properties": { "id": { "type": "string" }, "before": { "type": "string" }, "after": { "type": "string", "description": "ATT&CK control evidence with every applicable item of the plan applied." } } } } } },
+        "rollbackRef": { "type": "object", "properties": { "patch": { "type": "array", "items": { "$ref": "#/$defs/patch" } }, "text": { "type": "string" }, "workPackage": { "type": "string" } } },
+        "manualSteps": { "type": "array", "items": { "type": "string" } },
+        "confidence": { "enum": ["modeled", "low"] },
+        "rank": { "type": "integer" }, "score": { "type": "integer" }, "weights": { "$ref": "#/$defs/weights" },
+        "inputs": { "type": "object" }, "unknown": { "type": "boolean" }, "unknownInputs": { "type": "array", "items": { "type": "string" } }
       }
     }
   }
