@@ -314,7 +314,7 @@ Paths are inferred from configuration. They do not account for guest firewalls o
 VSAT embeds the MITRE ATT&CK Enterprise and ICS catalogs, release 20.1, and writes one Navigator layer per domain plus `attack-coverage.json`. This is a configuration audit with no detection validation: VSAT reads settings, not logs or alerts, and never claims that an attack would be seen.
 
 - **Mappings are proposed.** Every mapping from a rule or an attack-path edge to a technique ships with status `proposed` until a named reviewer marks it `reviewed`. Today 0 are reviewed. The layers and `attack-coverage.json` show the reviewed count as it is.
-- **No technique from a port alone.** An open port 22 gives the generic T1021 (Remote Services) and an evidence gap. T1021.004 (SSH) also needs a collected service fact that shows SSH running.
+- **No sub-technique from a port alone.** An open port 22 gives the generic T1021 (Remote Services) and an evidence gap. T1021.004 (SSH) also needs a collected service fact that shows SSH running.
 - **ICS techniques need OT context.** They are mapped only when the target asset has Purdue level 0 to 3 from the scope file.
 - **Four measures per domain,** each a numerator and a denominator: catalog size (active techniques loaded against active techniques in the upstream release, 706/706 Enterprise and 104/104 ICS), reviewed mappings, applicable techniques with control evidence, and techniques with unknown applicability. Catalog size is not coverage.
 - **Per technique:** applicability (`applicable`, `not-applicable`, `unknown`), assessability, control evidence (`pass`, `fail`, `mixed`, `unknown`), telemetry (`missing` or `unknown`; logs being present is not detection) and `detectionValidation: not-assessed`. A technique with unknown applicability or control evidence carries a gap with an owner (scope key `gapOwner`, default `assessment operator`) and a reason.
@@ -510,7 +510,7 @@ CSV cells beginning with `=`, `+`, `-` or `@` are prefixed with a quote. The rep
 .\vsat.ps1 -VerifyEvidence .\assessment.vsat.zip -TrustedSigners .\allowed_signers -Cli
 ```
 
-Both need the OpenSSH client with `ssh-keygen -Y` (OpenSSH 8.1 or later) on `PATH`. Older Windows inbox clients (OpenSSH 7.7) lack `-Y`; install a newer OpenSSH client then. VSAT holds no keys and no crypto code.
+Both need the OpenSSH client with `ssh-keygen -Y` (OpenSSH 8.1 or later) on `PATH`. Older Windows inbox clients (OpenSSH 7.7) lack `-Y`; install a newer OpenSSH client then. VSAT holds no keys and no signing code.
 
 `-SignEvidence` works on any run that writes a package, except `-CollectOnly` (that package has no evidence manifest; sign it when you replay it). It writes `assessment.vsat.zip.sigstatement.json` and `assessment.vsat.zip.sig` beside the zip, and the same pair beside `assessment.redacted.vsat.zip` with `-Redact`. The zip and its receipt do not change. Keys: Ed25519 or ECDSA P-256. For a key in ssh-agent or on a hardware token, give its `.pub` file. A key with a passphrase needs ssh-agent. The signing time in the statement comes from the signer's clock and is reported as asserted, not trusted.
 

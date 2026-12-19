@@ -8,12 +8,12 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [3.0.0] - 2026-12-19
 
-Adds ATT&CK Enterprise and ICS coverage with numerator and denominator, offline inventory imports with a dependency twin, offline what-if scenarios, a plan-only remediation overlay, a canonical evidence manifest, and evidence signing and verification with your own OpenSSH key. 2.x packages replay unchanged. Every ATT&CK and crosswalk mapping ships as proposed; ATT&CK output is a configuration audit with no detection validation. Upgrading: [docs/migration-from-2x.md](docs/migration-from-2x.md).
+Adds ATT&CK Enterprise and ICS coverage with numerator and denominator, offline inventory imports with a dependency twin, offline what-if scenarios, a plan-only remediation overlay, a canonical evidence manifest, and evidence signing and verification with your own OpenSSH key. 2.x packages replay with the same findings and exit code. Every ATT&CK and crosswalk mapping ships as proposed; ATT&CK output is a configuration audit with no detection validation. Upgrading: [docs/migration-from-2x.md](docs/migration-from-2x.md).
 
 
 ### Added
 
-- MITRE ATT&CK Enterprise 20.1 and ICS 20.1 in the embedded catalog, with tactics, techniques and sub-techniques, mitigations, groups, software, campaigns, ICS assets, detection strategies, analytics and data components (IDs, names, links and relationships only). The catalog holds exactly the active upstream techniques: 706 Enterprise and 104 ICS. That is catalog size, not coverage. ATLAS stays separate from the two ATT&CK domains.
+- MITRE ATT&CK Enterprise 20.1 and ICS 20.1 in the embedded catalog, with tactics, techniques and sub-techniques, mitigations, groups, software, campaigns, ICS assets, detection strategies, analytics and data components (IDs, names, links and relationships only). It counts exactly the active upstream techniques: 706 Enterprise and 104 ICS (revoked and deprecated entries are kept and flagged). That is catalog size, not coverage. ATLAS stays separate from the two ATT&CK domains.
 - `data/attack/mappings.json` with a JSON Schema: one record per edge mapping, each with mapping type, rationale, status, version and test fixture. Rule `attack` blocks add one mitigation record per technique. All 288 records (280 Enterprise, 3 ICS, 5 ATLAS) ship as `proposed`; 0 are reviewed.
 - ICS technique mappings for OT context only (target asset at Purdue level 0 to 3): T0859 on admin edges, T0886 on management reach, and T0822 with T1133 from declared entry points.
 - `attack-coverage.json`: per technique, applicability, assessability, control evidence, telemetry (`missing` or `unknown`) and `detectionValidation: not-assessed`, plus a gap with owner and reason. Four summary measures per domain, each as numerator and denominator. New scope key `gapOwner` (default `assessment operator`).
@@ -44,7 +44,7 @@ Adds ATT&CK Enterprise and ICS coverage with numerator and denominator, offline 
 - Evidence schema `3.0` for new collections and results. The reader accepts schema 2.x and 3.x. VSAT 2.8 cannot replay 3.0 packages: it refuses evidence schema 3.0, which every package VSAT 3.0 collects carries.
 - Port 22 alone now gives generic T1021 plus an evidence gap (`attackNeedsEvidence`) instead of T1021.004. T1021.004 needs a collected service fact that shows SSH running.
 - Blast-radius edges carry every matching technique in `attackMappings`; the primary `attack` label is kept.
-- Failure-impact `redundancy` reads `unverified` unless a group is declared. The observed count is kept in `reason`.
+- Two uplinks or two NSX edge nodes no longer count as redundancy: failure-impact `redundancy` reads `unverified` unless a group is declared. The observed count is kept in `reason`.
 - `data/attack/edge-techniques.json` is replaced by `data/attack/mappings.json`.
 - Evidence keeps the 2.x relationship names and adds five types (`feeds-power`, `cools`, `backed-up-by`, `authorized-for`, `observed-flow`). The twin reads `depends` as `depends-on` and reverses `manages` to `managed-by`.
 - Layer descriptions say configuration audit, no detection validation, and that every mapping is proposed until reviewed.
@@ -57,7 +57,7 @@ Adds ATT&CK Enterprise and ICS coverage with numerator and denominator, offline 
 
 - A package with duplicate entry names (for example two `evidence.json`) is refused with exit `3`. 2.x read the last one.
 - Import files are bounded (64 files, 32 MiB checked before reading, 200 000 rows, JSON depth 32 checked before parsing, 4096 characters per field), paths must stay inside the import folder, and a file holding a private key, an `Authorization` value, an AWS key ID or a non-empty password, token or similar field is rejected whole. A rejected file makes the run exit `2`, except under `-CollectOnly`, which still exits `0` (its replay exits `2`).
-- `-Redact` pseudonymizes import owners, approvers, record IDs, serial numbers, e-mail addresses and `gapOwner`. Sign-off reviewer names, which 2.x left in the redacted copy, are now pseudonymized too.
+- `-Redact` pseudonymizes import owners, approvers, attesters and contacts, record IDs, serial numbers, e-mail addresses, `gapOwner`, and scope exception owners and approvers. Sign-off reviewer names, which 2.x left in the redacted copy, are now pseudonymized too.
 - `ssh-keygen` is the only process the new modules start, from one function, by absolute path, with VSAT-quoted arguments and a 60 s timeout. An AST test enforces it. Key and `allowed_signers` paths are resolved before use and never written to an output.
 - Threat model rows T15 (imported files), T16 (evidence signing and verification), T17 (the `ssh-keygen` call), T18 (scenarios) and T19 (plans).
 - Package reader errors on a damaged zip, an unreadable entry or invalid JSON are VSAT messages instead of raw .NET exceptions (fuzz findings).

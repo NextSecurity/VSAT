@@ -4,7 +4,7 @@ VSAT 3.0 keeps every 2.x parameter, exit code and output file. `-CollectOnly` st
 
 ## Your 2.x packages
 
-- **They replay unchanged.** A 2.8 package replayed by 3.0 gives the same finding keys, the same results and the same exit code. The frozen 2.8.0 demo package in `tests/fixtures/compat-2.8/` is replayed on every CI run to check this.
+- **They replay with the same findings.** A 2.8 package replayed by 3.0 gives the same finding keys, the same results and the same exit code. The frozen 2.8.0 demo package in `tests/fixtures/compat-2.8/` is replayed on every CI run to check this.
 - **They show as legacy.** A replayed 2.x package carries `provenance.state = legacy-unsigned` in `results.json`. `-VerifyEvidence` on a 2.x package checks its files against its own `manifest.json`, prints `Signature: absent (legacy package, no evidence manifest)` and exits `2`.
 - **Missing v3 facts read as unknown.** A 2.x package has no imports, no evidence manifest and no signature. The new views and files say so; they never fill the gap with a pass.
 

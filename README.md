@@ -30,13 +30,13 @@
 
 ## What's new in 3.0
 
-- **ATT&CK Enterprise and ICS.** The embedded catalog is ATT&CK 20.1 for both domains (706 Enterprise and 104 ICS active techniques: catalog size, not coverage). Every run writes one Navigator layer per domain and `attack-coverage.json` with numerator and denominator for each measure. Every mapping is proposed by VSAT until reviewed (0 reviewed today). This is a configuration audit with no detection validation.
+- **ATT&CK Enterprise and ICS.** The embedded catalog is ATT&CK 20.1 for both domains (706 Enterprise and 104 ICS active techniques: catalog size, not coverage). Every evaluated run writes one Navigator layer per domain and `attack-coverage.json` with numerator and denominator for each measure. Every mapping is proposed by VSAT until reviewed (0 reviewed today). This is a configuration audit with no detection validation.
 - **Imported inventory and a dependency twin.** `-ImportEvidence` reads facility, network, identity and backup exports from files (VSAT CSV or JSON, NetBox and Redfish JSON) and never calls their APIs. `twin.json` and the report's Dependencies page show what depends on what, with unknown dependencies drawn as unknown.
 - **Signed, checkable evidence.** Every full package (not `-CollectOnly`) carries `evidence-manifest.json`. `-SignEvidence` signs it with your own OpenSSH key; `-VerifyEvidence` checks every file and the signature, then replays the package. A signature proves the package is unchanged and that the signer held the key, nothing more.
 - **Offline what-if.** `-Scenario <file>` removes nodes, dependency edges or imported firewall rules from a copy of the twin and lists what is affected, as known, possible or unknown impact. Every result is simulated on the model, not a prediction. Cooling loss always reads possible, pending a facility engineer's review. VSAT contacts no target. Results go to `scenarios.json` and the report's What-if and plan page.
 - **Plan-only remediation impact.** Every evaluated run writes `plan.json` and `plan.csv`: failing findings that have one of the 10 plan templates, ranked, each with a simulated before and after, dependency risks, and the owner, change window and rollback of its work package. VSAT never applies a plan. A later run with `-Plan plan.json` marks an item closed only when every validator rule passes on evidence collected after the plan was made. Closure never changes the exit code.
 
-Upgrading from 2.x: 2.x packages replay unchanged. Read [docs/migration-from-2x.md](docs/migration-from-2x.md) for the few changed answers.
+Upgrading from 2.x: 2.x packages replay with the same findings and exit code. Read [docs/migration-from-2x.md](docs/migration-from-2x.md) for the few changed answers.
 
 ### What a run looks like
 
@@ -177,8 +177,8 @@ Each result is one of `PASS`, `FAIL`, `MANUAL`, `NOT_APPLICABLE`, `UNKNOWN` or `
 2. **OT segmentation lens:** give scope zones a Purdue level and six `OT-*` rules check that OT and IT workloads do not share hosts, virtual switches, management planes, admin accounts or network paths.
 3. **Ransomware readiness:** "could one stolen account encrypt every hypervisor and the backups?" Declare your backup systems and VSAT checks whether an attacker path reaches them, whether they run alongside production, and whether production admins also control them. A card shows how many hypervisors each account controls, worst first.
 4. **AI & GPU isolation:** GPU passthrough, vGPU and MIG sharing, IOMMU and interrupt remapping, ACS overrides, SR-IOV next to management traffic, model and dataset storage exposure, and Kubernetes control planes reachable from other workloads. VMs with accelerators are found automatically; declare roles with `aiWorkloads`.
-5. **Audit pack:** `-AuditPack` writes one control matrix across NIST SP 800-53 Rev. 5, IEC 62443-3-3, DISA STIG (vSphere 8) and MITRE ATT&CK mitigations, with your sign-offs for manual checks and your exception register, plus the evidence package and its receipt. CIS works with your own licensed benchmark through the included importer. EU 2024/2690 Annex points are added as proposed rows. Every mapping shows its review status (`proposed`, `reviewed` or `verified`).
-6. **MITRE ATT&CK mapping:** each attack-path hop and rule is mapped to Enterprise and, with OT context, ICS techniques. Every mapping is proposed by VSAT until reviewed. Every run writes one Navigator layer per domain and `attack-coverage.json`. No technique is assigned from an open port alone.
+5. **Audit pack:** `-AuditPack` writes one control matrix across NIST SP 800-53 Rev. 5, IEC 62443-3-3, DISA STIG (vSphere 8) and MITRE ATT&CK mitigations, with your sign-offs for manual checks and your exception register, plus the evidence package and its receipt. CIS works with your own licensed benchmark through the included importer. EU 2024/2690 Annex points are added as proposed rows. Every mapping shows its review status (for example `proposed`, `reviewed` or `verified`).
+6. **MITRE ATT&CK mapping:** each attack-path hop and rule is mapped to Enterprise and, with OT context, ICS techniques. Every mapping is proposed by VSAT until reviewed. Every evaluated run writes one Navigator layer per domain and `attack-coverage.json`. No technique is assigned from an open port alone.
 7. **Drift:** `-Baseline <previous .vsat.zip>` shows new, resolved, changed and unassessed items. Evidence that has disappeared is not treated as a resolved finding.
 8. **Explainable attack paths:** inferred from configuration. Each path lists the firewall rules and prerequisites involved, plus its uncertainty. These paths are not proof of exploitability.
 9. **Failure-impact explorer:** pick a host, uplink, datastore or Edge and see which workloads could be affected. This is a configuration model. VSAT injects no failures.
@@ -255,7 +255,7 @@ For details, see [docs/offline-package.md](docs/offline-package.md).
 - **TLS trust** can be pinned per endpoint with `-TrustedThumbprint "host=SHA256"`. VSAT **never changes the global PowerCLI certificate policy**.
 - **Hostile inventory content** is treated as untrusted. Reports use a strict CSP with hashes and safe DOM rendering. CSV formulas are neutralized. ZIP imports have size limits and path validation, and a zip with duplicate entry names is refused.
 - **Imported files** are bounded (64 files, 32 MiB and 200 000 rows per file) and a file holding a secret is rejected whole. Import makes no network call.
-- **Evidence signing** runs your own `ssh-keygen` for `-SignEvidence`, `-VerifyEvidence` and signed attestations. VSAT holds no keys and no crypto code, and never writes the key path to an output.
+- **Evidence signing** runs your own `ssh-keygen` for `-SignEvidence`, `-VerifyEvidence` and signed attestations. VSAT holds no keys and no signing code, and never writes the key path to an output.
 
 The full threat model and residual risks are in [docs/threat-model.md](docs/threat-model.md). Recommended least privileges are in [docs/privileges.md](docs/privileges.md).
 
