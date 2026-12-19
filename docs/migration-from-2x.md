@@ -26,8 +26,8 @@ VSAT 3.0 keeps every 2.x parameter, exit code and output file. `-CollectOnly` st
 | `verify.json` | Every evaluated run, and a failed `-VerifyEvidence` (then the only file) | The `-VerifyEvidence` result. On any other evaluated run it is a stub: `{ "format": "vsat-verify/1", "status": "not-requested" }`. |
 | `assessment.vsat.zip.sig`, `assessment.vsat.zip.sigstatement.json` | Only with `-SignEvidence` | The detached SSH signature and the small statement it signs. The same pair is written beside `assessment.redacted.vsat.zip` with `-Redact`. |
 
-<!-- TODO Task 9: scenarios.json (written on every run; a not-requested stub without -Scenario) -->
-<!-- TODO Task 11: plan.json and plan.csv -->
+| `scenarios.json` | Every evaluated run | The `-Scenario` results, every one labeled `simulated`. Without `-Scenario` a stub: `{ "format": "vsat-scenarios/1", "label": "simulated", "status": "not-requested", "scenarios": [] }`. |
+| `plan.json`, `plan.csv` | Every evaluated run | The remediation plan (`vsat-plan/1`): ranked items with a simulated before and after, never applied. The list may be empty. `closure` is `not-requested` without `-Plan`. |
 
 `attack-layer.json` is kept. It is byte-equal to `attack-enterprise-layer.json`, so tools that read it keep working. Its `description` text changed: it now says the run is a configuration audit with no detection validation and that every mapping is proposed by VSAT until reviewed.
 
@@ -39,17 +39,17 @@ VSAT 3.0 keeps every 2.x parameter, exit code and output file. `-CollectOnly` st
 
 **ATT&CK catalog.** The embedded catalog moved from Enterprise 19.2 to Enterprise 20.1 and adds ICS 20.1. Every technique and mitigation ID that VSAT rules and edge mappings used in 2.8 is still active in 20.1. The 706 Enterprise and 104 ICS techniques are catalog size, the number of active techniques in the upstream release, not coverage.
 
-**Mapping file.** `data/attack/edge-techniques.json` is replaced by `data/attack/mappings.json`. Every mapping record has a mapping type, a rationale, a status and a test fixture. The records (18 edge records in `mappings.json` plus one per technique in each rule's `attack` block, 286 in all) ship as `proposed`; 0 are reviewed. <!-- TODO Task 11: recount -->
+**Mapping file.** `data/attack/edge-techniques.json` is replaced by `data/attack/mappings.json`. Every mapping record has a mapping type, a rationale, a status and a test fixture. The records (18 edge records in `mappings.json` plus one per technique in each rule's `attack` block, 288 in all: 280 Enterprise, 3 ICS and 5 ATLAS) ship as `proposed`; 0 are reviewed.
 
-**Crosswalk.** The audit pack adds Commission Implementing Regulation (EU) 2024/2690 (13 Annex points, rows `proposed`), a CyFun entry with 0 controls (no license confirmed for redistributing its IDs) and NIST SP 800-82 Rev. 3 as guidance only. A mapping can now be `reviewed`, which needs a reviewer and a review date.
+**Crosswalk.** The audit pack adds Commission Implementing Regulation (EU) 2024/2690 (13 Annex points, 276 rows, all `proposed`), a CyFun entry with 0 controls (no license confirmed for redistributing its IDs) and NIST SP 800-82 Rev. 3 as guidance only. A mapping can now be `reviewed`, which needs a reviewer and a review date.
 
-<!-- TODO Task 11: one new rule, RW-IMPORT-FW-BACKUP (not applicable without imports); rule count from docs/coverage.md -->
+**One new rule.** `RW-IMPORT-FW-BACKUP` (ransomware readiness, high) checks that the imported firewall policy denies every blast-radius entry point access to each imported backup vault. It applies only to imported `backup-vault` records, so a run without `-ImportEvidence` gets no result from it and a 2.x package replays with the same findings. The rule pack now has 202 rules ([coverage.md](coverage.md)).
 
 ## `results.json` changes
 
 If you parse `results.json` in CI, expect new keys and two changed values:
 
-- New top-level keys: `attack` (ATT&CK coverage), `provenance` (replays only), `evidenceManifest` (replays of 3.0 packages only) and `verify` (`-VerifyEvidence` runs only). New `analysis.twin` (the report's projection of the twin).
+- New top-level keys: `attack` (ATT&CK coverage), `provenance` (replays only), `evidenceManifest` (replays of 3.0 packages only) and `verify` (`-VerifyEvidence` runs only). New `analysis.twin` (the report's projection of the twin), `analysis.plan` (every run) and `analysis.scenarios` (`-Scenario` runs only).
 - Blast-radius edges gain `attackMappings` (every matching technique, with domain and status) and `attackNeedsEvidence` (the SSH gap above). The primary `attack` label stays.
 - Changed value: failure-impact `redundancy` can now be `unverified`.
 - Changed value: a port-22-only management-reach edge has primary `attack` T1021 instead of T1021.004.
@@ -63,8 +63,8 @@ If you parse `results.json` in CI, expect new keys and two changed values:
 | `-SignEvidence <key>` | Signs the package with your own OpenSSH key through `ssh-keygen -Y sign` |
 | `-VerifyEvidence <zip>` | Checks a package and its signature, then replays it |
 | `-TrustedSigners <file>` | OpenSSH `allowed_signers` file for `-VerifyEvidence` and signed attestations |
-| `-Scenario <file>` | Not available in this build yet. <!-- TODO Task 9 --> |
-| `-Plan <file>` | Not available in this build yet. <!-- TODO Task 11 --> |
+| `-Scenario <file>` | Runs offline what-if scenarios over the dependency twin; results are simulated, never predicted |
+| `-Plan <file>` | Checks an earlier run's `plan.json` against this run's evidence and marks each item closed or open; never changes the exit code |
 
 These options need `-Cli`, `-Replay` or `-VerifyEvidence`; the browser UI does not take them. Details: [usage.md](usage.md).
 
@@ -76,9 +76,10 @@ These options need `-Cli`, `-Replay` or `-VerifyEvidence`; the browser UI does n
 
 ## Exit codes
 
-The 2.x codes are unchanged: `0` complete with no failing automated controls, `1` findings present, `2` incomplete, `3` fatal, `4` canceled. Two additions:
+The 2.x codes are unchanged: `0` complete with no failing automated controls, `1` findings present, `2` incomplete, `3` fatal, `4` canceled. Additions:
 
 - `-ImportEvidence`: an invalid `import.json` exits `3` before any output. A rejected data file makes `facility-import` coverage `INCOMPLETE`, so the run exits `2`, except under `-CollectOnly` (above).
+- `-Scenario` and `-Plan`: an invalid file exits `3` before any output. Scenario results and plan closure never change the exit code.
 - `-VerifyEvidence` never exits `1`:
 
 | Exit | Meaning |

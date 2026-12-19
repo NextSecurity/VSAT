@@ -1,0 +1,464 @@
+{
+ "schema_version": 1,
+ "diagram_type": "dataflow",
+ "meta": {
+  "title": "VSAT 3.0 data flow",
+  "locale": "en",
+  "output": "overview.html",
+  "quality_profile": "showcase",
+  "feedback_links": false,
+  "repository": {
+   "url": "https://github.com/NextSecurity/VSAT",
+   "provider": "github",
+   "link_mode": "local-only",
+   "revision": "d214b12d34cb1e4c65909db9fa31c98d9742c915"
+  },
+  "legend": {
+   "entries": {
+    "security": {
+     "label": "integrity check or isolation"
+    }
+   }
+  }
+ },
+ "stages": [
+  {
+   "label": "Inputs"
+  },
+  {
+   "label": "Evidence"
+  },
+  {
+   "label": "Analysis"
+  },
+  {
+   "label": "Package"
+  },
+  {
+   "label": "Outputs"
+  }
+ ],
+ "nodes": [
+  {
+   "id": "collect",
+   "type": "backend",
+   "label": "Collectors",
+   "sublabel": "vSphere, NSX, Hyper-V, KVM",
+   "tag": "read-only",
+   "stage": 0,
+   "row": 0,
+   "explanation": "Live collection through read cmdlets, views and an allowlisted NSX REST client. Collectors never decide PASS or FAIL.",
+   "sources": [
+    {
+     "path": "src/99-Main.ps1",
+     "line": 52,
+     "label": "Invoke-VsatLiveCollection"
+    }
+   ]
+  },
+  {
+   "id": "replay",
+   "type": "security",
+   "label": "Package replay",
+   "sublabel": "-Replay, -VerifyEvidence",
+   "tag": "optional verify",
+   "stage": 0,
+   "row": 1,
+   "explanation": "-VerifyEvidence checks every zip entry against evidence-manifest.json and the SSH signature before the replay. Any failure exits 3 and nothing is replayed.",
+   "sources": [
+    {
+     "path": "src/99-Main.ps1",
+     "line": 404,
+     "end_line": 406,
+     "label": "beforeReplay then Read-VsatPackage"
+    },
+    {
+     "path": "src/85-EvidenceSignature.ps1",
+     "line": 241,
+     "label": "Test-VsatEvidencePackage"
+    }
+   ]
+  },
+  {
+   "id": "import",
+   "type": "external",
+   "label": "Import files",
+   "sublabel": "NetBox, Redfish, CSV, JSON",
+   "tag": "-ImportEvidence",
+   "stage": 0,
+   "row": 2,
+   "explanation": "Exported files only. VSAT never calls NetBox, Redfish or any facility system. A bad file is rejected whole.",
+   "sources": [
+    {
+     "path": "src/59-ImportFacility.ps1",
+     "line": 476,
+     "label": "Import-VsatFacilityEvidence"
+    }
+   ]
+  },
+  {
+   "id": "sfile",
+   "type": "external",
+   "label": "Scenario, plan",
+   "sublabel": "-Scenario, -Plan files",
+   "tag": "data only",
+   "stage": 0,
+   "row": 3,
+   "explanation": "Checked before any output; an invalid file exits 3.",
+   "sources": [
+    {
+     "path": "src/81-Scenario.ps1",
+     "line": 444,
+     "label": "Scenario validate hook"
+    },
+    {
+     "path": "src/82-Plan.ps1",
+     "line": 431,
+     "label": "Plan validate hook"
+    }
+   ]
+  },
+  {
+   "id": "evidence",
+   "type": "database",
+   "label": "evidence.json",
+   "sublabel": "normalized facts",
+   "tag": "schema 3.0",
+   "stage": 1,
+   "row": 1,
+   "explanation": "Collected and imported assets and relationships with per-fact status. Imported records carry provenance import:<source>.",
+   "sources": [
+    {
+     "path": "src/72-Twin.ps1",
+     "line": 130,
+     "label": "imported provenance"
+    }
+   ]
+  },
+  {
+   "id": "attack",
+   "type": "backend",
+   "label": "ATT&CK coverage",
+   "sublabel": "Enterprise + ICS 20.1",
+   "tag": "proposed",
+   "stage": 2,
+   "row": 0,
+   "explanation": "Per-technique state with numerator and denominator. Every mapping is proposed. Configuration audit, no detection validation.",
+   "sources": [
+    {
+     "path": "src/79-Attack.ps1",
+     "line": 257,
+     "label": "Get-VsatAttackCoverage"
+    }
+   ]
+  },
+  {
+   "id": "rules",
+   "type": "backend",
+   "label": "Rules, blast graph",
+   "sublabel": "findings, attack paths",
+   "tag": "202 rules",
+   "stage": 2,
+   "row": 1,
+   "explanation": "Imported relationships are skipped here, so imports never change findings paths or blast radius.",
+   "sources": [
+    {
+     "path": "src/60-RuleEngine.ps1",
+     "line": 385,
+     "label": "C5 skip in rule context"
+    },
+    {
+     "path": "src/76-Graph.ps1",
+     "line": 275,
+     "label": "C5 skip in graph"
+    },
+    {
+     "path": "src/75-Analysis.ps1",
+     "line": 328,
+     "label": "C5 skip in impact"
+    }
+   ]
+  },
+  {
+   "id": "sim",
+   "type": "backend",
+   "label": "Scenario, plan",
+   "sublabel": "what-if, plan overlay",
+   "tag": "simulated",
+   "stage": 2,
+   "row": 3,
+   "explanation": "Works on copies. Impact is known, possible or unknown. Plans are never applied; closure never changes the exit code.",
+   "sources": [
+    {
+     "path": "src/81-Scenario.ps1",
+     "line": 174,
+     "label": "Invoke-VsatScenario"
+    },
+    {
+     "path": "src/82-Plan.ps1",
+     "line": 208,
+     "label": "New-VsatPlan"
+    }
+   ]
+  },
+  {
+   "id": "twin",
+   "type": "backend",
+   "label": "Dependency twin",
+   "sublabel": "collected + imported",
+   "tag": "twin layer",
+   "stage": 2,
+   "row": 2,
+   "explanation": "Shares node IDs with the blast graph but is a separate layer. Unknown dependencies stay unknown.",
+   "sources": [
+    {
+     "path": "src/72-Twin.ps1",
+     "line": 26,
+     "label": "New-VsatTwin"
+    }
+   ]
+  },
+  {
+   "id": "results",
+   "type": "database",
+   "label": "results.json",
+   "sublabel": "findings, analysis",
+   "tag": "schema 3.0",
+   "stage": 3,
+   "row": 1,
+   "sources": [
+    {
+     "path": "src/80-Results.ps1",
+     "line": 215,
+     "label": "Write-VsatOutputs"
+    }
+   ]
+  },
+  {
+   "id": "manifest",
+   "type": "database",
+   "label": "Evidence manifest",
+   "sublabel": "five digests, file hashes",
+   "tag": "written once",
+   "stage": 3,
+   "row": 2,
+   "sources": [
+    {
+     "path": "src/85-EvidenceSignature.ps1",
+     "line": 38,
+     "label": "New-VsatEvidenceManifest"
+    }
+   ]
+  },
+  {
+   "id": "sign",
+   "type": "security",
+   "label": "SSH signature",
+   "sublabel": "ssh-keygen -Y sign",
+   "tag": "-SignEvidence",
+   "stage": 3,
+   "row": 3,
+   "explanation": "Your own Ed25519 or ECDSA P-256 key. Proves the package is unchanged and that the signer held the key, nothing more.",
+   "sources": [
+    {
+     "path": "src/85-EvidenceSignature.ps1",
+     "line": 197,
+     "label": "ssh-keygen -Y sign"
+    }
+   ]
+  },
+  {
+   "id": "report",
+   "type": "frontend",
+   "label": "report.html",
+   "sublabel": "ATT&CK, twin, what-if, evidence",
+   "tag": "offline",
+   "stage": 4,
+   "row": 0,
+   "sources": [
+    {
+     "path": "assets/report/views/scenario-plan.js",
+     "line": 338,
+     "label": "What-if and plan view"
+    },
+    {
+     "path": "assets/report/views/attack.js",
+     "line": 404,
+     "label": "ATT&CK view"
+    }
+   ]
+  },
+  {
+   "id": "files",
+   "type": "database",
+   "label": "Output files",
+   "sublabel": "twin, scenarios, plan, layers",
+   "tag": "JSON, CSV",
+   "stage": 4,
+   "row": 1
+  },
+  {
+   "id": "zip",
+   "type": "database",
+   "label": "assessment.vsat.zip",
+   "sublabel": "evidence + manifest",
+   "tag": "receipt code",
+   "stage": 4,
+   "row": 2
+  },
+  {
+   "id": "sig",
+   "type": "database",
+   "label": "zip.sig",
+   "sublabel": "and sigstatement.json",
+   "tag": "optional",
+   "stage": 4,
+   "row": 3
+  }
+ ],
+ "flows": [
+  {
+   "id": "f-collect",
+   "from": "collect",
+   "to": "evidence",
+   "label": "read-only facts",
+   "variant": "emphasis"
+  },
+  {
+   "id": "f-replay",
+   "from": "replay",
+   "to": "evidence",
+   "label": "replayed evidence"
+  },
+  {
+   "id": "f-import",
+   "from": "import",
+   "to": "evidence",
+   "label": "import records"
+  },
+  {
+   "id": "f-rules",
+   "from": "evidence",
+   "to": "rules",
+   "label": "no import edges",
+   "variant": "security"
+  },
+  {
+   "id": "f-twin",
+   "from": "evidence",
+   "to": "twin",
+   "label": "all records"
+  },
+  {
+   "id": "f-attack",
+   "from": "rules",
+   "to": "attack",
+   "label": "findings, paths"
+  },
+  {
+   "id": "f-find",
+   "from": "rules",
+   "to": "sim",
+   "label": "failing findings"
+  },
+  {
+   "id": "f-twinsim",
+   "from": "twin",
+   "to": "sim",
+   "label": "twin copy"
+  },
+  {
+   "id": "f-sfile",
+   "from": "sfile",
+   "to": "sim",
+   "label": "removals, plan"
+  },
+  {
+   "id": "f-res-rules",
+   "from": "rules",
+   "to": "results",
+   "label": "findings",
+   "variant": "emphasis"
+  },
+  {
+   "id": "f-res-attack",
+   "from": "attack",
+   "to": "results",
+   "label": "coverage"
+  },
+  {
+   "id": "f-res-sim",
+   "from": "sim",
+   "to": "results",
+   "label": "simulated"
+  },
+  {
+   "id": "f-manifest",
+   "from": "results",
+   "to": "manifest",
+   "label": "digests"
+  },
+  {
+   "id": "f-sign",
+   "from": "manifest",
+   "to": "sign",
+   "label": "manifest hash",
+   "variant": "security"
+  },
+  {
+   "id": "f-report",
+   "from": "results",
+   "to": "report",
+   "label": "embedded",
+   "variant": "emphasis"
+  },
+  {
+   "id": "f-files",
+   "from": "results",
+   "to": "files",
+   "label": "writers"
+  },
+  {
+   "id": "f-zip",
+   "from": "manifest",
+   "to": "zip",
+   "label": "zipped"
+  },
+  {
+   "id": "f-sig",
+   "from": "sign",
+   "to": "sig",
+   "label": "beside the zip",
+   "variant": "security"
+  }
+ ],
+ "cards": [
+  {
+   "dot": "rose",
+   "title": "Imports stay out of the blast graph",
+   "items": [
+    "Imported relationships feed only the dependency twin",
+    "Rules, attack paths and blast radius read collected edges only",
+    "So an import file cannot change a finding or an attack path"
+   ]
+  },
+  {
+   "dot": "amber",
+   "title": "Simulated, never applied",
+   "items": [
+    "Scenarios and plans run on copies of the model",
+    "Impact reads known, possible or unknown",
+    "Plan closure is reported and never changes the exit code"
+   ]
+  },
+  {
+   "dot": "emerald",
+   "title": "Check it later",
+   "items": [
+    "-VerifyEvidence checks every file and the signature, then replays",
+    "Exit 0 trusted, 2 unsigned or self-asserted, 3 on any failure",
+    "ATT&CK mappings are proposed; no detection validation"
+   ]
+  }
+ ]
+}

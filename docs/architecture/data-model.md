@@ -336,8 +336,25 @@ collectionFailures, signoffs, parent? }`. The redacted package's manifest has `p
 `{ format: "vsat-evidence-signature/1", manifestSha256, package, signedUtc, signerFingerprint, keyType: ED25519|ECDSA-P256,
 timeSource: "signer clock (asserted, not trusted)" }`.
 
-<!-- TODO Task 9: scenarios (results.analysis.scenarios, scenarios.json) -->
-<!-- TODO Task 11: plan (results.analysis.plan, plan.json) -->
+**Scenarios** (`results.analysis.scenarios`, only on a `-Scenario` run; `scenarios.json` on every run, a
+`{ format, label, status: "not-requested", scenarios: [] }` stub without `-Scenario`; input schema
+`data/import-schemas/scenario-1.json`):
+`{ format: "vsat-scenarios/1", label: "simulated", statement, inputs: { twinDigest, rulePack, catalog, scenarioFile },
+scenarios: [ { id, title, label: "simulated", affected: [ { nodeId, name, nodeKind, kind: dependency|network|identity|recovery|management,
+impact: known|possible|unknown, label, reasons, via, alternates, controls, recovery, redundancy, criticality, rto, rpo, rtoGap } ],
+facts, modeled, assumptions, truncated, bounds: { maxDepth, maxPaths, budgetMs }, inputs } ] }`.
+
+**Plan** (`results.analysis.plan` and `plan.json` on every evaluated run; input schema `data/import-schemas/plan-1.json`):
+`{ format: "vsat-plan/1", label: "simulated", statement, planId, createdUtc, rulePack, weights, notes,
+items: [ { itemId, label, state, templateId, ruleId, ruleVersion, assetId, assetName, assetType, platform, findingIds, findingKeys,
+workPackage, owner, recordOwner, changeWindow, prerequisites, operationalImpact, validation, evidenceDigest,
+patch: [ { assetId, fact, key, path, before, value } ], applicability: applicable|not-applicable|unknown, applicabilityReasons, preconditions,
+impact: { before, after, observedBefore, observedAfter, residual, unassessed, dependencyRisks: [ { kind: backup-path-cut|change-window, … } ], techniques },
+rollbackRef: { patch, text, workPackage }, validatorIds, manualSteps, confidence, rank, score, weights, inputs, unknown, unknownInputs } ],
+closure: { status: "not-requested" } | { status: "checked", planId, planCreatedUtc, planFile, counts,
+items: [ { itemId, state: closed|open|unsupported, reason } ] } }`. `createdUtc` is the evidence run's end time, so a replay
+gives the same plan. `plan.csv` columns: `rank`, `itemId`, `ruleId`, `assetName`, `assetType`, `workPackage`, `owner`,
+`changeWindow`, `applicability`, `before`, `after`, `dependencyRisks`, `score`, `unknown`, `confidence`, `closure`, `closureReason`.
 
 ## 4. Result semantics
 

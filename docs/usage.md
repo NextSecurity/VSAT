@@ -203,8 +203,8 @@ Sources, all read-only: vCenter and ESXi events (`Get-VIEvent`, window start, at
 | `-Receipt <code>` | With `-Replay`: verify the package against the receipt code read out when it was collected. Match: report banner "Receipt verified". Mismatch: message and exit `3`. |
 | `-AuditPack` | Also write `audit-pack/`: the control matrix as CSV and offline HTML, the sign-off and exception registers, a copy of `assessment.vsat.zip` and a manifest with hashes and the receipt code. Works on live runs, `-Demo` and `-Replay`. See [Audit pack](#audit-pack). |
 | `-ImportEvidence <folder>` | Read the inventory exports listed in the folder's `import.json`, offline. Works with `-Cli`, `-Demo` and `-CollectOnly`, not with `-Replay`. See [Importing inventory](#importing-inventory). |
-| `-Scenario <file>` | Not available in this build yet. <!-- TODO Task 9 --> |
-| `-Plan <file>` | Not available in this build yet. <!-- TODO Task 11 --> |
+| `-Scenario <file>` | Run the what-if scenarios of a `vsat-scenario/1` file over the dependency twin, offline. Simulated on the model; no target is contacted. Works with `-Cli`, `-Demo` and `-Replay`, not with `-CollectOnly`. An invalid file exits `3` before any output. See [What-if scenarios](#what-if-scenarios). |
+| `-Plan <file>` | Check the `plan.json` of an earlier run against this run's evidence. An invalid file exits `3` before any output; the result never changes the exit code. Not with `-CollectOnly`. See [Remediation plan](#remediation-plan). |
 | `-SignEvidence <key>` | Sign the package with your own OpenSSH key. See [Signing and verifying evidence](#signing-and-verifying-evidence). |
 | `-VerifyEvidence <zip>` | Check a package and its signature, then replay it. Exits `0`, `2` or `3`, never `1`. See [Signing and verifying evidence](#signing-and-verifying-evidence). |
 | `-TrustedSigners <file>` | OpenSSH `allowed_signers` file for `-VerifyEvidence` and signed attestations in `-ImportEvidence` |
@@ -261,7 +261,7 @@ VSAT records exclusions and reports their effect on completeness. Excepted findi
 
 An incomplete or fatal status takes precedence over a clean finding count. A "complete" run means every applicable planned check reached a known result. It is not a certification.
 
-With `-ImportEvidence`, an invalid `import.json` exits `3` before any output, and a rejected data file makes the run exit `2` (see [Importing inventory](#importing-inventory)). `-VerifyEvidence` has its own codes and never exits `1` (see [Signing and verifying evidence](#signing-and-verifying-evidence)).
+An invalid `-Scenario` or `-Plan` file exits `3` before any output; scenario results and plan closure never change the exit code. With `-ImportEvidence`, an invalid `import.json` exits `3` before any output, and a rejected data file makes the run exit `2` (see [Importing inventory](#importing-inventory)). `-VerifyEvidence` has its own codes and never exits `1` (see [Signing and verifying evidence](#signing-and-verifying-evidence)).
 
 ## Outputs
 
@@ -286,12 +286,10 @@ With `-ImportEvidence`, an invalid `import.json` exits `3` before any output, an
 | `audit-pack/` | With `-AuditPack`: control matrix, registers, package copy and manifest (see [Audit pack](#audit-pack)) |
 | `assessment.redacted.vsat.zip`, `report.redacted.html` | With `-Redact`: sharing copies with consistent pseudonyms. The redacted zip has its own evidence manifest that names the original manifest's SHA-256 and the redaction method, and holds no map back to the original names. |
 
-<!-- TODO Task 9: scenarios.json row -->
-<!-- TODO Task 11: plan.json and plan.csv rows -->
-<!-- TODO Task 10: report ATT&CK page -->
-<!-- TODO Task 16: report what-if and plan page -->
+| `scenarios.json` | `-Scenario` results (`vsat-scenarios/1`): per scenario the affected nodes with `known`, `possible` or `unknown` impact, reasons, alternates, redundancy, recovery and RTO gaps, plus the facts, modeled steps and assumptions. Every result is labeled `simulated`. Without `-Scenario` it is a stub with `"status": "not-requested"`. See [What-if scenarios](#what-if-scenarios). |
+| `plan.json`, `plan.csv` | The remediation plan (`vsat-plan/1`), written on every evaluated run, also with no items: ranked items with a simulated before and after, the patch, dependency risks and the work package. `closure` is `not-requested` without `-Plan`. The redacted package carries the plan only inside its `results.json`. See [Remediation plan](#remediation-plan). |
 
-The report gains a **Dependencies** page (the twin, filtered by site, zone, service, dependency kind and provenance; unknown edges are dashed and labeled "unknown") and an **Evidence** page (digests, collection failures, sign-offs, provenance, and the signature only when the run checked one with `-VerifyEvidence`).
+The report gains an **ATT&CK** page (one matrix per domain, Enterprise then ICS, tactic columns in catalog order; each cell reads Controls fail, Controls mixed, Controls pass, No control evidence, Not applicable or Applicability unknown, and its detail lists every mapping with its status and the gap owner; the 706 and 104 tiles are titled catalog size), a **What-if and plan** page (see [What-if scenarios](#what-if-scenarios) and [Remediation plan](#remediation-plan)), a **Dependencies** page (the twin, filtered by site, zone, service, dependency kind and provenance; unknown edges are dashed and labeled "unknown") and an **Evidence** page (digests, collection failures, sign-offs, provenance, and the signature only when the run checked one with `-VerifyEvidence`).
 
 **These outputs describe your infrastructure in detail. Handle them as sensitive.** Share the redacted copies, not the originals.
 
@@ -353,8 +351,38 @@ The folder holds `import.json` and the files it lists:
 
 Imported records appear in `twin.json` and the report's Dependencies page. Each node and edge keeps its source record, collection time, owner and status (`observed`, `imported`, `declared` or `unknown`). A dependency on something no file describes shows as an `unknown` node with a gap, never as observed.
 
-<!-- TODO Task 9: what-if scenarios over the twin (-Scenario) -->
-<!-- TODO Task 11: plan overlay (-Plan) and rule RW-IMPORT-FW-BACKUP -->
+## What-if scenarios
+
+`-Scenario <file>` asks "what if this were gone?" of the dependency twin. VSAT copies the twin, applies the removals and follows `depends-on`, `runs-on`, `feeds-power` and `cools` edges to see what loses a provider; `backed-up-by` and `managed-by` give recovery and management entries. Nothing is changed and no target is contacted.
+
+```json
+{
+  "format": "vsat-scenario/1",
+  "scenarios": [
+    { "id": "pdu-a", "title": "PDU A lost", "remove": [ { "nodeId": "import:dcim:pdu-a" } ], "assumptions": [ "PDU B carries the full load" ] },
+    { "id": "backup-deny", "title": "Deny to the backup vault removed", "remove": [ { "control": "import:fw:deny-backup" } ] }
+  ]
+}
+```
+
+- **Removals:** a twin node (`nodeId`), one edge (`edgeKind`, `source`, `target`), or an imported firewall rule (`control`: its asset id or an `enforces` edge id). Collected NSX DFW rules cannot be removed. Limits: 1 MiB, 50 scenarios, 1000 removals and 100 assumptions per scenario, 4096 characters per text. The schema is `data/import-schemas/scenario-1.json`.
+- **Impact:** `known` when a node is lost through observed or imported edges, `possible` when the loss crosses a declared or unknown edge, and `unknown` when VSAT cannot tell. An unknown edge never gives known impact. Cooling loss always reads `possible`, "modeled availability impact, pending facility engineer validation". Two power feeds with no declared redundancy group read `possible` with redundancy `unverified` when one is lost.
+- **Firewall rule loss** re-checks reachability from the blast-radius entry points to management, hypervisor, BMC and backup-vault nodes and to high or critical nodes. A newly allowed target reads `possible`; a target the remaining policy does not decide reads `unknown`, never safe.
+- **Bounds:** depth 12, 500 paths and 30 s per scenario; a hit bound is stated in the scenario's modeled lines.
+
+The report's **What-if and plan** page shows each scenario with its Facts, Modeled and Assumptions lists and the affected table, every line tagged simulated. Without `-Scenario` the page says to run one. Titles and assumptions are your own text and appear as written; `-Redact` replaces only names it has mapped, so keep host and person names out of them.
+
+## Remediation plan
+
+Every evaluated run writes `plan.json` and `plan.csv`. A plan item is a failing finding whose rule has a plan template: 10 templates in `data/plan-templates.json` (`ESXI-SVC-SSH`, `ESXI-LOCKDOWN`, `ESXI-ACCOUNT-LOCK`, `NET-VSS-PROMISC`, `NET-VDS-FORGED`, `NSX-MGR-AUTH-LOCKOUT`, `HV-SMB1`, `HV-SMB-SIGNING`, `KVM-SSH-PASSWORD`, `RW-IMPORT-FW-BACKUP`). Templates are data only; one holding a script, a command or a script block is refused when it loads.
+
+- **Simulated before and after.** VSAT applies the template's patch to a copy of the asset's facts and re-runs only the validator rules. The source evidence is not changed. After always reads as simulated. A failed precondition makes the item not applicable; a missing fact makes the after `UNKNOWN`.
+- **Impact and risks.** Each item lists the ATT&CK techniques before and after, affected services from the scenario solver, and dependency risks: `backup-path-cut` (the change cuts an allowed path to a backup vault) and `change-window` (what is unavailable while the asset is in maintenance).
+- **Owner, window and rollback** come from the finding's work package. The owner is the work package team, or `unknown`. The recorded before values give an exact restore.
+- **Ranking:** `score = 5 x severity + 3 x criticality + 2 x affected services + 2 x exposure - 1 x effort`, with the weights stored on each item. An unknown input is listed; no percentages are shown.
+- **Closure.** Run again later with `-Plan <earlier plan.json>`. An item is `closed` only when every validator rule passes on evidence collected after the plan's `createdUtc`. Otherwise it is `open` with a reason (`still-failing`, `stale-evidence`, `absent-evidence`, `applicability-changed`), or `unsupported` when its patch is outside the template. Closure is reported, never applied, and never changes the exit code. Limits: 16 MiB and 20 000 items.
+
+The report's **What-if and plan** page lists the items with their simulated before and after, residual, what was not assessed, risks, work package, score breakdown and closure. Its two download buttons build `plan.json` and `plan.csv` from the plan inside the report, so a redacted report gives the redacted plan.
 
 ## Ransomware readiness
 
@@ -362,15 +390,16 @@ The **Ransomware** page of the report answers: **could one stolen account encryp
 
 - **One account reach** lists every account and group by how many hypervisor hosts (ESXi, Hyper-V, KVM) it administers out of the total, worst first. Rights count whether they are granted on the host, through a group or through a vCenter or cluster that manages the host.
 - **Ransomware-relevant checks** groups the results of 20 existing rules by status. These rules are tagged `"ransomware": true` in the rule files and cover patching, execInstalledOnly and acceptance level, the ESX Admins group, lockdown mode, SSH, ESXi Shell and SLP, remote syslog, vCenter admin users, NSX backups, recovery evidence, and Hyper-V and KVM patching and admin access.
-- **Backup systems** covers the servers you list in `backupSystems` (`[{ "match": "name:backup*" }]`, using the same match syntax as `criticalAssets`). They become blast-radius crown jewels with reason "backup infrastructure", and three rules check each backup VM:
+- **Backup systems** covers the servers you list in `backupSystems` (`[{ "match": "name:backup*" }]`, using the same match syntax as `criticalAssets`). They become blast-radius crown jewels with reason "backup infrastructure", and three rules check each backup VM. A fourth rule reads imported records instead:
 
 | Rule | Severity | Fails when |
 |---|---|---|
 | `RW-BACKUP-REACHABLE` | critical | A blast-radius entry point has a path to the backup system |
 | `RW-BACKUP-COLOCATED` | high | The backup VM runs in the same vSphere cluster, Hyper-V cluster or KVM host as production workloads |
 | `RW-BACKUP-SHARED-ADMIN` | high | An account that administers the backup VM's hypervisor also administers production hypervisors |
+| `RW-IMPORT-FW-BACKUP` | high | An imported firewall rule allows a blast-radius entry point to reach an imported `backup-vault` record. `UNKNOWN` when no firewall policy was imported or it does not decide every entry point; `PASS` only when an explicit deny decides each. It needs `-ImportEvidence`, not `backupSystems`. |
 
-Without `backupSystems` the `ransomware-readiness` domain is `NOT_APPLICABLE` ("No backup systems declared"). Missing admin or placement evidence, or a partial blast-radius search, gives `UNKNOWN`, never `PASS`. The fixes are grouped in work package `WP-RANSOMWARE`. The demo declares `backup01`, which fails all three rules.
+Without `backupSystems` the `ransomware-readiness` domain is `NOT_APPLICABLE` ("No backup systems declared"). `RW-IMPORT-FW-BACKUP` still runs on imported backup vaults, and its findings count like any other. Missing admin or placement evidence, or a partial blast-radius search, gives `UNKNOWN`, never `PASS`. The fixes are grouped in work package `WP-RANSOMWARE`. The demo declares `backup01`, which fails all three rules.
 
 ## OT segmentation lens
 

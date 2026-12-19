@@ -37,6 +37,12 @@ Describe 'Docs stay honest' {
         }
     }
 
+    It 'the overview diagram loads no external resource and runs no script' {
+        # Licence notices in <metadata> name URLs as text; only href, src and url() would load anything.
+        $svg = & $script:Read 'docs/architecture/overview.svg'
+        $svg | Should -Not -Match '(?i)(href|src)\s*=\s*["'']\s*(https?:)?//|url\(\s*["'']?\s*(https?:)?//|<script'
+    }
+
     It 'example commands use only parameters vsat.ps1 declares' {
         $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:Root 'src/00-Header.ps1'), [ref]$null, [ref]$null)
         $known = @{}

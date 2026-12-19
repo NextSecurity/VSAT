@@ -33,8 +33,8 @@
 - **ATT&CK Enterprise and ICS.** The embedded catalog is ATT&CK 20.1 for both domains (706 Enterprise and 104 ICS active techniques: catalog size, not coverage). Every run writes one Navigator layer per domain and `attack-coverage.json` with numerator and denominator for each measure. Every mapping is proposed by VSAT until reviewed (0 reviewed today). This is a configuration audit with no detection validation.
 - **Imported inventory and a dependency twin.** `-ImportEvidence` reads facility, network, identity and backup exports from files (VSAT CSV or JSON, NetBox and Redfish JSON) and never calls their APIs. `twin.json` and the report's Dependencies page show what depends on what, with unknown dependencies drawn as unknown.
 - **Signed, checkable evidence.** Every full package (not `-CollectOnly`) carries `evidence-manifest.json`. `-SignEvidence` signs it with your own OpenSSH key; `-VerifyEvidence` checks every file and the signature, then replays the package. A signature proves the package is unchanged and that the signer held the key, nothing more.
-<!-- TODO Task 9: offline what-if scenarios (-Scenario) -->
-<!-- TODO Task 11: plan-only remediation impact (-Plan) -->
+- **Offline what-if.** `-Scenario <file>` removes nodes, dependency edges or imported firewall rules from a copy of the twin and lists what is affected, as known, possible or unknown impact. Every result is simulated on the model, not a prediction. Cooling loss always reads possible, pending a facility engineer's review. VSAT contacts no target. Results go to `scenarios.json` and the report's What-if and plan page.
+- **Plan-only remediation impact.** Every evaluated run writes `plan.json` and `plan.csv`: failing findings that have one of the 10 plan templates, ranked, each with a simulated before and after, dependency risks, and the owner, change window and rollback of its work package. VSAT never applies a plan. A later run with `-Plan plan.json` marks an item closed only when every validator rule passes on evidence collected after the plan was made. Closure never changes the exit code.
 
 Upgrading from 2.x: 2.x packages replay unchanged. Read [docs/migration-from-2x.md](docs/migration-from-2x.md) for the few changed answers.
 
@@ -127,7 +127,7 @@ For all parameters, exit codes and output files, see [docs/usage.md](docs/usage.
 
 ## Mandatory audit coverage
 
-Coverage is organized **by platform, then by domain**. All three platforms can be assessed in one run and one report. Cross-platform checks add 19 more rules: OT segmentation (6), ransomware readiness (3) and AI & GPU isolation (10), 201 in total.
+Coverage is organized **by platform, then by domain**. All three platforms can be assessed in one run and one report. Cross-platform checks add 20 more rules: OT segmentation (6), ransomware readiness (4) and AI & GPU isolation (10), 202 in total.
 
 | Platform | Rules | How VSAT reads it |
 |---|---|---|
@@ -212,6 +212,8 @@ Every run writes these files to the output folder:
 | `attack-enterprise-layer.json` / `attack-ics-layer.json` | MITRE ATT&CK Navigator layers (format 4.5) scored by open attack paths and failing controls; `attack-layer.json` is the Enterprise layer under its 2.x name |
 | `attack-coverage.json` | Per-technique ATT&CK state with numerator and denominator per measure |
 | `twin.json` | The dependency twin of collected and imported assets |
+| `scenarios.json` | The `-Scenario` results, all labeled simulated (a `not-requested` stub without `-Scenario`) |
+| `plan.json` / `plan.csv` | The remediation plan: ranked items with simulated before and after, never applied. With `-Plan`, the closure of an earlier plan. |
 | `verify.json` | The `-VerifyEvidence` result (a `not-requested` stub on other runs) |
 | `collection.log` | Collection log with secrets redacted |
 | `manifest.json` | SHA-256 hashes of all outputs |
@@ -219,7 +221,6 @@ Every run writes these files to the output folder:
 | `assessment.vsat.zip` | Evidence package for `-Replay` and `-Baseline` |
 
 With `-Redact` you also get `assessment.redacted.vsat.zip` and `report.redacted.html`. With `-SignEvidence` you also get `assessment.vsat.zip.sig` and `assessment.vsat.zip.sigstatement.json`.
-<!-- TODO Task 9: scenarios.json; TODO Task 11: plan.json, plan.csv -->
 
 For the full list, see [docs/usage.md](docs/usage.md#outputs).
 

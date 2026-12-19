@@ -47,6 +47,10 @@ Based on plan §14.
 - [ ] Package manifest and provenance attached
 - [ ] GitHub Pages demo regenerated from the same build
 
+## 3.0.0 or 2.9.0
+
+Release 3.0 ships as 3.0.0 only when every MVP gate passes: ATT&CK Enterprise and ICS coverage, the minimal import, evidence integrity, what-if scenarios, the plan overlay, and no regression on 2.x packages. If one fails, the release ships as 2.9.0 instead: `build/version.json` is set to `2.9.0`, the CHANGELOG and README claim only what passed, and the tag is `v2.9.0`. The owner's review of mapping records is optional and never decides this: mappings ship as `proposed` and the reviewed count is shown as it is.
+
 ## Checksums
 
 ```powershell
