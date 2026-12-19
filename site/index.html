@@ -65,6 +65,7 @@
     </a>
     <nav class="nav" aria-label="Primary">
       <ul>
+        <li><a href="#v3">New in 3.0</a></li>
         <li><a href="#report">Report</a></li>
         <li><a href="#coverage">Coverage</a></li>
         <li><a href="#run">Run it</a></li>
@@ -144,7 +145,7 @@
           <span class="ro-num"><strong>23</strong> rules</span>
         </li>
       </ul>
-      <p class="readout-foot">201 rules in rule pack 2026.09.3, including 6 OT segmentation, 3 ransomware readiness and 10 AI &amp; GPU isolation rules. All three platforms can be assessed in one run and one report. <a href="https://github.com/NextSecurity/VSAT/blob/master/docs/coverage.md">See&nbsp;every&nbsp;rule</a>.</p>
+      <p class="readout-foot">202 rules in rule pack 2026.09.3, including 6 OT segmentation, 4 ransomware readiness and 10 AI &amp; GPU isolation rules. All three platforms can be assessed in one run and one report. <a href="https://github.com/NextSecurity/VSAT/blob/master/docs/coverage.md">See&nbsp;every&nbsp;rule</a>.</p>
     </aside>
   </div>
 
@@ -187,16 +188,65 @@
   </div>
 </section>
 
-<section id="v3" class="section v3" aria-labelledby="v3-title" hidden>
-  <!-- V3-CONTENT -->
+<section id="v3" class="section v3" aria-labelledby="v3-title">
   <div class="wrap">
     <div class="sec-head">
-      <h2 id="v3-title" class="display">Section title</h2>
-      <p class="sec-lede">Reserved for v3 content.</p>
+      <h2 id="v3-title" class="display">New in 3.0</h2>
+      <p class="sec-lede">ATT&amp;CK coverage you can count, a dependency model built from your own inventory files, offline what-if and remediation plans, and evidence you can sign and check. Every ATT&amp;CK and crosswalk mapping ships as proposed, and none has been reviewed yet. 2.x packages replay with the same findings and exit code, but VSAT 2.8 cannot replay a 3.0 package; <a href="https://github.com/NextSecurity/VSAT/blob/master/docs/migration-from-2x.md">read the upgrade notes</a>.</p>
     </div>
-    <div class="v3-grid">
-      <article class="v3-col"><h3>Column one</h3><p>Reserved for v3 content.</p></article>
-      <article class="v3-col"><h3>Column two</h3><p>Reserved for v3 content.</p></article>
+
+    <dl class="ledger">
+      <div class="ledger-row">
+        <dt>ATT&amp;CK Enterprise and ICS</dt>
+        <dd class="is">Each evaluated run writes <code>attack-coverage.json</code>: per technique, whether it applies, whether VSAT could assess it and what control evidence exists, with four summary measures per domain, each a numerator over a denominator. ICS techniques map only to OT assets at Purdue levels 0 to 3.</dd>
+        <dd class="not">A configuration audit, with no detection validation. Mappings are proposed until someone reviews them.</dd>
+      </div>
+      <div class="ledger-row">
+        <dt>Dependency twin from imports</dt>
+        <dd class="is"><code>-ImportEvidence</code> reads facility, network, identity and backup inventory from files: <code>import.json</code> with CSV or JSON, NetBox list exports and Redfish exports. <code>twin.json</code> links collected and imported assets with typed edges such as <code>runs-on</code>, <code>feeds-power</code> and <code>backed-up-by</code>.</dd>
+        <dd class="not">VSAT never calls the NetBox or Redfish APIs; it reads only the exported files. A dependency no file describes becomes an unknown node with a gap, and nothing is merged on IP address or name.</dd>
+      </div>
+      <div class="ledger-row">
+        <dt>Offline what-if</dt>
+        <dd class="is"><code>-Scenario</code> removes nodes, dependency edges or imported firewall rules from the twin and lists every affected node as known, possible or unknown impact, with alternates, redundancy and RTO gaps.</dd>
+        <dd class="not">Every result is labeled simulated. An unknown edge never gives known impact, and cooling loss is always possible, pending review by a facility engineer.</dd>
+      </div>
+      <div class="ledger-row">
+        <dt>Plan-only remediation</dt>
+        <dd class="is">Each evaluated run writes <code>plan.json</code> and <code>plan.csv</code>. Failing findings that match one of 10 templates get a simulated before and after, the patch, dependency risks, owner, change window, rollback and a ranked score. <code>-Plan</code> checks an earlier plan against new evidence.</dd>
+        <dd class="not">VSAT never applies a plan. An item closes only when every validator rule passes on evidence collected after the plan.</dd>
+      </div>
+      <div class="ledger-row">
+        <dt>Signed, checkable evidence</dt>
+        <dd class="is"><code>evidence-manifest.json</code> keeps separate digests for raw evidence, normalized facts, results, the ATT&amp;CK catalog and the rules, plus the SHA-256 of every zipped file. <code>-SignEvidence</code> signs it with your own Ed25519 or ECDSA P-256 key through <code>ssh-keygen</code>.</dd>
+        <dd class="not">A signature proves the package is unchanged and that the signer held the key. It does not prove the assessment is complete.</dd>
+      </div>
+    </dl>
+
+    <div class="v3-grid v3-more">
+      <article class="v3-col">
+        <h3>Catalog size, not coverage</h3>
+        <p class="v3-nums"><span><strong>706</strong> Enterprise techniques</span><span><strong>104</strong> ICS techniques</span></p>
+        <p>The embedded catalog holds every active technique in MITRE ATT&amp;CK 20.1. Those numbers say how many techniques exist, not how many VSAT covers. Each run reports its own coverage measures, each with its numerator and denominator.</p>
+      </article>
+      <article class="v3-col">
+        <h3>Check it yourself</h3>
+        <div class="terminal">
+          <div class="term-bar">
+            <p id="verify-title" class="term-title">Verify a package and a release</p>
+            <button class="copy" type="button" data-copy="verify-code" aria-label="Copy the verify commands">Copy</button>
+          </div>
+<pre id="verify-code" aria-labelledby="verify-title"><code><span class="c"># Every file and the signature, then replay</span>
+.\vsat.ps1 -VerifyEvidence .\assessment.vsat.zip -TrustedSigners .\allowed_signers -Cli
+
+<span class="c"># The same signature check without VSAT</span>
+ssh-keygen -Y verify -f allowed_signers -I &lt;principal&gt; -n vsat-evidence -s assessment.vsat.zip.sig &lt; assessment.vsat.zip.sigstatement.json
+
+<span class="c"># Release provenance, on a connected machine</span>
+gh attestation verify vsat.ps1 --repo NextSecurity/VSAT</code></pre>
+        </div>
+        <p class="fine"><code>-VerifyEvidence</code> exits 0 when the signer is in your <code>allowed_signers</code>, 2 for an unsigned, 2.x or self-asserted package, and 3 on any failure, with nothing replayed. After <code>ssh-keygen</code>, compare the statement's <code>manifestSha256</code> with the SHA-256 of <code>evidence-manifest.json</code> in the zip.</p>
+      </article>
     </div>
   </div>
 </section>
@@ -291,8 +341,8 @@
         </div>
         <div class="ledger-row">
           <dt>MITRE ATT&amp;CK mapping</dt>
-          <dd class="is">Attack-path hops and rules map to ATT&amp;CK techniques. Every run writes <code>attack-layer.json</code> for the ATT&amp;CK Navigator.</dd>
-          <dd class="not">Technique scores reflect configuration, not observed adversary activity.</dd>
+          <dd class="is">Attack-path hops and rules map to ATT&amp;CK Enterprise and ICS techniques. Every evaluated run writes a Navigator layer per domain; <code>attack-layer.json</code> stays and equals the Enterprise layer.</dd>
+          <dd class="not">Every mapping is proposed, not reviewed. Technique scores reflect configuration, not observed adversary activity.</dd>
         </div>
         <div class="ledger-row">
           <dt>Audit integrity</dt>
@@ -460,7 +510,14 @@
           <li><code>worklist.csv</code><span>Work packages for ticketing</span></li>
           <li><code>changes.csv</code><span>Engagement change timeline</span></li>
           <li><code>audit-pack/</code><span>Control matrix, sign-offs, exceptions (with <code>-AuditPack</code>)</span></li>
-          <li><code>attack-layer.json</code><span>MITRE ATT&amp;CK Navigator layer</span></li>
+          <li><code>attack-layer.json</code><span>Navigator layer, same as the Enterprise one</span></li>
+          <li><code>attack-enterprise-layer.json</code><span>Navigator layer for ATT&amp;CK Enterprise</span></li>
+          <li><code>attack-ics-layer.json</code><span>Navigator layer for ATT&amp;CK ICS</span></li>
+          <li><code>attack-coverage.json</code><span>ATT&amp;CK coverage per technique and domain</span></li>
+          <li><code>twin.json</code><span>Dependency twin of collected and imported assets</span></li>
+          <li><code>plan.json</code><span>Simulated remediation plan, never applied</span></li>
+          <li><code>plan.csv</code><span>The same plan, one row per item</span></li>
+          <li><code>evidence-manifest.json</code><span>Digests of evidence, results, catalog and rules</span></li>
           <li><code>manifest.json</code><span>SHA-256 of every output and the receipt code</span></li>
         </ul>
       </div>
@@ -469,12 +526,12 @@
 
   <figure class="wrap flow">
     <h3 id="flow-title" class="watch-title">How a run moves data</h3>
-    <a class="flow-frame" href="assets/vsat-run-dataflow.svg" tabindex="-1">
-      <img src="assets/vsat-run-dataflow.svg" width="1068" height="740" loading="lazy" decoding="async" alt="Pipeline of one VSAT run in five stages. Endpoints: vCenter and ESXi through PowerCLI read cmdlets, NSX Manager through REST with a GET allowlist, Hyper-V through remoting or offline, KVM/libvirt over SSH with a pinned host key, or -Replay of a saved .vsat.zip. Evidence: everything lands in evidence.json, next to a dated advisories.json snapshot. Rules: the rule engine evaluates 201 rules into 6 result states. Analysis: findings feed the security graph for paths and blast radius, and work packages grouped by action and team. Outputs: results.json renders report.html, the evidence package is assessment.vsat.zip, and the receipt code read to the auditor proves the package.">
+    <a class="flow-frame" href="assets/overview.svg" tabindex="-1">
+      <img src="assets/overview.svg" width="1068" height="626" loading="lazy" decoding="async" alt="Data flow of one VSAT 3.0 run in five stages. Inputs: read-only collectors for vSphere, NSX, Hyper-V and KVM; package replay with -Replay or -VerifyEvidence; import files from NetBox, Redfish, CSV or JSON with -ImportEvidence; and data-only scenario and plan files. Evidence: everything lands in evidence.json as normalized facts at schema 3.0. Analysis: ATT&amp;CK coverage for Enterprise and ICS 20.1 with proposed mappings, 202 rules feeding findings, attack paths and the blast graph, the dependency twin of collected and imported assets, and simulated what-if and plan overlays. Package: results.json, the evidence manifest written once with five digests and file hashes, and an optional SSH signature from ssh-keygen -Y sign. Outputs: the offline report.html, output files for the twin, scenarios, plan and ATT&amp;CK layers, assessment.vsat.zip with its receipt code, and the optional zip.sig and sigstatement.json beside it.">
     </a>
     <figcaption class="flow-cap">
-      <span>Endpoints, evidence, rules, analysis, outputs, receipt.</span>
-      <a class="btn btn-quiet flow-open" href="assets/vsat-run-dataflow.svg">Open the diagram full size</a>
+      <span>Inputs, evidence, analysis, package, outputs.</span>
+      <a class="btn btn-quiet flow-open" href="assets/overview.svg">Open the diagram full size</a>
     </figcaption>
   </figure>
 
@@ -487,7 +544,7 @@
         <div><dt>Certificates first with <code>-Guided</code></dt><dd>Asks for the vCenter and NSX addresses and says whether this machine trusts each certificate. For an untrusted one it shows the subject, issuer, expiry and SHA-256 fingerprint, and pins it only after you compare it with the browser and type YES. Then it asks for credentials and runs. Any other answer stops before collection, with exit code 4.</dd></div>
         <div><dt>Domain accounts</dt><dd>vCenter takes <code>user@ad.example.com</code>, <code>DOMAIN\user</code> or <code>audit@vsphere.local</code>. NSX takes <code>user@domain</code> or a local NSX user. VSAT rewrites <code>DOMAIN\user</code> for NSX only when DOMAIN is your own Windows session's domain and Windows knows its DNS name. A rejected NSX login names the accepted formats and the Auditor role.</dd></div>
       </dl>
-      <p class="fine">Also fixed in 2.8.0: a crash when no console input handle exists, the summary after an aborted run, server addresses pasted as <code>https://</code> URLs, and TLS 1.2 on Windows PowerShell. <a href="https://github.com/NextSecurity/VSAT/blob/master/CHANGELOG.md">Read the changelog</a>.</p>
+      <p class="fine">What changed in each release, fixes included, is in <a href="https://github.com/NextSecurity/VSAT/blob/master/CHANGELOG.md">the changelog</a>.</p>
     </div>
 
     <figure class="terminal rec" data-rec="assets/vsat-run.gif" data-alt="Terminal recording of VSAT collecting from a simulated vCenter and NSX lab: live progress per collector, then step timings">
@@ -528,7 +585,7 @@
  Receipt: VSAT-47SV-3XE8-S72Q-WNE2   (read this code to your auditor)</code></pre>
       <div class="rec-media" data-rec-media hidden></div>
       <figcaption class="rec-cap">
-        Simulated lab (govmomi vcsim and a mock NSX Manager). No real infrastructure. Recorded with VSAT __VSAT_VERSION__. The text version shows the start and the step timings of the same run, with the per-step lines and the summary cut. The simulator has no esxcli or full NSX scope, so the run ends INCOMPLETE by design.
+        Simulated lab (govmomi vcsim and a mock NSX Manager). No real infrastructure. Recorded with VSAT 2.8.0. The text version shows the start and the step timings of the same run, with the per-step lines and the summary cut. The simulator has no esxcli or full NSX scope, so the run ends INCOMPLETE by design.
         <span class="rec-note" data-rec-note hidden>The recording is animated.</span>
       </figcaption>
     </figure>
@@ -561,7 +618,11 @@
       </div>
       <ul class="memo-list">
         <li><strong>Not a certification.</strong> VSAT is not certified by, endorsed by or affiliated with CIS, VMware, Broadcom or Microsoft. A clean run does not mean compliance.</li>
-        <li><strong>Virtualization layer in OT.</strong> VSAT audits the hypervisors and virtual networks that host OT workloads. Field devices (PLCs, RTUs) and industrial protocols are out of scope.</li>
+        <li><strong>Virtualization layer in OT.</strong> VSAT audits the hypervisors and virtual networks that host OT workloads. Field devices (PLCs, RTUs) and industrial protocols are out of scope: VSAT never polls OT devices or contacts a controller, and reads facility data only from files you import.</li>
+        <li><strong>No detection validation.</strong> ATT&amp;CK output is a configuration audit. It does not test whether your monitoring would see a technique.</li>
+        <li><strong>A simulation is not a prediction.</strong> What-if and plan results are modeled from collected evidence and your imported files, and are labeled simulated.</li>
+        <li><strong>A signature proves integrity and key possession only.</strong> Not that the assessment is complete, or that the source systems reported the truth.</li>
+        <li><strong>Large estates are slow.</strong> On a synthetic estate of 10,000 assets, GitHub-hosted runners with 4 CPUs and about 16 GB of memory took 241 s on PowerShell 7.6 and 905 s on Windows PowerShell 5.1 for the whole analysis, against a 60-second target.</li>
         <li><strong>Windows x64 runner.</strong> Linux and macOS are not supported runners.</li>
       </ul>
       <p class="memo-foot"><a href="https://github.com/NextSecurity/VSAT/blob/master/docs/limitations.md">Read the full list of limitations</a></p>
@@ -582,6 +643,7 @@
       <li><a href="https://github.com/NextSecurity/VSAT/blob/master/docs/threat-model.md"><strong>Threat model</strong><span>Controls and residual risks</span></a></li>
       <li><a href="https://github.com/NextSecurity/VSAT/blob/master/docs/architecture/overview.md"><strong>Architecture</strong><span>Modules, data flow, data model</span></a></li>
       <li><a href="https://github.com/NextSecurity/VSAT/blob/master/docs/faq.md"><strong>FAQ</strong><span>Common questions</span></a></li>
+      <li><a href="https://github.com/NextSecurity/VSAT/blob/master/docs/migration-from-2x.md"><strong>Upgrading from 2.x</strong><span>New files, parameters and exit codes in 3.0</span></a></li>
       <li><a href="https://github.com/NextSecurity/VSAT/blob/master/CHANGELOG.md"><strong>Changelog</strong><span>What changed in each release</span></a></li>
     </ul>
   </div>
@@ -604,7 +666,7 @@
         <li><a href="https://github.com/NextSecurity/VSAT/blob/master/LICENSE">License</a></li>
       </ul>
     </nav>
-    <p class="foot-legal">This site is static documentation, with no uploads, no scan service and no tracking. VMware, vSphere, vCenter, ESXi and NSX are trademarks of Broadcom Inc. or its subsidiaries. Hyper-V is a trademark of Microsoft Corporation. CIS is a trademark of the Center for Internet Security. They are named only to describe compatibility; VSAT is not affiliated with or endorsed by any of them. Typefaces: Big Shoulders, Instrument Sans and JetBrains Mono, under the SIL Open Font License.</p>
+    <p class="foot-legal">This site is static documentation, with no uploads, no scan service and no tracking. VMware, vSphere, vCenter, ESXi and NSX are trademarks of Broadcom Inc. or its subsidiaries. Hyper-V is a trademark of Microsoft Corporation. CIS is a trademark of the Center for Internet Security. MITRE ATT&amp;CK&reg; and ATT&amp;CK&reg; are registered trademarks of The MITRE Corporation. They are named only to describe compatibility; VSAT is not affiliated with or endorsed by any of them. The embedded ATT&amp;CK Enterprise and ICS catalog is &copy; 2026 The MITRE Corporation. This work is reproduced and distributed with the permission of The MITRE Corporation. Typefaces: Big Shoulders, Instrument Sans and JetBrains Mono, under the SIL Open Font License.</p>
   </div>
 </footer>
 

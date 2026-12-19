@@ -378,7 +378,7 @@ code.st { background: transparent; }
 .outputs { border-top: 1px solid var(--cable); padding: 20px; }
 .outputs-title { font-size: 14px; font-weight: 600; color: var(--ink-2); margin-bottom: 10px; }
 .outputs li { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; padding: 6px 0; font-size: 14.5px; color: var(--ink-3); }
-.outputs li code { font-size: 13px; min-width: 180px; background: none; border: 0; padding: 0; color: var(--amber-2); }
+.outputs li code { font-size: 13px; min-width: 232px; background: none; border: 0; padding: 0; color: var(--amber-2); }
 
 /* Security */
 .sec-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 var(--s5); }
@@ -632,8 +632,10 @@ code.st { background: transparent; }
 @keyframes hop-on { from { border-color: var(--cable-2); background: var(--rack-deep); transform: scale(.7); } }
 @keyframes rule-on { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
 
-/* v3 slot: stays hidden until the integrator fills it */
-#v3[hidden] { display: none; }
+/* v3: what 3.0 adds, reusing the ledger; the grid below holds the catalog numbers and verify commands */
+.v3-more { margin-top: var(--s6); }
+.v3-nums { display: flex; flex-wrap: wrap; gap: var(--s4); margin-bottom: var(--s2); color: var(--ink-2); }
+.v3-nums strong { display: block; font-family: var(--f-display); font-weight: 700; font-size: 56px; line-height: 1; color: var(--ink); font-variant-numeric: tabular-nums; }
 .v3-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s5); border-top: 2px solid var(--ink); padding-top: var(--s4); }
 .v3-col h3 { font-family: var(--f-display); font-weight: 700; font-size: 34px; line-height: 1; margin-bottom: var(--s2); }
 .v3-col p { color: var(--ink-2); }
