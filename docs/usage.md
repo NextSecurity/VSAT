@@ -142,6 +142,8 @@ The browser UI shows its own progress and does not draw the live line.
 .\vsat.ps1 -Replay .\assessment.vsat.zip      # reopen and re-evaluate saved evidence
 ```
 
+What the 3.0.0 demo gives (`.\vsat.ps1 -Demo -Cli`): exit `1`, `COMPLETE: FINDINGS PRESENT`; 1082 finding records (PASS 762, FAIL 79, MANUAL 45, NOT_APPLICABLE 196, UNKNOWN 0, ERROR 0), the 79 failures split critical 6, high 17, medium 28, low 26, info 2; attack paths AP-001 to AP-012, 4 privilege paths, 2 chokepoints, 13 impact entries and 17 work packages; a twin of 107 nodes and 108 edges with 0 gaps; a plan of 4 items, all open. ATT&CK: Enterprise catalog 706 of 706, reviewed mappings 0 of 280, applicable techniques with control evidence 34 of 37; ICS catalog 104 of 104, reviewed 0 of 3, applicable 0 of 0. The demo has no imported records, no scenario (`scenarios.json` reads `not-requested`) and no zone with an OT Purdue level, so the ICS layer is empty. Add `-ImportEvidence` and `-Scenario` to see those parts.
+
 Replay needs no credentials or connectivity. It re-evaluates rules only where the required facts exist in the package. A rule that needs evidence the package does not contain returns `UNKNOWN`, never `PASS`.
 
 ### When the customer runs VSAT

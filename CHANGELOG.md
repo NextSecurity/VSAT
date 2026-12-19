@@ -6,7 +6,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
-## [3.0.0] - <!-- TODO Task 19a: release date -->
+## [3.0.0] - 2026-12-19
 
 Adds ATT&CK Enterprise and ICS coverage with numerator and denominator, offline inventory imports with a dependency twin, offline what-if scenarios, a plan-only remediation overlay, a canonical evidence manifest, and evidence signing and verification with your own OpenSSH key. 2.x packages replay unchanged. Every ATT&CK and crosswalk mapping ships as proposed; ATT&CK output is a configuration audit with no detection validation. Upgrading: [docs/migration-from-2x.md](docs/migration-from-2x.md).
 
@@ -51,6 +51,7 @@ Adds ATT&CK Enterprise and ICS coverage with numerator and denominator, offline 
 - Crosswalk edition and source references moved from ATT&CK v19.2 to v20.1.
 - The compliance note says the control matrix is not an audit opinion.
 - Canonical JSON and the ATT&CK catalog load are faster, with byte-identical output.
+- The built-in demo evidence is written at schema `3.0` by tool `3.0.0`. Its findings are the same as in 2.8.0 (exit `1`, 79 FAIL); it has no imported records, no scenario and no zone with an OT Purdue level.
 
 ### Security
 

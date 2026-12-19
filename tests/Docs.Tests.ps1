@@ -37,6 +37,11 @@ Describe 'Docs stay honest' {
         }
     }
 
+    It 'has no TODO marker left in the hand-written docs' {
+        $left = foreach ($f in $script:DocFiles) { if ((& $script:Read $f) -match '<!--\s*TODO') { $f } }
+        @($left) | Should -BeNullOrEmpty
+    }
+
     It 'the overview diagram loads no external resource and runs no script' {
         # Licence notices in <metadata> name URLs as text; only href, src and url() would load anything.
         $svg = & $script:Read 'docs/architecture/overview.svg'
