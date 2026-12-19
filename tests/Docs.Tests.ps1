@@ -35,6 +35,10 @@ Describe 'Docs stay honest' {
         foreach ($f in 'README.md', 'docs/limitations.md') {
             & $script:Read $f | Should -Match '(?i)ATT&CK and crosswalk mapping[^.\n]*\bproposed\b' -Because $f
         }
+        # README and CHANGELOG say every mapping ships proposed with 0 reviewed: hold the shipped records to it.
+        @((& $script:Read 'data/attack/mappings.json' | ConvertFrom-Json).mappings | Where-Object status -ne 'proposed') | Should -BeNullOrEmpty
+        $rules = foreach ($p in Get-ChildItem (Join-Path $script:Root 'rules') -Filter '*.json') { (& $script:Read "rules/$($p.Name)" | ConvertFrom-Json).rules }
+        @($rules | Where-Object { $_.attack -and $_.attack.status -ne 'proposed' }) | Should -BeNullOrEmpty -Because 'rule attack blocks become the mitigation mapping records'
     }
 
     It 'has no TODO marker left in the hand-written docs' {

@@ -34,7 +34,7 @@
 - **Imported inventory and a dependency twin.** `-ImportEvidence` reads facility, network, identity and backup exports from files (VSAT CSV or JSON, NetBox and Redfish JSON) and never calls their APIs. `twin.json` and the report's Dependencies page show what depends on what, with unknown dependencies drawn as unknown.
 - **Signed, checkable evidence.** Every full package (not `-CollectOnly`) carries `evidence-manifest.json`. `-SignEvidence` signs it with your own OpenSSH key; `-VerifyEvidence` checks every file and the signature, then replays the package. A signature proves the package is unchanged and that the signer held the key, nothing more.
 - **Offline what-if.** `-Scenario <file>` removes nodes, dependency edges or imported firewall rules from a copy of the twin and lists what is affected, as known, possible or unknown impact. Every result is simulated on the model, not a prediction. Cooling loss always reads possible, pending a facility engineer's review. VSAT contacts no target. Results go to `scenarios.json` and the report's What-if and plan page.
-- **Plan-only remediation impact.** Every evaluated run writes `plan.json` and `plan.csv`: failing findings that have one of the 10 plan templates, ranked, each with a simulated before and after, dependency risks, and the owner, change window and rollback of its work package. VSAT never applies a plan. A later run with `-Plan plan.json` marks an item closed only when every validator rule passes on evidence collected after the plan was made. Closure never changes the exit code.
+- **Plan-only remediation impact.** Every evaluated run writes `plan.json` and `plan.csv`: failing findings that have one of the 10 plan templates, ranked, each with a simulated before and after, dependency risks, and the owner, change window and rollback of its work package. VSAT never applies a plan. A later run with `-Plan plan.json` marks an item closed only when every validator rule passes on evidence collected after the plan was made.
 
 Upgrading from 2.x: 2.x packages replay with the same findings and exit code. Read [docs/migration-from-2x.md](docs/migration-from-2x.md) for the few changed answers.
 
@@ -212,9 +212,9 @@ Every run writes these files to the output folder:
 | `attack-enterprise-layer.json` / `attack-ics-layer.json` | MITRE ATT&CK Navigator layers (format 4.5) scored by open attack paths and failing controls; `attack-layer.json` is the Enterprise layer under its 2.x name |
 | `attack-coverage.json` | Per-technique ATT&CK state with numerator and denominator per measure |
 | `twin.json` | The dependency twin of collected and imported assets |
-| `scenarios.json` | The `-Scenario` results, all labeled simulated (a `not-requested` stub without `-Scenario`) |
+| `scenarios.json` | The `-Scenario` results, all labeled simulated |
 | `plan.json` / `plan.csv` | The remediation plan: ranked items with simulated before and after, never applied. With `-Plan`, the closure of an earlier plan. |
-| `verify.json` | The `-VerifyEvidence` result (a `not-requested` stub on other runs) |
+| `verify.json` | The `-VerifyEvidence` result |
 | `collection.log` | Collection log with secrets redacted |
 | `manifest.json` | SHA-256 hashes of all outputs |
 | `evidence-manifest.json` | Canonical evidence manifest: separate digests for evidence, facts, results, catalog and rules, and every zipped file's hash |
@@ -254,7 +254,7 @@ For details, see [docs/offline-package.md](docs/offline-package.md).
 - **Secrets** are kept in memory only and redacted from logs and outputs. VSAT does not use browser storage and never embeds credentials in reports.
 - **TLS trust** can be pinned per endpoint with `-TrustedThumbprint "host=SHA256"`. VSAT **never changes the global PowerCLI certificate policy**.
 - **Hostile inventory content** is treated as untrusted. Reports use a strict CSP with hashes and safe DOM rendering. CSV formulas are neutralized. ZIP imports have size limits and path validation, and a zip with duplicate entry names is refused.
-- **Imported files** are bounded (64 files, 32 MiB and 200 000 rows per file) and a file holding a secret is rejected whole. Import makes no network call.
+- **Imported files** are bounded (32 MiB and 200 000 rows per file; every limit is in [docs/limitations.md](docs/limitations.md)) and a file holding a secret is rejected whole. Import makes no network call.
 - **Evidence signing** runs your own `ssh-keygen` for `-SignEvidence`, `-VerifyEvidence` and signed attestations. VSAT holds no keys and no signing code, and never writes the key path to an output.
 
 The full threat model and residual risks are in [docs/threat-model.md](docs/threat-model.md). Recommended least privileges are in [docs/privileges.md](docs/privileges.md).

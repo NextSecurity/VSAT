@@ -18,7 +18,7 @@ Because an assessment that silently skips the network security layer can look cl
 
 ### Why does my run exit with code 2?
 
-A mandatory domain is `INCOMPLETE` or `UNKNOWN`. The most common reason is `INCOMPLETE: NSX NOT ASSESSED`: NSX was detected, but no NSX credentials were supplied or they lacked rights. The report's coverage panel lists exactly what is missing.
+A mandatory domain is `INCOMPLETE` or `UNKNOWN`. The most common reason is `INCOMPLETE: NSX NOT ASSESSED`: NSX was detected, but no NSX credentials were supplied or they lacked rights. The report's coverage panel lists exactly what is missing. A rejected `-ImportEvidence` file also exits 2, and so does `-VerifyEvidence` on an unsigned, legacy or self-asserted package.
 
 ### Why do I see so many UNKNOWN results?
 
