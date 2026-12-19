@@ -165,6 +165,7 @@ Describe 'Verifying an evidence package (-VerifyEvidence)' {
         @{ Case = 'a tampered results.json'; Code = 'digest-mismatch'; Detail = 'results.json*'; Mutate = { param($e) Set-Entry $e 'results.json' { param($t) $t + "`n" } } }
         @{ Case = 'a missing file'; Code = 'missing-entry'; Detail = 'findings.csv*'; Mutate = { param($e) $e.RemoveAll({ param($x) $x.name -eq 'findings.csv' }) | Out-Null } }
         @{ Case = 'an extra entry'; Code = 'unlisted-entry'; Detail = 'extra.txt*'; Mutate = { param($e) $e.Add(@{ name = 'extra.txt'; bytes = [byte[]](65, 66) }) } }
+        @{ Case = 'an extra entry named like the manifest plus a zero-width space'; Code = 'unlisted-entry'; Detail = "evidence-manifest.json$([char]0x200B)*"; Mutate = { param($e) $e.Add(@{ name = "evidence-manifest.json$([char]0x200B)"; bytes = [byte[]](65, 66) }) } }
         @{ Case = 'a duplicate entry'; Code = 'unreadable-package'; Detail = '*duplicate*'; Mutate = { param($e) $e.Add(@{ name = 'evidence.json'; bytes = @($e | Where-Object { $_.name -eq 'evidence.json' })[0].bytes }) } }
         @{ Case = 'a ../ entry'; Code = 'unreadable-package'; Detail = '*unsafe path*'; Mutate = { param($e) $e.Add(@{ name = '../evil.txt'; bytes = [byte[]](65) }) } }
         @{ Case = 'an unsupported manifest format'; Code = 'unsupported-manifest-format'; Detail = '*vsat-evidence-manifest/9*'; Mutate = { param($e) Set-Entry $e 'evidence-manifest.json' { param($t) $t.Replace('vsat-evidence-manifest/1', 'vsat-evidence-manifest/9') } } }

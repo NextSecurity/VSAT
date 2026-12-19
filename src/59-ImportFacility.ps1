@@ -7,7 +7,9 @@
 # Records are never merged on IP address or name; reconcile pairs are only stored for the twin.
 
 $script:VsatImportLimits = @{ maxFiles = 64; maxBytes = 32MB; maxRows = 200000; maxDepth = 32; maxField = 4096; maxManifestBytes = 1MB }
-$script:VsatImportSecretField = '^(?i:password|passwd|secret|token|apikey|api_key|private_key|community|authorization)$'
+# A field is secret when its name ends in a secret word (bmc_password, snmpCommunity, apiToken,
+# community_string), not when the word only qualifies it (password_policy, tokenUrl).
+$script:VsatImportSecretField = '(?i)(?:password|passwd|pwd|passphrase|secret|token|api[-_]?key|private[-_]?key|secret[-_]?(?:access[-_]?)?key|community|authorization|credential)s?(?:[-_]?(?:string|value|hash))?$'
 $script:VsatImportSecretText = @(
     @{ name = 'a PEM private key'; rx = [regex]'-----BEGIN [A-Z ]*PRIVATE KEY-----' }
     @{ name = 'an Authorization value'; rx = [regex]'(?i)\bauthorization"?\s*:\s*"?[^\s",}]' }
@@ -131,8 +133,8 @@ function ConvertFrom-VsatImportNativeJson {
     if (-not $names.Count) { throw "not a $Format export: none of $($Keys -join ', ') is present" }
     # Same rule as Test-VsatImportRecordValue (a secret-named field with a value), as a loop: one
     # function call per value is the slow part on large files. Walked only when the text could hold
-    # such a key: a plain secret-named key, or any \u escape (a key can be spelled with escapes).
-    $keyRx = '(?i)"(?:' + ($script:VsatImportSecretField -replace '^\^\(\?i:|\)\$$', '') + ')"\s*:'
+    # such a key: a key with a secret word in it, or any \u escape (a key can be spelled with escapes).
+    $keyRx = '(?i)(?:passw|pwd|passphrase|secret|token|key|community|authorization|credential)(?:[^"\\]|\\.)*"\s*:'
     if ($Text -notmatch $keyRx -and $Text.IndexOf('\u') -lt 0) { return $o }
     $secretKey = @{}
     $stack = [System.Collections.Generic.Stack[object]]::new()

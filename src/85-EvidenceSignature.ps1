@@ -277,7 +277,8 @@ function Test-VsatEvidencePackage {
                 if ((Get-VsatSha256 -Bytes $entries[$n]) -ne [string]$f.sha256) { & $fail 'digest-mismatch' "$n does not match its listed sha256"; continue }
                 $checked++
             }
-            foreach ($n in $entries.Keys) { if ($n -ne $exempt -and -not $names.ContainsKey($n)) { & $fail 'unlisted-entry' "$n is in the package but not listed" } }
+            # Ordinal: -ne and -cne compare by culture and ignore zero-width characters.
+            foreach ($n in $entries.Keys) { if (-not [string]::Equals($n, $exempt, [StringComparison]::Ordinal) -and -not $names.ContainsKey($n)) { & $fail 'unlisted-entry' "$n is in the package but not listed" } }
         }
         if ($em -and -not $problems.Count) {
             # rawEvidence and results restate file digests. The other three are recomputed and reported,

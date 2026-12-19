@@ -496,6 +496,20 @@ function Get-VsatRedactedCopy {
     }
     foreach ($r in $Evidence.relationships) { if ($r.props -is [System.Collections.IDictionary] -and $r.props.Contains('recordId')) { & $addImport $r.props; & $addImport $r.props.record } }
     foreach ($x in @(@(Get-VsatProp $Evidence 'import.sources' @()) + @(Get-VsatProp $Evidence 'import.reconcile' @()))) { & $addImport $x }
+    # Every other string in an imported record is mapped too (free-text columns, site, rack and zone
+    # values, dependency ends that match no asset), except: enum-like fields the report reads, asset
+    # IDs (their parts are mapped above), and numbers and addresses (the address patterns rewrite those).
+    $importEnums = @('kind', 'type', 'status', 'health', 'state', 'mode', 'confidence', 'criticality', 'action', 'role', 'validUntil', 'managerType', 'redfishType', 'chassisType', 'powerState', 'feedType', 'supply', 'phase', 'manufacturer', 'model', 'platform', 'firmwareVersion', 'biosVersion')
+    $assetIds = @{}; foreach ($a in $Evidence.assets) { $assetIds[[string]$a.id] = $true }
+    $addText = {
+        param($v, [string]$k)
+        if ($k -in $importEnums) { return }
+        if ($v -is [string]) { $ip = $null; if (-not $assetIds.ContainsKey($v) -and -not [System.Net.IPAddress]::TryParse($v.Split('/')[0], [ref]$ip)) { & $add $v 'text' }; return }
+        if ($v -is [System.Collections.IDictionary]) { foreach ($x in $v.Keys) { & $addText $v[$x] ([string]$x) }; return }
+        if ($v -is [System.Collections.IEnumerable]) { foreach ($x in $v) { & $addText $x $k } }
+    }
+    foreach ($a in $Evidence.assets) { if ($a.Contains('provenance')) { & $addText (Get-VsatProp $a 'facts.import.value' $null) '' } }
+    foreach ($r in $Evidence.relationships) { if ($r.props -is [System.Collections.IDictionary] -and $r.props.Contains('recordId')) { & $addText $r.props.record '' } }
     # The ATT&CK gap owner (scope key gapOwner) may name a person.
     $go = ([string](Get-VsatProp $Evidence.scope 'gapOwner' '')).Trim(); if ($go) { & $add $go 'person' }
     # Sign-off reviewers: the scope, and the replayed package's manifest copies (results.evidenceManifest, results.verify).
@@ -527,11 +541,13 @@ function Get-VsatRedactedCopy {
     # One compiled alternation keeps redaction linear in the size of each string.
     $nameRx = if ($keys.Count) { [regex]::new('(?<![A-Za-z0-9_.-])(?:' + (($keys | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')(?![A-Za-z0-9_-])') } else { $null }
     $ipRx = [regex]::new('\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b')
+    # IPv6 candidates; each is confirmed with IPAddress.TryParse, so times (08:00:00) and MACs stay.
+    $ip6Rx = [regex]::new('(?<![0-9A-Za-z:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![0-9A-Za-z:])')
     $macRx = [regex]::new('(?i)\b([0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b')
     $uuidRx = [regex]::new('(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b')
     # Starts only at the beginning of a run and never backtracks, so it stays linear on long strings.
     $emailRx = [regex]::new('(?<![A-Za-z0-9._%+-])(?>[A-Za-z0-9._%+-]+)@(?>[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)')
-    $ctx = @{ map = $map; ipMap = $ipMap; nameRx = $nameRx; ipRx = $ipRx; macRx = $macRx; uuidRx = $uuidRx; emailRx = $emailRx; emailMap = @{} }
+    $ctx = @{ map = $map; ipMap = $ipMap; nameRx = $nameRx; ipRx = $ipRx; ip6Rx = $ip6Rx; macRx = $macRx; uuidRx = $uuidRx; emailRx = $emailRx; emailMap = @{} }
     $ev = Invoke-VsatRedactValue -Value $Evidence -Ctx $ctx
     $res = Invoke-VsatRedactValue -Value $Results -Ctx $ctx
     if ($bare.Count) { Protect-VsatRedactBlastPrincipals -Blast (Get-VsatProp $res 'analysis.blastRadius' $null) -Ransomware (Get-VsatProp $res 'analysis.ransomware' $null) -Bare $bare }
@@ -590,6 +606,16 @@ function Protect-VsatRedactString {
             if (-not $Ctx.ipMap.ContainsKey($m.Value)) { $n = $Ctx.ipMap.Count + 1; $Ctx.ipMap[$m.Value] = '198.18.{0}.{1}' -f [int][Math]::Floor($n / 250), (($n % 250) + 1) }
             $Ctx.ipMap[$m.Value]
         })
+    if ($t.IndexOf(':') -ge 0) {
+        $t = $Ctx.ip6Rx.Replace($t, [System.Text.RegularExpressions.MatchEvaluator] {
+                param($m)
+                $ip = $null
+                # A digit is required: '::' and '::Add' in code are not addresses.
+                if ($m.Value -notmatch '\d' -or -not [System.Net.IPAddress]::TryParse($m.Value, [ref]$ip)) { return $m.Value }
+                if (-not $Ctx.ipMap.ContainsKey($m.Value)) { $Ctx.ipMap[$m.Value] = '2001:db8::{0:x}' -f ($Ctx.ipMap.Count + 1) }
+                $Ctx.ipMap[$m.Value]
+            })
+    }
     $t = $Ctx.macRx.Replace($t, '00:00:5e:00:53:00')
     $t = $Ctx.uuidRx.Replace($t, [System.Text.RegularExpressions.MatchEvaluator] { param($m) '00000000-0000-4000-8000-' + (Get-VsatSha256 -Text $m.Value.ToLowerInvariant()).Substring(0, 12) })
     if ($t.IndexOf('@') -ge 0) {

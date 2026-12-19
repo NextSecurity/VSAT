@@ -8,7 +8,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [3.0.0] - 2026-12-19
 
-Adds ATT&CK Enterprise and ICS coverage with numerator and denominator, offline inventory imports with a dependency twin, offline what-if scenarios, a plan-only remediation overlay, a canonical evidence manifest, and evidence signing and verification with your own OpenSSH key. 2.x packages replay with the same findings and exit code. Every ATT&CK and crosswalk mapping ships as proposed; ATT&CK output is a configuration audit with no detection validation. Upgrading: [docs/migration-from-2x.md](docs/migration-from-2x.md).
+Adds ATT&CK Enterprise and ICS coverage with numerator and denominator, offline inventory imports with a dependency twin, offline what-if scenarios, a plan-only remediation overlay, a canonical evidence manifest, and evidence signing and verification with your own OpenSSH key. 2.x packages replay with the same findings and exit code. Every ATT&CK and crosswalk mapping ships as proposed; ATT&CK output is a configuration audit with no detection validation. Upgrading: [docs/migration-from-2x.md](https://github.com/NextSecurity/VSAT/blob/master/docs/migration-from-2x.md).
 
 
 ### Added
@@ -28,7 +28,7 @@ Adds ATT&CK Enterprise and ICS coverage with numerator and denominator, offline 
 - Report page **ATT&CK**: one matrix per domain with tactic columns in catalog order, cell states in words, every mapping with its status in the detail panel, and the 706 and 104 tiles titled catalog size.
 - Report page **What-if and plan**: scenarios with their facts, modeled steps, assumptions and affected nodes, and the plan items with simulated before and after, risks, work package, score breakdown and closure. Its `plan.json` and `plan.csv` downloads are built from the plan inside the report.
 - Parser fuzzing (`tests/Fuzz.Tests.ps1`): 500 cases each for nine readers (import CSV, JSON, NetBox and Redfish files, `import.json`, scenario and plan files, plan templates and evidence packages); 0 crashes on every edition.
-- Benchmark (`build/New-SyntheticEstate.ps1`, `perf` job): measured numbers are in [docs/limitations.md](docs/limitations.md).
+- Benchmark (`build/New-SyntheticEstate.ps1`, `perf` job): measured numbers are in [docs/limitations.md](https://github.com/NextSecurity/VSAT/blob/master/docs/limitations.md).
 - Report page **Dependencies**: the twin filtered by site, zone, service, dependency kind and provenance, with unknown edges dashed and labeled "unknown".
 - `evidence-manifest.json` (format `vsat-evidence-manifest/1`), written once before the zip, inside it and beside it: separate digests for raw evidence, normalized facts, results, the ATT&CK catalog and the rules, every zipped file with its SHA-256, collection failures, sign-offs, classification and access restriction. The redacted package gets its own manifest naming the parent manifest's SHA-256 and the redaction method, with no reverse map.
 - `-SignEvidence <key>`: signs a statement holding the evidence manifest's SHA-256, the signer's clock time (asserted, not trusted) and the key fingerprint with your own Ed25519 or ECDSA P-256 key through `ssh-keygen -Y sign` (namespace `vsat-evidence`). Writes `<zip>.sig` and `<zip>.sigstatement.json`; the zip and receipt do not change. Also signs the redacted package with `-Redact`.

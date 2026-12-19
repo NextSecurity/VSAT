@@ -69,6 +69,7 @@ Describe 'Facility import (vsat-import/1)' {
         @{ case = 'a repeated record id'; set = 'malformed'; id = 'dupid'; msg = 'appears twice' }
         @{ case = 'a CSV file given as a Redfish export'; set = 'malformed'; id = 'noadapter'; msg = 'not a redfish export' }
         @{ case = 'a password column with a value'; set = 'secrets'; id = 'password'; msg = "field 'password'" }
+        @{ case = 'a column whose name ends in a secret word'; set = 'secrets'; id = 'bmc'; msg = "field 'bmc_password'" }
         @{ case = 'an Authorization value'; set = 'secrets'; id = 'authorization'; msg = 'Authorization' }
         @{ case = 'an SNMP community'; set = 'secrets'; id = 'community'; msg = "field 'Community'" }
         @{ case = 'a PEM private key'; set = 'secrets'; id = 'pem'; msg = 'PEM private key' }
@@ -82,6 +83,13 @@ Describe 'Facility import (vsat-import/1)' {
         @(Get-ImportAssets $ev $id).Count | Should -Be 0
         # The rest of the folder is still read.
         (Get-ImportCollector $ev 'good').status | Should -Be 'ok'
+    }
+
+    It 'reads <name> as a secret field: <secret>' -ForEach @(
+        foreach ($n in 'password', 'Community', 'bmc_password', 'snmpCommunity', 'SNMPCommunity', 'api_key', 'apiKey', 'apiToken', 'clientSecret', 'private_key', 'community_string', 'password_hash', 'aws_secret_access_key', 'passphrase') { @{ name = $n; secret = $true } }
+        foreach ($n in 'password_policy', 'passwordExpiry', 'pwdLastSet', 'tokenUrl', 'secretariat', 'community_name', 'keyboard', 'name', 'site') { @{ name = $n; secret = $false } }
+    ) {
+        $name -match $script:VsatImportSecretField | Should -Be $secret
     }
 
     It 'never echoes a rejected secret' {
@@ -187,16 +195,31 @@ Describe 'Facility import (vsat-import/1)' {
 
     It 'redacts import owners, approvers, record IDs, serials and e-mail addresses' {
         $out = Join-Path $TestDrive 'redact'
+        # A dependency end that matches no asset (a host name) becomes an unknown twin node.
+        $d = Copy-ImportFixture 'valid'
+        [IO.File]::WriteAllText((Join-Path $d 'deps.json'), (Get-Content -Raw (Join-Path $d 'deps.json')).TrimEnd().TrimEnd(']') + ', { "id": "d4", "from": "import:netinv:sw-b", "to": "db-canary-host-4410" } ]')
         # A small evidence set: redacting the whole demo lab takes minutes and adds nothing here.
         $ev = New-VsatEvidence -Mode fixture
-        Import-VsatFacilityEvidence -Evidence $ev -Path (Join-Path $script:Fx 'valid')
-        $null = Write-VsatOutputs -Evidence $ev -Results (Get-TestResults $ev) -OutputDir $out -Redact
+        Import-VsatFacilityEvidence -Evidence $ev -Path $d
+        $res = Get-TestResults $ev
+        $null = Write-VsatOutputs -Evidence $ev -Results $res -OutputDir $out -Redact
         $red = (Get-Content -Raw (Join-Path $out 'redacted/evidence.json')) + (Get-Content -Raw (Join-Path $out 'redacted/results.json')) + (Get-Content -Raw (Join-Path $out 'report.redacted.html'))
-        foreach ($s in 'owner-canary-4417', 'approver-canary-5512', 'record-owner-canary-7710', 'site-owner-canary-3301', 'SN-CANARY-90817', 'SN-CANARY-55120', 'facilities.canary@example.com', 'netops.canary@example.com', 'sw-a', 'pdu-a1') {
+        $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $out 'assessment.redacted.vsat.zip'))
+        try { foreach ($e in $zip.Entries) { $r = [IO.StreamReader]::new($e.Open()); try { $red += $r.ReadToEnd() } finally { $r.Dispose() } } } finally { $zip.Dispose() }
+        # Free text in extra columns, site and rack values and unmatched dependency ends are imported values too.
+        # 'Lab City' covers both city cells; 'Annex' alone is not checked: it is in the EU 2024/2690 framework name.
+        foreach ($s in 'owner-canary-4417', 'approver-canary-5512', 'record-owner-canary-7710', 'site-owner-canary-3301', 'SN-CANARY-90817', 'SN-CANARY-55120', 'facilities.canary@example.com', 'netops.canary@example.com', 'sw-a', 'pdu-a1', 'Lab City', 'rack-1', 'db-canary-host-4410') {
             $red | Should -Not -Match ([regex]::Escape($s)) -Because $s
         }
         # The original package keeps them.
-        Get-Content -Raw (Join-Path $out 'evidence.json') | Should -Match 'SN-CANARY-90817'
+        $orig = Get-Content -Raw (Join-Path $out 'evidence.json')
+        foreach ($s in 'SN-CANARY-90817', 'Lab City', 'db-canary-host-4410') { $orig | Should -Match ([regex]::Escape($s)) -Because $s }
+        # The redacted twin keeps its shape: every edge end is a node, edge kinds are unchanged.
+        $twin = (Get-Content -Raw (Join-Path $out 'redacted/results.json') | ConvertFrom-Json).analysis.twin
+        $ids = @($twin.nodes | ForEach-Object { $_.id })
+        foreach ($e in @($twin.edges)) { $e.source | Should -BeIn $ids; $e.target | Should -BeIn $ids }
+        @($twin.edges | ForEach-Object { $_.kind } | Sort-Object) | Should -Be @($res.analysis.twin.edges | ForEach-Object { $_.kind } | Sort-Object)
+        @($twin.nodes | Where-Object { $_.kind -eq 'unknown' }).Count | Should -Be 1
     }
 
     It 'a rejected file makes the run exit 2' {
@@ -336,6 +359,7 @@ Describe 'Native adapters (NetBox, Redfish)' {
         @{ case = 'a NetBox list shorter than its count'; fmt = 'netbox'; body = '{ "dcim/sites": { "count": 3, "next": null, "results": [ { "id": 1, "name": "a" } ] } }'; msg = '1 of 3' }
         @{ case = 'a NetBox list the adapter does not read'; fmt = 'netbox'; body = '{ "dcim/interfaces": { "count": 0, "next": null, "results": [] } }'; msg = 'dcim/interfaces' }
         @{ case = 'a password in NetBox custom fields'; fmt = 'netbox'; body = '{ "dcim/sites": { "count": 1, "next": null, "results": [ { "id": 1, "name": "a", "custom_fields": { "password": "hunter2-canary" } } ] } }'; msg = "field 'password'" }
+        @{ case = 'a bmc_password in NetBox custom fields'; fmt = 'netbox'; body = '{ "dcim/sites": { "count": 1, "next": null, "results": [ { "id": 1, "name": "a", "custom_fields": { "bmc_password": "hunter2-canary" } } ] } }'; msg = "field 'bmc_password'" }
         @{ case = 'a password key spelled with JSON escapes'; fmt = 'redfish'; body = '{ "Managers": { "Members": [ { "@odata.id": "/redfish/v1/Managers/1", "Oem": { "pass\u0077ord": "hunter2-canary" } } ] } }'; msg = "field 'password'" }
         @{ case = 'a NetBox array instead of an export object'; fmt = 'netbox'; body = '[ { "id": 1 } ]'; msg = 'not a netbox export' }
         @{ case = 'a Redfish collection that is not expanded'; fmt = 'redfish'; body = '{ "Systems": { "Members@odata.count": 1, "Members": [ { "@odata.id": "/redfish/v1/Systems/1" } ] } }'; msg = 'not expanded' }
@@ -351,18 +375,21 @@ Describe 'Native adapters (NetBox, Redfish)' {
     }
 
     It 'redacts NetBox and Redfish names, host names, serials and addresses' {
-        $d = New-NativeDir 'redact-native' '{ "format": "vsat-import/1", "sources": [ { "id": "nb", "kind": "dcim-device", "file": "netbox.json", "format": "netbox", "collectedUtc": "2026-12-05T07:00:00Z" }, { "id": "rf", "kind": "bmc", "file": "redfish.json", "format": "redfish", "collectedUtc": "2026-12-05T07:30:00Z" } ] }' @{
+        $d = New-NativeDir 'redact-native' '{ "format": "vsat-import/1", "sources": [ { "id": "nb", "kind": "dcim-device", "file": "netbox.json", "format": "netbox", "collectedUtc": "2026-12-05T07:00:00Z" }, { "id": "rf", "kind": "bmc", "file": "redfish.json", "format": "redfish", "collectedUtc": "2026-12-05T07:30:00Z" }, { "id": "nb6", "kind": "dcim-device", "file": "nb6.json", "format": "netbox", "collectedUtc": "2026-12-05T07:00:00Z" } ] }' @{
             'netbox.json' = (Get-Content -Raw (Join-Path $script:Fx 'netbox/netbox.json'))
             'redfish.json' = (Get-Content -Raw (Join-Path $script:Fx 'redfish/redfish.json'))
+            'nb6.json' = '{ "dcim/devices": { "count": 1, "next": null, "results": [ { "id": 9, "name": "v6-canary-host", "status": { "value": "active" }, "primary_ip": { "address": "2001:db8:cafe::21/64" } } ] } }'
         }
         $out = Join-Path $TestDrive 'redact-native-out'
         $ev = New-VsatEvidence -Mode fixture
         Import-VsatFacilityEvidence -Evidence $ev -Path $d
         $null = Write-VsatOutputs -Evidence $ev -Results (Get-TestResults $ev) -OutputDir $out -Redact
         $red = (Get-Content -Raw (Join-Path $out 'redacted/evidence.json')) + (Get-Content -Raw (Join-Path $out 'redacted/results.json')) + (Get-Content -Raw (Join-Path $out 'report.redacted.html'))
-        foreach ($s in 'Canary Site 8812', 'nb-canary-host-6620', 'SN-NBCANARY-3391', 'CH-CANARY-2206', 'bmc-canary-7781', 'esx-canary-5530', '10.30.9.21', 'AA:BB:CC:00:11:22', '3f1e2d4c-aaaa-4bbb-8ccc-0123456789ab', 'System.Embedded.1') {
+        foreach ($s in 'Canary Site 8812', 'nb-canary-host-6620', 'SN-NBCANARY-3391', 'CH-CANARY-2206', 'bmc-canary-7781', 'esx-canary-5530', '10.30.9.21', 'AA:BB:CC:00:11:22', '3f1e2d4c-aaaa-4bbb-8ccc-0123456789ab', 'System.Embedded.1', 'v6-canary-host', '2001:db8:cafe::21') {
             $red | Should -Not -Match ([regex]::Escape($s)) -Because $s
         }
+        # Timestamps are not IPv6 addresses.
+        $red | Should -Match ([regex]::Escape('2026-12-05T07:00:00Z'))
         # The original package keeps them, so the import did happen.
         $orig = Get-Content -Raw (Join-Path $out 'evidence.json')
         foreach ($s in 'SN-NBCANARY-3391', 'bmc-canary-7781', 'AA:BB:CC:00:11:22') { $orig | Should -Match ([regex]::Escape($s)) -Because $s }
