@@ -356,3 +356,72 @@ Describe 'Signed manual attestations (-ImportEvidence)' {
         (& $state $script:TrustB)['import:signed'] | Should -Be 'error'
     }
 }
+
+Describe 'Signed bytes are the statement file bytes on every PowerShell edition' {
+    # .NET Framework's Process.Start writes Console.InputEncoding's preamble into a redirected stdin;
+    # with a UTF-8 console (code page 65001) that put EF BB BF in front of every signed message on 5.1.
+    BeforeAll {
+        $script:SavedInputEncoding = $null
+        if ($PSVersionTable.PSEdition -eq 'Desktop') {
+            # Reproduce the UTF-8 console of the GitHub runner on any 5.1 host.
+            $script:SavedInputEncoding = [Console]::InputEncoding
+            [Console]::InputEncoding = New-Object Text.UTF8Encoding $true
+        }
+        function Invoke-ViaShell([string]$Command) {
+            # The documented command uses '<', which PowerShell lacks: run it in cmd or sh.
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            if ($env:OS -eq 'Windows_NT') { $psi.FileName = 'cmd.exe'; $psi.Arguments = "/d /s /c `"$Command`"" }
+            else { $psi.FileName = '/bin/sh'; $psi.Arguments = "-c `"$Command`"" }
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $p = [System.Diagnostics.Process]::Start($psi)
+            try {
+                $out = $p.StandardOutput.ReadToEndAsync(); $err = $p.StandardError.ReadToEndAsync()
+                $p.WaitForExit()
+                return @{ exit = $p.ExitCode; text = $out.Result + $err.Result }
+            }
+            finally { $p.Dispose() }
+        }
+    }
+    AfterAll { if ($script:SavedInputEncoding) { [Console]::InputEncoding = $script:SavedInputEncoding } }
+
+    It 'gives ssh-keygen the exact message bytes on stdin, with no BOM' {
+        # Ed25519 signatures are deterministic: signing the file by path and the same bytes on stdin
+        # gives the same signature only when stdin carried exactly those bytes.
+        $file = Join-Path $script:Base 'stdin-probe.json'
+        $bytes = [Text.Encoding]::UTF8.GetBytes('{"probe":"stdin bytes"}')
+        [IO.File]::WriteAllBytes($file, $bytes)
+        $byPath = Invoke-VsatSshKeygen -Arguments @('-Y', 'sign', '-f', $script:KeyA, '-n', 'vsat-evidence', $file)
+        $byPath.exit | Should -Be 0
+        $byStdin = Invoke-VsatSshKeygen -Arguments @('-Y', 'sign', '-f', $script:KeyA, '-n', 'vsat-evidence') -InputBytes $bytes
+        $byStdin.exit | Should -Be 0
+        ([string]$byStdin.stdout).Trim() | Should -BeExactly ([IO.File]::ReadAllText("$file.sig").Trim())
+        if ($script:SavedInputEncoding) { [Console]::InputEncoding.GetPreamble().Length | Should -Be 3 -Because 'the console input encoding is restored' }
+    }
+    It 'passes the documented ssh-keygen -Y verify command on a VSAT-signed package' {
+        $r = Invoke-ViaShell "ssh-keygen -Y verify -f $($script:TrustA) -I auditor@vsat.test -n vsat-evidence -s $($script:SignedZip).sig < $($script:SignedZip).sigstatement.json"
+        $r.exit | Should -Be 0 -Because $r.text
+        $r.text | Should -Match 'Good "vsat-evidence" signature'
+    }
+    It 'verifies a VSAT 3.0.0 Windows PowerShell 5.1 signature (EF BB BF + statement) and marks it legacy' {
+        # What 3.0.0 signed on a UTF-8 5.1 console: the BOM, then the statement file bytes.
+        $zip = New-CaseZip 'bom-signed' { param($e) }
+        $bom = Join-Path $script:Base 'bom-statement.json'
+        [IO.File]::WriteAllBytes($bom, [byte[]](@(0xEF, 0xBB, 0xBF) + [IO.File]::ReadAllBytes("$zip.sigstatement.json")))
+        (Invoke-VsatSshKeygen -Arguments @('-Y', 'sign', '-f', $script:KeyA, '-n', 'vsat-evidence', $bom)).exit | Should -Be 0
+        Copy-Item -LiteralPath "$bom.sig" -Destination "$zip.sig" -Force
+        $v = Test-VsatEvidencePackage -Path $zip -TrustedSigners $script:TrustA
+        $v.outcome, $v.exitCode, $v.signature.state, $v.signature.legacyBom | Should -Be @('trusted', 0, 'trusted', $true)
+        $v.signature.fingerprint | Should -Be $script:FpA
+        $s = Test-VsatEvidencePackage -Path $zip
+        $s.outcome, $s.exitCode, $s.signature.legacyBom | Should -Be @('self-asserted', 2, $true)
+        (Write-VsatVerifyLines $v 6>&1 | Out-String) | Should -Match 'Signature: trusted \(.*VSAT 3\.0\.0 on Windows PowerShell 5\.1'
+        # A current signature is not legacy, and a changed statement fails with or without the BOM.
+        (Test-VsatEvidencePackage -Path $script:SignedZip -TrustedSigners $script:TrustA).signature.legacyBom | Should -BeFalse
+        [IO.File]::WriteAllText("$zip.sigstatement.json", [IO.File]::ReadAllText("$zip.sigstatement.json").Replace('signer clock', 'signer Clock'))
+        $t = Test-VsatEvidencePackage -Path $zip -TrustedSigners $script:TrustA
+        $t.exitCode | Should -Be 3
+        (Get-Codes $t) | Should -Contain 'bad-signature'
+    }
+}

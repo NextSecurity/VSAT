@@ -117,6 +117,27 @@ jobs:
           if ($code -notin 0, 3) { throw "Doctor exit code $code" }
           if ($doc -notmatch 'PowerShell runtime') { throw 'Doctor output lacks the PowerShell runtime check' }
           exit 0
+      - name: Cross-edition signatures (sign on 5.1, verify on pwsh 7, and the reverse)
+        shell: powershell
+        run: |
+          . .\vsat.ps1 -LibraryMode
+          "Console input code page $([Console]::InputEncoding.CodePage), preamble bytes $([Console]::InputEncoding.GetPreamble().Length)"
+          $key = Join-Path $env:RUNNER_TEMP 'xed'
+          if ((Invoke-VsatSshKeygen -Arguments @('-q', '-t', 'ed25519', '-N', '', '-C', 'ci', '-f', $key)).exit -ne 0) { throw 'key generation failed' }
+          $pub = ([IO.File]::ReadAllText("$key.pub")).Trim() -split ' '
+          $signers = Join-Path $env:RUNNER_TEMP 'allowed_signers'
+          [IO.File]::WriteAllText($signers, "ci@vsat $($pub[0]) $($pub[1])`n")
+          foreach ($pair in @(@('powershell', 'pwsh'), @('pwsh', 'powershell'))) {
+            $out = Join-Path $env:RUNNER_TEMP "signed-$($pair[0])"
+            & $pair[0] -NoProfile -File .\vsat.ps1 -Demo -Cli -NoBrowser -OutputPath $out -SignEvidence $key | Out-Null
+            if ($LASTEXITCODE -ne 1) { throw "demo signed on $($pair[0]): exit $LASTEXITCODE" }
+            & $pair[1] -NoProfile -File .\vsat.ps1 -VerifyEvidence "$out\assessment.vsat.zip" -TrustedSigners $signers -Cli -NoBrowser -OutputPath "$out-verify" | Select-String 'Signature:'
+            if ($LASTEXITCODE -ne 0) { throw "signed on $($pair[0]), verified on $($pair[1]): exit $LASTEXITCODE" }
+            # The command docs/usage.md gives for checking a signature without VSAT.
+            cmd /d /c "ssh-keygen -Y verify -f $signers -I ci@vsat -n vsat-evidence -s $out\assessment.vsat.zip.sig < $out\assessment.vsat.zip.sigstatement.json"
+            if ($LASTEXITCODE -ne 0) { throw "ssh-keygen -Y verify on the $($pair[0]) signature: exit $LASTEXITCODE" }
+            "signed on $($pair[0]), verified on $($pair[1]) and by ssh-keygen: ok"
+          }
       - name: TLS helper availability
         shell: powershell
         run: |
