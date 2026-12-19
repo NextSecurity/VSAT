@@ -79,8 +79,10 @@ jobs:
           PSGALLERY_API_KEY: ${{ secrets.PSGALLERY_API_KEY }}
         shell: pwsh
         run: |
-          # Additive distribution channel (Task 0b decision). Never fails the release: a missing
-          # secret or a Gallery-side error is reported as a notice, not a workflow failure.
+          # Additive distribution channel (Task 0b decision). Publishes the VSAT module, which wraps
+          # the attested ./release/vsat.ps1 unchanged (the Gallery rejects it as a script: too large).
+          # Never fails the release: a missing secret or a Gallery-side error is reported as a
+          # notice, not a workflow failure.
           if ([string]::IsNullOrEmpty($env:PSGALLERY_API_KEY)) {
               Write-Host 'PSGALLERY_API_KEY is not set; skipping PowerShell Gallery publish.'
           }
@@ -89,7 +91,8 @@ jobs:
                   Set-PSRepository PSGallery -InstallationPolicy Trusted
                   Install-Module Microsoft.PowerShell.PSResourceGet -Scope CurrentUser -Force -ErrorAction Stop
                   $version = (Get-Content -Raw build/version.json | ConvertFrom-Json).version
-                  Publish-PSResource -Path ./release/vsat.ps1 -ApiKey $env:PSGALLERY_API_KEY -Repository PSGallery -ErrorAction Stop
+                  $mod = ./build/New-GalleryModule.ps1 -VsatPath ./release/vsat.ps1 -OutDir ./gallery
+                  Publish-PSResource -Path $mod -ApiKey $env:PSGALLERY_API_KEY -Repository PSGallery -ErrorAction Stop
                   Write-Host "Published VSAT $version to the PowerShell Gallery."
               }
               catch {

@@ -33,4 +33,9 @@ Describe 'PowerShell Gallery module' {
         $LASTEXITCODE | Should -Be 3
         @(Get-ChildItem -LiteralPath $script:Mod -Force).Count | Should -Be 3
     }
+    It 'release workflow publishes the module, not the bare script' {
+        $y = Get-Content -Raw (Join-Path $script:Root '.github/workflows/release.yml')
+        $y | Should -Match 'New-GalleryModule\.ps1 -VsatPath \./release/vsat\.ps1'
+        $y | Should -Not -Match 'Publish-PSResource -Path \./release/vsat\.ps1'
+    }
 }
