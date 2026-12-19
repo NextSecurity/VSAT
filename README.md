@@ -100,7 +100,26 @@ $v='3.0.1';$u="https://github.com/NextSecurity/VSAT/releases/download/v$v";iwr "
 v=3.0.1; u=https://github.com/NextSecurity/VSAT/releases/download/v$v; curl -fsSLO $u/vsat.ps1 -O $u/SHA256SUMS.txt && grep ' vsat.ps1$' SHA256SUMS.txt | (sha256sum -c - 2>/dev/null || shasum -a 256 -c -) && pwsh ./vsat.ps1 -Demo
 ```
 
-VSAT is not on the PowerShell Gallery yet. Use the checksum one-liner above or the release assets.
+### From the PowerShell Gallery
+
+```powershell
+# PowerShell 7.4+
+Install-PSResource VSAT -Scope CurrentUser
+vsat -Demo
+
+# Windows PowerShell 5.1 (in-box PowerShellGet 1.0.0.1 needs TLS 1.2 and the NuGet provider first)
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+Install-PackageProvider NuGet -MinimumVersion 2.8.5.201 -Scope CurrentUser -Force
+Install-Module VSAT -Scope CurrentUser
+Set-ExecutionPolicy -Scope Process Bypass    # only under Restricted (the Windows client default) or AllSigned; this window only
+vsat -Demo
+```
+
+The module holds the release's `vsat.ps1` unchanged. `(Get-FileHash (Get-Command vsat).Definition).Hash` must equal the `vsat.ps1` line in that release's `SHA256SUMS.txt`, and `gh attestation verify (Get-Command vsat).Definition --repo NextSecurity/VSAT` works on it. The other two files, `VSAT.psm1` (two lines) and `VSAT.psd1`, are generated at release time and are not attested. They sit next to it in `(Get-Module -ListAvailable VSAT).ModuleBase`, so read them.
+
+Help: `Get-Help (Get-Command vsat).Definition -Full`.
+
+From cmd, cron or CI: `pwsh -c 'vsat -Cli ...; exit $LASTEXITCODE'`, or the exit code collapses to 1.
 
 ### More ways to start
 

@@ -261,6 +261,8 @@ VSAT records exclusions and reports their effect on completeness. Excepted findi
 | `3` | Fatal startup or collection failure |
 | `4` | Canceled |
 
+Installed from the PowerShell Gallery, run `vsat` inside PowerShell and read `$LASTEXITCODE`. From another shell use `pwsh -c 'vsat ...; exit $LASTEXITCODE'`: without the `exit`, `pwsh -c` returns 1 for every failure. If the execution policy stops the module from loading, `vsat` never runs, `$LASTEXITCODE` stays empty and that command exits 0, so check its error output too.
+
 An incomplete or fatal status takes precedence over a clean finding count. A "complete" run means every applicable planned check reached a known result. It is not a certification.
 
 An invalid `-Scenario` or `-Plan` file exits `3` before any output; scenario results and plan closure never change the exit code. With `-ImportEvidence`, an invalid `import.json` exits `3` before any output, and a rejected data file makes the run exit `2` (see [Importing inventory](#importing-inventory)). `-VerifyEvidence` has its own codes and never exits `1` (see [Signing and verifying evidence](#signing-and-verifying-evidence)).

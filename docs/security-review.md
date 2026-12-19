@@ -24,7 +24,7 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 
 ## How the file is laid out
 
-- **Header:** parameters and help (`Get-Help .\vsat.ps1 -Full`).
+- **Header:** parameters and help (`Get-Help .\vsat.ps1 -Full`, or, when installed from the Gallery, `Get-Help (Get-Command vsat).Definition -Full`).
 - **Code:** one section per source file, each marked `# ---- src/<name>.ps1 ----`, in the same order as the `src/` folder on GitHub.
 - **Embedded resources:** the region `#region Embedded resources` holds the rules (`rules/*.json`), data files (`data/*.json`) and the report and UI (`assets/`) as plain-text here-strings. They are data. The code never executes them.
 
