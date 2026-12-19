@@ -1,6 +1,6 @@
 ﻿<#PSScriptInfo
 
-.VERSION 3.0.0
+.VERSION 3.0.1
 
 .GUID 228b4d14-2c3e-4ace-b07f-9151849e54c6
 
@@ -202,8 +202,8 @@ $ErrorActionPreference = 'Stop'
 # Build: pwsh ./build/Build-Vsat.ps1
 # ---------------------------------------------------------------------------
 
-$script:VsatVersion = '3.0.0'
-$script:VsatBuildCommit = 'src-d786e529cd153971'
+$script:VsatVersion = '3.0.1'
+$script:VsatBuildCommit = 'src-25e9c0103b18ad0a'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -11037,7 +11037,17 @@ function Invoke-VsatSshKeygen {
     $psi.RedirectStandardInput = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
-    $p = [System.Diagnostics.Process]::Start($psi)
+    # .NET Framework (5.1) writes Console.InputEncoding's preamble into the redirected stdin as the
+    # process starts; on a UTF-8 console that is EF BB BF before the message. 5.1 has no
+    # StandardInputEncoding, so start with a UTF-8 encoding without one and put the old one back.
+    $savedEncoding = $null
+    if ($PSVersionTable.PSEdition -eq 'Desktop' -and [Console]::InputEncoding.GetPreamble().Length) {
+        $savedEncoding = [Console]::InputEncoding
+        [Console]::InputEncoding = New-Object System.Text.UTF8Encoding $false
+        if ([Console]::InputEncoding.GetPreamble().Length) { [Console]::InputEncoding = $savedEncoding; throw 'ssh-keygen cannot be given the exact message: the console input encoding adds a byte order mark.' }
+    }
+    try { $p = [System.Diagnostics.Process]::Start($psi) }
+    finally { if ($savedEncoding) { [Console]::InputEncoding = $savedEncoding } }
     try {
         $out = $p.StandardOutput.ReadToEndAsync()
         $err = $p.StandardError.ReadToEndAsync()
@@ -11116,22 +11126,33 @@ function Test-VsatSshSignature {
     # One SSHSIG check over -Message. With -TrustedSigners: principals from find-principals, then
     # -Y verify; -VerifyTime (yyyyMMddHHmmssZ) applies the keys' valid-after/valid-before at that time.
     # Without it: check-novalidate, self-asserted. Returns @{ state; fingerprint; principal; reason }.
+    # VSAT 3.0.0 on a UTF-8 Windows PowerShell 5.1 console signed EF BB BF + message (see
+    # Invoke-VsatSshKeygen). When the message fails, the same message after those 3 bytes is tried;
+    # that still binds every byte of the message, and the result carries legacyBom.
     param([Parameter(Mandatory)][byte[]]$Message, [Parameter(Mandatory)][string]$SigPath, [Parameter(Mandatory)][string]$Namespace, [string]$TrustedSigners, [string]$VerifyTime)
     $time = @(if ($VerifyTime) { "-Overify-time=$VerifyTime" })
+    $bomMessage = [byte[]](@(0xEF, 0xBB, 0xBF) + $Message)
+    $check = {
+        param([string[]]$CheckArgs)
+        $r = Invoke-VsatSshKeygen -Arguments $CheckArgs -InputBytes $Message
+        if ($r.exit -eq 0) { return @{ result = $r; legacyBom = $false } }
+        $b = Invoke-VsatSshKeygen -Arguments $CheckArgs -InputBytes $bomMessage
+        return @{ result = $b; legacyBom = ($b.exit -eq 0) }
+    }
     if ($TrustedSigners) {
         $TrustedSigners = (Resolve-Path -LiteralPath $TrustedSigners).ProviderPath
         $f = Invoke-VsatSshKeygen -Arguments (@('-Y', 'find-principals', '-f', $TrustedSigners, '-s', $SigPath) + $time)
         $principals = @(([string]$f.stdout) -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
         if ($f.exit -ne 0 -or -not $principals.Count) { return @{ state = 'invalid'; code = 'untrusted-key'; reason = 'the signing key is not in -TrustedSigners, or not valid at the package time (valid-after/valid-before)' } }
         foreach ($pr in $principals) {
-            $v = Invoke-VsatSshKeygen -Arguments (@('-Y', 'verify', '-f', $TrustedSigners, '-I', $pr, '-n', $Namespace, '-s', $SigPath) + $time) -InputBytes $Message
-            if ($v.exit -eq 0) { return @{ state = 'trusted'; principal = $pr; fingerprint = (Get-VsatSignedFingerprint $v) } }
+            $v = & $check (@('-Y', 'verify', '-f', $TrustedSigners, '-I', $pr, '-n', $Namespace, '-s', $SigPath) + $time)
+            if ($v.result.exit -eq 0) { return @{ state = 'trusted'; principal = $pr; fingerprint = (Get-VsatSignedFingerprint $v.result); legacyBom = $v.legacyBom } }
         }
         return @{ state = 'invalid'; code = 'bad-signature'; reason = 'the signature does not match the signed statement' }
     }
-    $c = Invoke-VsatSshKeygen -Arguments @('-Y', 'check-novalidate', '-n', $Namespace, '-s', $SigPath) -InputBytes $Message
-    if ($c.exit -ne 0) { return @{ state = 'invalid'; code = 'bad-signature'; reason = 'the signature does not match the signed statement' } }
-    return @{ state = 'self-asserted'; fingerprint = (Get-VsatSignedFingerprint $c) }
+    $c = & $check @('-Y', 'check-novalidate', '-n', $Namespace, '-s', $SigPath)
+    if ($c.result.exit -ne 0) { return @{ state = 'invalid'; code = 'bad-signature'; reason = 'the signature does not match the signed statement' } }
+    return @{ state = 'self-asserted'; fingerprint = (Get-VsatSignedFingerprint $c.result); legacyBom = $c.legacyBom }
 }
 
 function Test-VsatAttestationSignature {
@@ -11153,7 +11174,7 @@ function Test-VsatEvidencePackage {
     $full = (Resolve-Path -LiteralPath $Path).ProviderPath
     $problems = [System.Collections.Generic.List[object]]::new()
     $fail = { param($code, $detail) $problems.Add([ordered]@{ code = $code; detail = $detail }) }
-    $sig = [ordered]@{ state = 'absent'; fingerprint = $null; keyType = $null; principal = $null; signedUtc = $null; timeSource = $null; statementSha256 = $null; verifyTimeUtc = $null; trustedSigners = [bool]$TrustedSigners; reason = $null }
+    $sig = [ordered]@{ state = 'absent'; fingerprint = $null; keyType = $null; principal = $null; signedUtc = $null; timeSource = $null; statementSha256 = $null; verifyTimeUtc = $null; trustedSigners = [bool]$TrustedSigners; legacyBom = $false; reason = $null }
     $em = $null; $label = $null; $integrity = 'ok'; $checked = 0; $recomputed = $null
     $entries = $null; $pkg = $null
     try { $pkg = Read-VsatPackage -Path $full; $entries = Read-VsatPackageEntries -Path $full }
@@ -11229,7 +11250,7 @@ function Test-VsatEvidencePackage {
                     $r = Test-VsatSshSignature -Message $stBytes -SigPath $sigPath -Namespace 'vsat-evidence' -TrustedSigners $TrustedSigners -VerifyTime $(if ($sig.verifyTimeUtc) { ($sig.verifyTimeUtc -replace '[-:T]', '') })
                     if ($r.state -eq 'invalid') { & $fail $r.code $r.reason }
                     elseif ($r.fingerprint -ne [string]$st.signerFingerprint) { & $fail 'fingerprint-mismatch' 'the statement names a different key than the one that signed it' }
-                    else { $sig.fingerprint = $r.fingerprint; $sig.principal = $r.principal; if (-not $problems.Count) { $sig.state = $r.state } }
+                    else { $sig.fingerprint = $r.fingerprint; $sig.principal = $r.principal; $sig.legacyBom = [bool]$r.legacyBom; if (-not $problems.Count) { $sig.state = $r.state } }
                 }
                 catch { & $fail 'signer-unavailable' $_.Exception.Message }
             }
@@ -11264,7 +11285,7 @@ function Write-VsatVerifyLines {
     $detail = switch ($s.state) {
         'absent' { if ($Verify.integrity.state -eq 'legacy') { 'legacy package, no evidence manifest' } else { "no $($Verify.package).sig beside the package" } }
         'invalid' { Protect-VsatText $s.reason }
-        default { '{0}, signed {1}, signer-asserted time' -f $s.fingerprint, (Protect-VsatText $s.signedUtc) }
+        default { '{0}, signed {1}, signer-asserted time{2}' -f $s.fingerprint, (Protect-VsatText $s.signedUtc), $(if ($s.legacyBom) { '; signed by VSAT 3.0.0 on Windows PowerShell 5.1, over a byte order mark and the statement' }) }
     }
     $color = switch ($s.state) { 'trusted' { 'Green' } 'invalid' { 'Red' } default { 'Yellow' } }
     Write-Host (" Signature: {0} ({1})" -f $s.state, $detail) -ForegroundColor $color

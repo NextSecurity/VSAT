@@ -6,6 +6,20 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-19
+
+Evidence signatures now verify across PowerShell editions.
+
+### Fixed
+
+- `-SignEvidence` and `-VerifyEvidence` on Windows PowerShell 5.1 with a UTF-8 console (code page 65001, as on GitHub's Windows runners) put the bytes `EF BB BF` in front of the statement they gave ssh-keygen. .NET Framework writes the console input encoding's byte order mark into a redirected stdin when the process starts. As a result, a package signed on 5.1 failed with `bad-signature` (exit 3) on PowerShell 7 and with plain `ssh-keygen -Y verify`, and 5.1 rejected packages signed anywhere else. VSAT now starts ssh-keygen with a UTF-8 encoding that has no byte order mark, so the exact statement file is signed and verified on every edition. The same fix applies to signed manual attestations in `-ImportEvidence`.
+- A signature made by VSAT 3.0.0 on such a console (over `EF BB BF` + statement) still verifies, with the same exit code, and is marked `signature.legacyBom: true` in `verify.json` and on the `Signature:` line. The signature still covers every byte of the statement. See [docs/usage.md](https://github.com/NextSecurity/VSAT/blob/master/docs/usage.md#signing-and-verifying-evidence).
+
+### Changed
+
+- [docs/limitations.md](https://github.com/NextSecurity/VSAT/blob/master/docs/limitations.md) records that an offline ATT&CK Navigator v5.3.2 opened both v3.0.0 layers.
+- CI signs a package with Windows PowerShell 5.1 and verifies it with PowerShell 7 and with `ssh-keygen -Y verify`, and the reverse.
+
 ## [3.0.0] - 2026-12-19
 
 Adds ATT&CK Enterprise and ICS coverage with numerator and denominator, offline inventory imports with a dependency twin, offline what-if scenarios, a plan-only remediation overlay, a canonical evidence manifest, and evidence signing and verification with your own OpenSSH key. 2.x packages replay with the same findings and exit code. Every ATT&CK and crosswalk mapping ships as proposed; ATT&CK output is a configuration audit with no detection validation. Upgrading: [docs/migration-from-2x.md](https://github.com/NextSecurity/VSAT/blob/master/docs/migration-from-2x.md).
@@ -300,7 +314,8 @@ These 1.x defects are covered by regression fixtures:
 - First release: the VMware vSphere security audit script `vsat.ps1`. It had PowerCLI-based `Ensure-*` checks derived from CIS VMware ESXi benchmark controls, console output and `vsat.log`.
 - The static ESXi patch list `vmware/patches.json`.
 
-[Unreleased]: https://github.com/NextSecurity/VSAT/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/NextSecurity/VSAT/compare/v3.0.1...HEAD
+[3.0.1]: https://github.com/NextSecurity/VSAT/releases/tag/v3.0.1
 [3.0.0]: https://github.com/NextSecurity/VSAT/releases/tag/v3.0.0
 [2.8.0]: https://github.com/NextSecurity/VSAT/releases/tag/v2.8.0
 [2.7.0]: https://github.com/NextSecurity/VSAT/releases/tag/v2.7.0
