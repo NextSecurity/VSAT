@@ -203,7 +203,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:VsatVersion = '3.0.0'
-$script:VsatBuildCommit = 'src-82a538c6a76eb665'
+$script:VsatBuildCommit = 'src-d786e529cd153971'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -9407,7 +9407,8 @@ function ConvertTo-VsatLiveEvidence {
 function Get-VsatRedactedCopy {
     # Consistent pseudonyms preserve graph relationships; original evidence is untouched.
     param([Parameter(Mandatory)]$Evidence, [Parameter(Mandatory)]$Results)
-    $map = @{}
+    # Case-sensitive like nameRx: with @{} 'LAB CITY' would be skipped as known yet never matched.
+    $map = [hashtable]::new()
     $counters = @{}
     $add = {
         param([string]$Value, [string]$Kind)
@@ -9443,13 +9444,19 @@ function Get-VsatRedactedCopy {
     foreach ($x in @(@(Get-VsatProp $Evidence 'import.sources' @()) + @(Get-VsatProp $Evidence 'import.reconcile' @()))) { & $addImport $x }
     # Every other string in an imported record is mapped too (free-text columns, site, rack and zone
     # values, dependency ends that match no asset), except: enum-like fields the report reads, asset
-    # IDs (their parts are mapped above), and numbers and addresses (the address patterns rewrite those).
-    $importEnums = @('kind', 'type', 'status', 'health', 'state', 'mode', 'confidence', 'criticality', 'action', 'role', 'validUntil', 'managerType', 'redfishType', 'chassisType', 'powerState', 'feedType', 'supply', 'phase', 'manufacturer', 'model', 'platform', 'firmwareVersion', 'biosVersion')
+    # IDs (their parts are mapped above), the keyword 'any', and addresses (the address patterns
+    # rewrite those). A ';' list (firewall-rule from/to) is mapped part by part, so a zone named
+    # there gets the same token as the zone itself.
+    # shortcut: IPAddress.TryParse also accepts plain numbers (12345), so number-only values stay as they are.
+    $importEnums = @('kind', 'type', 'status', 'health', 'state', 'mode', 'confidence', 'criticality', 'action', 'port', 'role', 'validUntil', 'managerType', 'redfishType', 'chassisType', 'powerState', 'feedType', 'supply', 'phase', 'manufacturer', 'model', 'platform', 'firmwareVersion', 'biosVersion')
     $assetIds = @{}; foreach ($a in $Evidence.assets) { $assetIds[[string]$a.id] = $true }
     $addText = {
         param($v, [string]$k)
         if ($k -in $importEnums) { return }
-        if ($v -is [string]) { $ip = $null; if (-not $assetIds.ContainsKey($v) -and -not [System.Net.IPAddress]::TryParse($v.Split('/')[0], [ref]$ip)) { & $add $v 'text' }; return }
+        if ($v -is [string]) {
+            foreach ($p in $v.Split(';')) { $p = $p.Trim(); $ip = $null; if ($p -ne 'any' -and -not $assetIds.ContainsKey($p) -and -not [System.Net.IPAddress]::TryParse($p.Split('/')[0], [ref]$ip)) { & $add $p 'text' } }
+            return
+        }
         if ($v -is [System.Collections.IDictionary]) { foreach ($x in $v.Keys) { & $addText $v[$x] ([string]$x) }; return }
         if ($v -is [System.Collections.IEnumerable]) { foreach ($x in $v) { & $addText $x $k } }
     }

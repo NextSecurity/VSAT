@@ -198,6 +198,13 @@ Describe 'Facility import (vsat-import/1)' {
         # A dependency end that matches no asset (a host name) becomes an unknown twin node.
         $d = Copy-ImportFixture 'valid'
         [IO.File]::WriteAllText((Join-Path $d 'deps.json'), (Get-Content -Raw (Join-Path $d 'deps.json')).TrimEnd().TrimEnd(']') + ', { "id": "d4", "from": "import:netinv:sw-b", "to": "db-canary-host-4410" } ]')
+        # A zone, a firewall rule naming it in a ';' list, and an 'any' redundancy group: tokens must line up.
+        [IO.File]::WriteAllText((Join-Path $d 'zones.csv'), "id,name,zone`nz1,zone-host-canary,dmz-canary`nz2,zone-two-canary,LAB CITY`n")
+        [IO.File]::WriteAllText((Join-Path $d 'fw.csv'), "id,name,action,from,to,port`nr1,allow-canary,allow,dmz-canary;web-canary,any,any`n")
+        [IO.File]::WriteAllText((Join-Path $d 'rg.csv'), "id,name,mode,members`ng1,pdu-pair-canary,any,import:power:pdu-a1;import:power:pdu-b1`n")
+        $m = Get-Content -Raw (Join-Path $d 'import.json')
+        $m = $m.Replace('"sources": [', '"sources": [ { "id": "zones", "kind": "passive-asset", "file": "zones.csv", "format": "csv", "collectedUtc": "2026-12-03T10:00:00Z" }, { "id": "fw", "kind": "firewall-rule", "file": "fw.csv", "format": "csv", "collectedUtc": "2026-12-03T10:00:00Z" }, { "id": "rg", "kind": "redundancy-group", "file": "rg.csv", "format": "csv", "collectedUtc": "2026-12-03T10:00:00Z" },')
+        [IO.File]::WriteAllText((Join-Path $d 'import.json'), $m)
         # A small evidence set: redacting the whole demo lab takes minutes and adds nothing here.
         $ev = New-VsatEvidence -Mode fixture
         Import-VsatFacilityEvidence -Evidence $ev -Path $d
@@ -208,9 +215,11 @@ Describe 'Facility import (vsat-import/1)' {
         try { foreach ($e in $zip.Entries) { $r = [IO.StreamReader]::new($e.Open()); try { $red += $r.ReadToEnd() } finally { $r.Dispose() } } } finally { $zip.Dispose() }
         # Free text in extra columns, site and rack values and unmatched dependency ends are imported values too.
         # 'Lab City' covers both city cells; 'Annex' alone is not checked: it is in the EU 2024/2690 framework name.
-        foreach ($s in 'owner-canary-4417', 'approver-canary-5512', 'record-owner-canary-7710', 'site-owner-canary-3301', 'SN-CANARY-90817', 'SN-CANARY-55120', 'facilities.canary@example.com', 'netops.canary@example.com', 'sw-a', 'pdu-a1', 'Lab City', 'rack-1', 'db-canary-host-4410') {
+        foreach ($s in 'owner-canary-4417', 'approver-canary-5512', 'record-owner-canary-7710', 'site-owner-canary-3301', 'SN-CANARY-90817', 'SN-CANARY-55120', 'facilities.canary@example.com', 'netops.canary@example.com', 'sw-a', 'pdu-a1', 'Lab City', 'rack-1', 'db-canary-host-4410', 'dmz-canary', 'web-canary') {
             $red | Should -Not -Match ([regex]::Escape($s)) -Because $s
         }
+        # Case-sensitive: rule text says 'north-south'.
+        $red | Should -Not -MatchExactly 'North'
         # The original package keeps them.
         $orig = Get-Content -Raw (Join-Path $out 'evidence.json')
         foreach ($s in 'SN-CANARY-90817', 'Lab City', 'db-canary-host-4410') { $orig | Should -Match ([regex]::Escape($s)) -Because $s }
@@ -220,6 +229,13 @@ Describe 'Facility import (vsat-import/1)' {
         foreach ($e in @($twin.edges)) { $e.source | Should -BeIn $ids; $e.target | Should -BeIn $ids }
         @($twin.edges | ForEach-Object { $_.kind } | Sort-Object) | Should -Be @($res.analysis.twin.edges | ForEach-Object { $_.kind } | Sort-Object)
         @($twin.nodes | Where-Object { $_.kind -eq 'unknown' }).Count | Should -Be 1
+        @($twin.redundancyGroups)[0].mode | Should -Be 'any'
+        $rev = Get-Content -Raw (Join-Path $out 'redacted/evidence.json') | ConvertFrom-Json
+        $rule = @($rev.assets | Where-Object { $_.type -eq 'firewall-rule' })[0].facts.import.value
+        $rule.to, $rule.port | Should -Be @('any', 'any')
+        $zone = @($twin.nodes | Where-Object { $_.id -like 'import:zones:*' })[0].zone
+        $zone | Should -Match '^text-\d{4}$'
+        ($rule.from -split ';')[0] | Should -Be $zone
     }
 
     It 'a rejected file makes the run exit 2' {
