@@ -396,7 +396,8 @@ Describe 'Signed bytes are the statement file bytes on every PowerShell edition'
         $byPath.exit | Should -Be 0
         $byStdin = Invoke-VsatSshKeygen -Arguments @('-Y', 'sign', '-f', $script:KeyA, '-n', 'vsat-evidence') -InputBytes $bytes
         $byStdin.exit | Should -Be 0
-        ([string]$byStdin.stdout).Trim() | Should -BeExactly ([IO.File]::ReadAllText("$file.sig").Trim())
+        # Win32-OpenSSH writes CRLF to stdout and LF to the .sig file; the armored signature is the same.
+        (([string]$byStdin.stdout) -replace "`r", '').Trim() | Should -BeExactly (([IO.File]::ReadAllText("$file.sig")) -replace "`r", '').Trim()
         if ($script:SavedInputEncoding) { [Console]::InputEncoding.GetPreamble().Length | Should -Be 3 -Because 'the console input encoding is restored' }
     }
     It 'passes the documented ssh-keygen -Y verify command on a VSAT-signed package' {
