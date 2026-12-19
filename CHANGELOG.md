@@ -14,6 +14,7 @@ Evidence signatures now verify across PowerShell editions.
 
 - `-SignEvidence` and `-VerifyEvidence` on Windows PowerShell 5.1 with a UTF-8 console (code page 65001, as on GitHub's Windows runners) put the bytes `EF BB BF` in front of the statement they gave ssh-keygen. .NET Framework writes the console input encoding's byte order mark into a redirected stdin when the process starts. As a result, a package signed on 5.1 failed with `bad-signature` (exit 3) on PowerShell 7 and with plain `ssh-keygen -Y verify`, and 5.1 rejected packages signed anywhere else. VSAT now starts ssh-keygen with a UTF-8 encoding that has no byte order mark, so the exact statement file is signed and verified on every edition. The same fix applies to signed manual attestations in `-ImportEvidence`.
 - A signature made by VSAT 3.0.0 on such a console (over `EF BB BF` + statement) still verifies, with the same exit code, and is marked `signature.legacyBom: true` in `verify.json` and on the `Signature:` line. The signature still covers every byte of the statement. See [docs/usage.md](https://github.com/NextSecurity/VSAT/blob/master/docs/usage.md#signing-and-verifying-evidence).
+- The release workflow publishes VSAT to the PowerShell Gallery as a module named VSAT, which carries the release's `vsat.ps1` unchanged. It used to publish `vsat.ps1` as a Gallery script, which the Gallery rejects as too large.
 
 ### Changed
 
