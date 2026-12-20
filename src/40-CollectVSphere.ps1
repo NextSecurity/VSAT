@@ -238,7 +238,7 @@ function Invoke-VsatVSphereCollection {
                 else { Set-VsatFact -Asset $a -Name 'iommu' -Status unsupported -Value $null -ErrorMessage 'ESXi does not report IOMMU state; it is inferred only from active passthrough devices' }
                 $esx = $null
                 try { $esx = Get-EsxCli -Server $srv -VMHost (Get-VMHost -Server $srv -Id $h.MoRef -ErrorAction Stop) -V2 -ErrorAction Stop }
-                catch { foreach ($f in 'acceptance', 'coredump', 'syslog', 'kernel', 'modules', 'iscsiAdapters') { Set-VsatFact -Asset $a -Name $f -Status (Get-VsatErrorClass $_) -Value $null -ErrorMessage $_.Exception.Message } }
+                catch { foreach ($f in 'acceptance', 'coredump', 'syslog', 'kernel', 'modules', 'iscsiAdapters') { Set-VsatFact -Asset $a -Name $f -Status (Get-VsatErrorClass $_) -Value $null -ErrorMessage $_.Exception.Message -ErrorRecord $_ } }
                 if ($esx) {
                     Invoke-VsatFact $a 'acceptance' { [string](Invoke-VsatEsxcli $esx 'software.acceptance.get') }
                     Invoke-VsatFact $a 'kernel' { $o = [ordered]@{}; foreach ($k in (Invoke-VsatEsxcli $esx 'system.settings.kernel.list')) { $o[$k.Name] = $k.Configured }; $o }
@@ -265,7 +265,7 @@ function Invoke-VsatVSphereCollection {
             catch {
                 # One faulty host must not abort collection of the other hosts in the vCenter.
                 $cls = Get-VsatErrorClass $_
-                foreach ($f in $script:VsatHostFactNames) { if (-not $a.facts.Contains($f)) { Set-VsatFact -Asset $a -Name $f -Status $cls -Value $null -ErrorMessage "Host collection stopped: $($_.Exception.Message)" } }
+                foreach ($f in $script:VsatHostFactNames) { if (-not $a.facts.Contains($f)) { Set-VsatFact -Asset $a -Name $f -Status $cls -Value $null -ErrorMessage "Host collection stopped: $($_.Exception.Message)" -ErrorRecord $_ } }
                 Write-VsatLog -Level warn -Source 'vsphere.hosts' -Message "Host $($h.Name) partially collected: $($_.Exception.Message)"
                 $broken++
                 continue
@@ -476,7 +476,7 @@ function Add-VsatHostNetwork {
         }
         Set-VsatFact -Asset $Asset -Name 'neighbors' -Value @($hints | Where-Object { $null -ne $_ } | ForEach-Object { [ordered]@{ device = $_.Device; cdp = [bool]$_.ConnectedSwitchPort; lldp = [bool]$_.LldpInfo } })
     }
-    catch { Set-VsatFact -Asset $Asset -Name 'neighbors' -Status (Get-VsatErrorClass $_) -Value $null -ErrorMessage $_.Exception.Message }
+    catch { Set-VsatFact -Asset $Asset -Name 'neighbors' -Status (Get-VsatErrorClass $_) -Value $null -ErrorMessage $_.Exception.Message -ErrorRecord $_ }
 
     foreach ($vs in $net.Vswitch) {
         $sid = "${hid}/vss/" + $vs.Name

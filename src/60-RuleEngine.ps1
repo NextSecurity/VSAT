@@ -270,6 +270,8 @@ function Invoke-VsatRuleOnAssetCore {
         }
     }
     catch {
+        # First error per rule only: a broken evaluator fails on every asset.
+        if ($script:VsatRuleErrorIds.Add([string]$Rule.id)) { Write-VsatLog -Level warn -Source 'rules' -Message "Check $($Rule.id) on $($Asset.id) hit an internal error" -ErrorRecord $_ -Phase evaluate }
         return (New-VsatFinding -Rule $Rule -Asset $Asset -Result 'ERROR' -Observed ("Evaluator error: " + (Protect-VsatText $_.Exception.Message)) -Expected '')
     }
 }

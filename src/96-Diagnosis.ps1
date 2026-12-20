@@ -144,6 +144,13 @@ $script:VsatDiagnosisCatalog = @(
         title = { param($c) 'VSAT cannot write to the output folder' }
         why = { param($c) $c.first }
         steps = { param($c) @((New-VsatRunStep $c 'Run again with a folder you can write to:' @{ OutputPath = [IO.Path]::Combine($HOME, 'vsat-output') })) } }
+    @{ id = 'evaluator'; match = { param($c) $c.p.phase -eq 'evaluate' }
+        title = { param($c) 'some checks could not be evaluated' }
+        why = { param($c) 'VSAT hit an internal error in these checks. They show ERROR in the report. The collected evidence and the other results are fine.' }
+        steps = { param($c)
+            $s = @('Send collection.log and troubleshooting.txt to your VSAT support contact. The errors are under the codes listed below.')
+            if (-not $c.replay) { $s += 'You can keep the package: the same evidence can be evaluated again with a fixed VSAT version using -Replay.' }
+            $s } }
     @{ id = 'stale-session'; match = { param($c) $c.text -match 'Cannot find an overload for' }
         title = { param($c) if ($c.t.target) { "VSAT stopped while checking $($c.t.target)" } else { 'VSAT stopped' } }
         why = { param($c) 'code from another VSAT version is still loaded in this PowerShell window, and the two versions do not fit together.' }
@@ -248,9 +255,28 @@ $script:VsatDiagnosisCatalog = @(
                 'After several failed tries the account may be locked for a while. If so, wait or ask an administrator to unlock it before you try again.',
                 (New-VsatRunStep $c 'Run the command again. VSAT asks for the user name and password:')) } }
     @{ id = 'role'; match = { param($c) $c.p.status -eq 'denied' -or $c.text -match 'HTTP 403|NoPermission|not authori[sz]ed' }
-        title = { param($c) "$($c.who): the account is missing read rights" }
-        why = { param($c) 'the account was refused access to some of the data VSAT reads.' }
+        title = { param($c) if ($c.reads) { "$($c.who): $($c.p.message)" } else { "$($c.who): the account is missing read rights" } }
+        why = { param($c)
+            if (-not $c.reads) { return 'the account was refused access to some of the data VSAT reads.' }
+            "the account was not allowed to read $(Join-VsatWords @($c.f.names)). The checks that need $(if (@($c.f.names).Count -eq 1) { 'it' } else { 'them' }) show UNKNOWN in the report. The other results are complete." }
         steps = { param($c)
+            # Read problems (Add-VsatReadProblems): look up first. The documented role may already be in place,
+            # and some reads need rights beyond it that the customer may choose not to give.
+            if ($c.reads) {
+                $section = @{ nsx = 'NSX'; vcenter = 'vCenter'; esxi = 'ESXi (standalone hosts)'; hyperv = 'Hyper-V'; kvm = 'KVM/libvirt' }[$c.t.type]
+                $base = @{ nsx = 'the Auditor role'; vcenter = 'the Read-only role'; esxi = 'the Read-only role' }[$c.t.type]
+                $look = "Open docs/privileges.md in the VSAT folder, section $section, and look up the names above. It says which right each read needs."
+                if ($base) { $look += " Some need more than $base, and leaving those out is allowed: the checks then stay UNKNOWN." }
+                if ($c.replay) { return @($look, 'Ask the customer to give the account those rights and collect again, if they want these checks assessed.') }
+                $ask = switch ($c.t.type) {
+                    'nsx' { 'If the account does not have the Auditor role yet, ask the NSX administrator to add it.' }
+                    'vcenter' { 'If the account does not have the Read-only role on the vCenter root object yet, ask the vCenter administrator to add it, with Propagate to children selected.' }
+                    'esxi' { 'If the account does not have the Read-only role on the host yet, ask the host administrator to add it.' }
+                    default { 'If you want these checks assessed, ask the host administrator to give the account the rights named there.' }
+                }
+                $then = if ($c.ui) { ' Then press Run again on the browser page.' } else { " Then run:`n$(Get-VsatRerunCommand -A $c.A)" }
+                return @($look, "$ask$then")
+            }
             $first = switch ($c.t.type) {
                 'nsx' { 'Ask the NSX administrator to give this account the Auditor role.' }
                 'vcenter' { 'Ask the vCenter administrator to give this account the Read-only role on the vCenter root object, with Propagate to children selected.' }
@@ -302,7 +328,8 @@ function Get-VsatDiagnosis {
         $c = @{ p = $p; t = $t; A = $A; f = $f; text = $text; first = $first; pe = $pe; ui = [bool]$script:VsatUiMode
             retry = ($p.phase -in 'connect', 'collector'); doctor = "$(Get-VsatRerunCommand -A $docA) -Doctor"
             chain = $(if ($pe) { $pe -match 'ChainErrors' } else { $text -match $script:VsatChainPattern })
-            who = $(if ($label -and $bare) { "$label $bare" } else { $bare }) }
+            who = $(if ($label -and $bare) { "$label $bare" } else { $bare })
+            reads = ($f -is [System.Collections.IDictionary] -and $f.Contains('count')); replay = [bool]($A.Replay -or $A.VerifyEvidence) }
         $entry = $null
         if ($p.id) { $entry = @($script:VsatDiagnosisCatalog | Where-Object { $_.id -eq $p.id })[0] }
         if (-not $entry) {
@@ -325,9 +352,47 @@ function Get-VsatDiagnosis {
         if ($g.targets.Count -gt 1) { $c.who = "$($c.t.label) $($g.targets -join ', ')".Trim() }
         $title = [string](& $g.entry.title $c)
         if ($title -match '^: ') { $title = $title.Substring(2) }
-        if ($title) { $title = $title.Substring(0, 1).ToUpperInvariant() + $title.Substring(1) }
+        if ($title -and $title -cnotmatch '^vCenter\b') { $title = $title.Substring(0, 1).ToUpperInvariant() + $title.Substring(1) }
         # An object, not a dictionary: a single block must still index as [0] and count as 1.
         [pscustomobject][ordered]@{ id = $g.entry.id; title = $title; why = $g.why; steps = $g.steps; markers = $g.markers.ToArray(); targets = $g.targets.ToArray() }
+    }
+}
+
+function Add-VsatReadProblems {
+    # One problem per endpoint for denied reads (catalog 'role') and one for failed reads (matched by
+    # the first error text), counted from evidence so replays and capped log lines still add up.
+    param([Parameter(Mandatory)]$Evidence)
+    $byEp = @{}
+    foreach ($a in @($Evidence.assets)) {
+        if (-not $a -or -not $a.facts) { continue }
+        # Facts are dictionaries in live runs, objects when read from JSON. No pipeline: this runs for every fact.
+        $isDict = $a.facts -is [System.Collections.IDictionary]
+        foreach ($n in $(if ($isDict) { @($a.facts.Keys) } else { @($a.facts.PSObject.Properties.Name) })) {
+            $v = if ($isDict) { $a.facts[$n] } else { $a.facts.$n }
+            $st = [string](Get-VsatProp $v 'status')
+            if ($st -notin 'denied', 'error') { continue }
+            $k = [string]$a.endpoint
+            if (-not $byEp.ContainsKey($k)) { $byEp[$k] = @{ denied = @{ count = 0; names = [System.Collections.Generic.List[string]]::new() }; error = @{ count = 0; names = [System.Collections.Generic.List[string]]::new() }; firstError = $null } }
+            $g = $byEp[$k][$st]
+            $g['count']++
+            if ($g.names.Count -lt 5 -and -not $g.names.Contains([string]$n)) { $g.names.Add([string]$n) }
+            if ($st -eq 'error' -and -not $byEp[$k].firstError) { $byEp[$k].firstError = (([string](Get-VsatProp $v 'error' '')) -split '\r?\n')[0] }
+        }
+    }
+    foreach ($ep in @($Evidence.scope.endpoints)) {
+        if (-not $ep -or -not $byEp.ContainsKey([string]$ep.id)) { continue }
+        $r = $byEp[[string]$ep.id]
+        $nd = $r.denied['count']; $ne = $r.error['count']
+        if ($nd) {
+            $m = if ($nd -eq 1) { '1 read was refused' } else { "$nd reads were refused" }
+            Add-VsatProblem -Phase collector -Id role -Status denied -Message $m -Target $ep.address -TargetType $ep.type -Facts @{ count = $nd; names = $r.denied.names.ToArray() }
+        }
+        if ($ne) {
+            $m = if ($ne -eq 1) { '1 read failed' } else { "$ne reads failed" }
+            if ($r.firstError) { $m += ". The first error: $($r.firstError)" }
+            Add-VsatProblem -Phase collector -Status error -Message $m -Target $ep.address -TargetType $ep.type -Facts @{ count = $ne; names = $r.error.names.ToArray() }
+        }
+        Write-VsatLog -Source 'read' -Message "Reads on $($ep.type) $($ep.address): $nd refused, $ne failed"
     }
 }
 
