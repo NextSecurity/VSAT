@@ -472,6 +472,7 @@ gh attestation verify vsat.ps1 --repo NextSecurity/VSAT</code></pre>
         <li><span>Run <code>build/New-OfflinePackage.ps1</code>. It fetches pinned PowerShell and PowerCLI from vendor sources and checks their hashes.</span></li>
         <li><span>Record the ZIP hash and move it across on approved media.</span></li>
         <li><span>On the isolated runner, verify the hash, extract, and run <code>.\VSAT.cmd</code>.</span></li>
+        <li><span>If a run fails, read the end of the output. VSAT says what failed, how to fix it and the exact command to run next, and saves the same steps to <code>troubleshooting.txt</code>, even when it stops early on a bad scope file or a failed <code>-Doctor</code> check. In the browser they appear in the FAILED banner. <code>collection.log</code> keeps the full detail of the failing call under a code such as <code>VSAT-ERR-0001</code>, and none of it needs a connection.</span></li>
       </ol>
     </div>
 
