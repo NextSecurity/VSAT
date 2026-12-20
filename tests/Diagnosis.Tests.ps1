@@ -1,5 +1,4 @@
 BeforeAll { . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
-    if (-not (Get-Command ConvertTo-VsatSanList -ErrorAction SilentlyContinue)) { function script:ConvertTo-VsatSanList { param($Raw) @{ text = $Raw; dns = @(); parsed = $false } } }
     $script:Pre = if ($IsWindows -or $PSVersionTable.PSEdition -eq 'Desktop') { '.\vsat.ps1' } else { './vsat.ps1' }
     function New-P { param($text, $target = 'nsx01.test', $type = 'nsx', $phase = 'connect', $facts = @{}, $id, $status)
         [ordered]@{ marker = 'VSAT-ERR-0001'; phase = $phase; target = $target; targetType = $type; operation = 'op'; message = $text; text = $text; status = $status; facts = $facts; id = $id } } }

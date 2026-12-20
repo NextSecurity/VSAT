@@ -1,6 +1,5 @@
 BeforeAll {
     . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
-    if (-not $script:VsatSafeParams) { $script:VsatSafeParams = @('Server', 'NsxServer', 'Cli', 'KvmServer', 'KvmUser') }
 }
 
 Describe 'Failure detail in the log' {
@@ -124,7 +123,7 @@ Describe 'Environment header' {
         $script:VsatLog.Clear()
         Write-VsatEnvironmentHeader -A @{ Server = @('vc01.test'); Credential = $cred; NsxCredential = $cred; Cli = $true; Port = 0; Profile = 'standard'; KvmUser = 'jdoe' }
         $t = Format-VsatLogEntry $script:VsatLog[-1]
-        $t | Should -Match 'parameters: -Server vc01\.test -Cli'
+        $t | Should -Match 'parameters: -Server vc01\.test -Profile standard -Cli'
         $t | Should -Match 'credentials supplied: vCenter, NSX'
         $t | Should -Not -Match 'svc-audit|Pw!12345|jdoe'
         $t | Should -Match 'powershell: \S+'
