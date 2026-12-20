@@ -234,7 +234,8 @@ Every run writes these files to the output folder:
 | `scenarios.json` | The `-Scenario` results, all labeled simulated |
 | `plan.json` / `plan.csv` | The remediation plan: ranked items with simulated before and after, never applied. With `-Plan`, the closure of an earlier plan. |
 | `verify.json` | The `-VerifyEvidence` result |
-| `collection.log` | Collection log with secrets redacted |
+| `collection.log` | Collection log with secrets redacted; each failure has a detail block under a `VSAT-ERR-` code |
+| `troubleshooting.txt` | Only when something failed or a read was refused: what failed and the steps to fix it. Not in the package. |
 | `manifest.json` | SHA-256 hashes of all outputs |
 | `evidence-manifest.json` | Canonical evidence manifest: separate digests for evidence, facts, results, catalog and rules, and every zipped file's hash |
 | `assessment.vsat.zip` | Evidence package for `-Replay` and `-Baseline` |
@@ -265,6 +266,16 @@ Older and unrecognized versions are still inventoried, and VSAT marks their cove
 - Reports and evidence open without any connection to your infrastructure.
 
 For details, see [docs/offline-package.md](docs/offline-package.md).
+
+## Troubleshooting
+
+When a run fails, VSAT ends with a block titled `WHAT FAILED AND WHAT TO RUN NEXT`, just before the receipt line. Each problem gets one sentence on why and numbered fix steps, with the exact command to run next. On a support call, ask the customer to read you the title and the lines under `Fix:`.
+
+The same text goes to `troubleshooting.txt` next to `collection.log`. `collection.log` holds the full detail under the `VSAT-ERR-` code the block names: the call that failed, the calls just before it, the exception chain and an environment block, with secrets, entered account names and user folder paths replaced. If VSAT stops before it has an output folder, it saves both files in the default output folder or in the temp folder and prints the path. In the browser, the fix steps appear in the failed endpoint's row and under the FAILED banner.
+
+Errors that PowerShell shows before VSAT starts, such as a mistyped parameter or a script blocked by the execution policy, never reach VSAT. They are listed with their fixes in [quickstart Step 8](docs/quickstart.md#step-8-troubleshooting).
+
+Send `collection.log` and `troubleshooting.txt` to your VSAT support contact, never to a public issue: they contain host names. See [SUPPORT.md](SUPPORT.md).
 
 ## Security model
 

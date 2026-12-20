@@ -193,20 +193,76 @@ If your auditor asked for a collect-only run, add `-CollectOnly`. The steps are 
 
 ## Step 8: Troubleshooting
 
+### When a run fails, VSAT prints the fix
+
+From 3.1.0, a run that fails ends with a block titled `WHAT FAILED AND WHAT TO RUN NEXT`, just before the receipt line. Each problem in it has three parts:
+
+- `Why:` one sentence on the cause (`What happened:` when VSAT does not recognize the error).
+- `Fix:` numbered steps. Each command sits on its own line, ready to copy.
+- `Details:` the code to search for in `collection.log`, such as `VSAT-ERR-0001`.
+
+If you are helping someone over the phone, ask them to read you the title and the lines under `Fix:`. This is a real block for an NSX Manager that refused the connection:
+
+```text
+==============================================================================
+ WHAT FAILED AND WHAT TO RUN NEXT (1 problem)
+==============================================================================
+ 1. NSX nsx01.corp.example.com: nothing accepts connections on TCP 443
+    Why: nsx01.corp.example.com answered, but refused the connection on TCP
+         443.
+    Fix:
+      1. Test the port from this machine:
+         Test-NetConnection nsx01.corp.example.com -Port 443
+      2. If the test fails, check that 443 is the right port and that the NSX
+         service on nsx01.corp.example.com is running.
+      3. Then run the same command again:
+         .\vsat.ps1 -NsxServer nsx01.corp.example.com -Cli
+    Details: collection.log, search for VSAT-ERR-0001
+------------------------------------------------------------------------------
+ Still stuck? Send these two files to your VSAT support contact.
+ They contain host names, so never attach them to a public issue:
+   C:\vsat-output\20261221-101500\collection.log
+   C:\vsat-output\20261221-101500\troubleshooting.txt
+==============================================================================
+```
+
+The rerun command repeats the parameters you used, never a password. VSAT asks for credentials again.
+
+When reads were refused, the run still completes and the block says how many, names them, and says that the checks needing them show `UNKNOWN`. Look those names up in [privileges.md](privileges.md) before asking for more rights: some reads need more than the documented role, and leaving them out is allowed.
+
+### Where the files are
+
+- `troubleshooting.txt` holds the same text as the screen. VSAT writes it next to `collection.log` only when something failed or a read was refused. It is not inside `assessment.vsat.zip` and the receipt code does not cover it.
+- `collection.log` holds the full detail under each `VSAT-ERR-` code: the phase, the target, the call that failed (for example `POST /api/session/create`), the last calls to the same host, the exception chain with error codes, and the script lines involved. An environment block at the top gives the VSAT, PowerShell and OS versions, the language mode, whether proxy variables are set, the parameters without credentials, and the pins in use. Passwords, tokens and cookies never reach the log. In the error detail and the environment block, VSAT also replaces the account names you entered, user folder paths (`C:\Users\<name>`, `/home/<name>`), this machine's name and its Windows domain. Target host names stay, because they are what was assessed. `collection.log` goes inside `assessment.vsat.zip`; `troubleshooting.txt` does not, and it keeps full paths in its commands.
+- If VSAT stops before it has an output folder (a bad scope file, a parameter it rejects, a failed `-Doctor` check), it still saves both files: in the output folder it would have used, or, if it cannot write there, in a `vsat-<date-time>` folder in the temp folder. It prints the path.
+- In the browser, a failed endpoint shows its fix steps in its row, and a failed run shows them under the FAILED banner. The same text goes to the console and to `troubleshooting.txt`.
+
+A run with no problems, a canceled run and Ctrl+C print no block and write no `troubleshooting.txt`.
+
+### Errors PowerShell shows before VSAT starts
+
+VSAT cannot catch an error that PowerShell raises before VSAT's own code runs: a mistyped or ambiguous parameter, a value a parameter does not accept, the execution policy, or a downloaded file that Windows blocks. There is no diagnosis block and no `collection.log` for these. They are in the table below.
+
+### Error messages and their fixes
+
+The table lists the messages PowerShell shows before VSAT starts, messages from versions before 3.1.0, which print no diagnosis block, and common messages you may still find in `collection.log`.
+
 | Error text | Cause | Fix |
 |---|---|---|
 | `Exception setting "TreatControlCAsInput": "The handle is invalid."` | VSAT before 2.8.0, started without a console input handle (ISE, remote session, some launchers) | Download 2.8.0 or later (step 3) |
 | `Invalid URI: The hostname could not be parsed.` (from PowerCLI) | VSAT before 2.8.0 with a URL such as `https://vc01/` in `-Server` | Download 2.8.0 or later (step 3). It accepts URLs. |
-| `No such host is known` (Windows wording; macOS says `nodename nor servname provided, or not known`) | The runner cannot resolve the name | `.\vsat.ps1 -Guided -Server 10.0.0.10 -NsxServer 10.0.0.20` (use the IP addresses) |
-| `The remote certificate is invalid according to the validation procedure: RemoteCertificateNameMismatch, RemoteCertificateChainErrors` | The certificate is not trusted by this machine, or does not name the address you used (common with IP addresses) | `.\vsat.ps1 -Guided -Server <address>`, or `.\vsat.ps1 -Doctor -Server <address>` and add the printed `-TrustedThumbprint` value |
+| `No such host is known` (Windows wording; macOS says `nodename nor servname provided, or not known`) | The runner cannot resolve the name | `.\vsat.ps1 -Guided -Server 10.0.0.10 -NsxServer 10.0.0.20` (use the IP addresses) <!-- vsat:dns --> |
+| `The remote certificate is invalid according to the validation procedure: RemoteCertificateNameMismatch, RemoteCertificateChainErrors` | The TLS cert does not name the address you used (common with IP addresses), and this machine may not trust it either | `.\vsat.ps1 -Guided -Server <address>`, or `.\vsat.ps1 -Doctor -Server <address>` and add the printed `-TrustedThumbprint` value <!-- vsat:tls-name --> |
+| `The remote certificate is invalid according to the validation procedure: RemoteCertificateChainErrors` | This machine does not trust the TLS cert: it is self-signed, or signed by a CA this machine does not know | `.\vsat.ps1 -Doctor -Server <address>`, check the printed fingerprint against the one a browser shows, then add the printed `-TrustedThumbprint` value <!-- vsat:tls-untrusted --> |
 | `Collection aborted: <reason>` | Collection stopped early. The summary lists each endpoint with the same reason. | Fix the reason shown, then run again. Details are in `collection.log` in the output folder. |
-| `NSX rejected the login. Check the password and the user name format: ...` | Wrong password, wrong name format, or no NSX role | Sign in as `jdoe@corp.example.com` or a local NSX user, check the password, and ask for the Auditor role |
+| `NSX rejected the login. Check the password and the user name format: ...` | Wrong password, wrong name format, or no NSX role | Sign in as `jdoe@corp.example.com` or a local NSX user, check the password, and ask for the Auditor role <!-- vsat:login --> |
 | `The file ...\vsat.ps1 is not digitally signed. You cannot run this script on the current system.` (Windows wording) | Windows blocks downloaded scripts | `Unblock-File .\vsat.ps1; Set-ExecutionPolicy -Scope Process Bypass` |
 | `vsat : The 'vsat' command was found in the module 'VSAT', but the module could not be loaded. For more information, run 'Import-Module VSAT'.` (Windows PowerShell 5.1 wording; PowerShell 7 also gives the reason, for example `...VSAT.psm1 cannot be loaded because running scripts is disabled on this system.`) | VSAT installed from the PowerShell Gallery, and the execution policy is Restricted (the Windows client default) or AllSigned, which blocks the module's `VSAT.psm1` | `Set-ExecutionPolicy -Scope Process Bypass`, then `vsat` again |
 | `Parameter cannot be processed because the parameter name 'Nsx' is ambiguous.` | `-Nsx` matches several parameters | Type the full name: `-NsxServer nsx01.corp.example.com` |
-| `Invalid -TrustedThumbprint '...'. Expected host=SHA256HEX.` | Missing `=`, or a short or wrong fingerprint | `-TrustedThumbprint "vc01.corp.example.com=<64 hex characters>"`, copied from `-Doctor` |
-| `Cannot find an overload for "Probe" and the argument count: "4".` | An older VSAT ran earlier in the same PowerShell window and its TLS helper is still loaded | Close the window, open a new PowerShell 7 window, run `Set-ExecutionPolicy -Scope Process Bypass` again, then run VSAT |
+| `A parameter cannot be found that matches parameter name 'Sever'.` | A mistyped parameter name | Check the spelling against [Parameters](usage.md#parameters), here `-Server` |
+| `Invalid -TrustedThumbprint '...'. Expected host=SHA256HEX.` | Missing `=`, or a short or wrong fingerprint | `-TrustedThumbprint "vc01.corp.example.com=<64 hex characters>"`, copied from `-Doctor` <!-- vsat:arguments --> |
+| `Cannot find an overload for "Probe" and the argument count: "4".` | An older VSAT ran earlier in the same PowerShell window and its TLS helper is still loaded. Fixed in 3.1.0. | Close the window, open a new PowerShell 7 window, run `Set-ExecutionPolicy -Scope Process Bypass` again, then run VSAT <!-- vsat:stale-session --> |
 | `-Guided needs an interactive console. Run it in a PowerShell window, or use -Cli with -TrustedThumbprint.` | `-Guided` was started from a script, scheduler or redirected input (exit code `3`) | Run it in a PowerShell window, or use the manual command in step 6 |
-| `Cannot check certificate fingerprints on this machine (TLS helper unavailable). Run .\vsat.ps1 -Doctor, or pass -TrustedThumbprint yourself.` | VSAT could not compile its certificate helper, for example because application control blocks `Add-Type` (exit code `3`) | `.\vsat.ps1 -Doctor`, then follow its `TLS helper` line |
+| `Cannot check certificate fingerprints on this machine (TLS helper unavailable). Run .\vsat.ps1 -Doctor, or pass -TrustedThumbprint yourself.` | VSAT could not compile its TLS helper, for example because application control blocks `Add-Type` (exit code `3`) | `.\vsat.ps1 -Doctor`, then follow its `TLS helper` line <!-- vsat:tls-helper --> |
 
-Still stuck? Look in `collection.log` in the output folder, then see [SUPPORT.md](../SUPPORT.md).
+Still stuck? Send `collection.log` and `troubleshooting.txt` from the output folder to your VSAT support contact, never to a public issue. See [SUPPORT.md](../SUPPORT.md).
