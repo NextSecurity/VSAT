@@ -216,7 +216,7 @@ function Write-VsatOutputs {
     param([Parameter(Mandatory)]$Evidence, [Parameter(Mandatory)]$Results, [Parameter(Mandatory)][string]$OutputDir, [switch]$Redact)
     if (-not (Test-Path -LiteralPath $OutputDir)) { [void](New-Item -ItemType Directory -Path $OutputDir -Force) }
     [void](Protect-VsatDirectory -Path $OutputDir)
-    $Evidence.collection.log = @($script:VsatLog)
+    $Evidence.collection.log = @(Get-VsatLogCopy)
     $files = [ordered]@{}
     $files['evidence.json'] = ConvertTo-VsatJson $Evidence
     $files['results.json'] = ConvertTo-VsatJson $Results
@@ -277,7 +277,7 @@ function Write-VsatOutputs {
 }
 
 function Get-VsatLogText {
-    return (($script:VsatLog | ForEach-Object { "{0} [{1}] {2}: {3}" -f $_.t, $_.level, $_.source, $_.message }) -join [Environment]::NewLine)
+    return (($script:VsatLog | ForEach-Object { Format-VsatLogEntry $_ }) -join [Environment]::NewLine)
 }
 
 function Complete-VsatReceipt {
@@ -306,7 +306,7 @@ function Write-VsatCollectOnly {
     if (-not (Test-Path -LiteralPath $OutputDir)) { [void](New-Item -ItemType Directory -Path $OutputDir -Force) }
     [void](Protect-VsatDirectory -Path $OutputDir)
     Write-VsatLog -Source 'collect-only' -Message 'Collect-only run: writing the evidence package without findings or report'
-    $Evidence.collection.log = @($script:VsatLog)
+    $Evidence.collection.log = @(Get-VsatLogCopy)
     $Evidence.run.collectOnly = $true
     Write-VsatFile -Path (Join-Path $OutputDir 'evidence.json') -Content (ConvertTo-VsatJson $Evidence)
     Write-VsatFile -Path (Join-Path $OutputDir 'collection.log') -Content (Get-VsatLogText)
