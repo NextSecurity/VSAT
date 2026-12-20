@@ -6,11 +6,15 @@ $script:VsatProblems = [System.Collections.Generic.List[object]]::new()
 $script:VsatMarkerSeq = 0
 $script:VsatDetailCount = 0
 $script:VsatAccountNames = [System.Collections.Generic.List[string]]::new()
+$script:VsatFactLogCount = 0
+$script:VsatRuleErrorIds = [System.Collections.Generic.HashSet[string]]::new()
 
 function Reset-VsatProblems {
     $script:VsatProblems.Clear()
     $script:VsatMarkerSeq = 0
     $script:VsatDetailCount = 0
+    $script:VsatFactLogCount = 0
+    $script:VsatRuleErrorIds.Clear()
 }
 
 function Register-VsatAccountName {

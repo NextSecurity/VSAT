@@ -214,6 +214,7 @@ function Get-VsatFindingRows {
 
 function Write-VsatOutputs {
     param([Parameter(Mandatory)]$Evidence, [Parameter(Mandatory)]$Results, [Parameter(Mandatory)][string]$OutputDir, [switch]$Redact)
+    Add-VsatReadProblems -Evidence $Evidence
     if (-not (Test-Path -LiteralPath $OutputDir)) { [void](New-Item -ItemType Directory -Path $OutputDir -Force) }
     [void](Protect-VsatDirectory -Path $OutputDir)
     $Evidence.collection.log = @(Get-VsatLogCopy)
@@ -302,6 +303,7 @@ function Write-VsatCollectOnly {
     # -CollectOnly: evidence package, log and manifest only. No findings, no report, so the
     # easy "run, read, fix, rerun" loop is gone; the auditor replays the package later.
     param([Parameter(Mandatory)]$Evidence, [Parameter(Mandatory)][string]$OutputDir)
+    Add-VsatReadProblems -Evidence $Evidence
     Update-VsatProgress -Phase 'writing' -Message 'Writing evidence package' -Step
     if (-not (Test-Path -LiteralPath $OutputDir)) { [void](New-Item -ItemType Directory -Path $OutputDir -Force) }
     [void](Protect-VsatDirectory -Path $OutputDir)

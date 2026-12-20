@@ -63,7 +63,7 @@ function Invoke-VsatNsxGet {
     }
     catch {
         $cls = Get-VsatErrorClass $_
-        Set-VsatFact -Asset $Asset -Name $Fact -Status $cls -Value $null -ErrorMessage $_.Exception.Message
+        Set-VsatFact -Asset $Asset -Name $Fact -Status $cls -Value $null -ErrorMessage $_.Exception.Message -ErrorRecord $_
         return $null
     }
 }
@@ -189,7 +189,7 @@ function Invoke-VsatNsxCollection {
                 $nat = Get-VsatNsxPaged -Session $Session -Path "/policy/api/v1$path/nat/USER/nat-rules"
                 Set-VsatFact -Asset $a -Name 'natRules' -Value @($nat.items | Where-Object { $null -ne $_ } | ForEach-Object { [ordered]@{ id = Get-VsatProp $_ 'id'; action = Get-VsatProp $_ 'action'; source = Get-VsatProp $_ 'source_network'; destination = Get-VsatProp $_ 'destination_network'; translated = Get-VsatProp $_ 'translated_network'; enabled = [bool](Get-VsatProp $_ "enabled" $true); firewallMatch = Get-VsatProp $_ 'firewall_match' } })
             }
-            catch { Set-VsatFact -Asset $a -Name 'natRules' -Status (Get-VsatErrorClass $_) -Value $null -ErrorMessage $_.Exception.Message }
+            catch { Set-VsatFact -Asset $a -Name 'natRules' -Status (Get-VsatErrorClass $_) -Value $null -ErrorMessage $_.Exception.Message -ErrorRecord $_ }
             $count++
         }
         $segs = Get-VsatNsxPaged -Session $Session -Path '/policy/api/v1/infra/segments'
@@ -222,7 +222,7 @@ function Invoke-VsatNsxCollection {
                         ips = @($ips.items | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ })
                     })
             }
-            catch { Set-VsatFact -Asset $a -Name 'members' -Status (Get-VsatErrorClass $_) -Value $null -ErrorMessage $_.Exception.Message }
+            catch { Set-VsatFact -Asset $a -Name 'members' -Status (Get-VsatErrorClass $_) -Value $null -ErrorMessage $_.Exception.Message -ErrorRecord $_ }
             $n++
         }
         $(if ($groups.truncated) { @{ count = $n; status = 'partial'; error = 'Truncated group listing' } } else { $n })
@@ -263,7 +263,7 @@ function Add-VsatNsxLocaleServices {
         Set-VsatFact -Asset $Asset -Name 'localeServices' -Value @($ls.items | Where-Object { $null -ne $_ } | ForEach-Object { [ordered]@{ id = Get-VsatProp $_ 'id'; edgeClusterPath = Get-VsatProp $_ 'edge_cluster_path' } })
         if ($Asset.type -eq 'nsx-t0') { Set-VsatFact -Asset $Asset -Name 'bgp' -Value $bgp }
     }
-    catch { Set-VsatFact -Asset $Asset -Name 'localeServices' -Status (Get-VsatErrorClass $_) -Value $null -ErrorMessage $_.Exception.Message }
+    catch { Set-VsatFact -Asset $Asset -Name 'localeServices' -Status (Get-VsatErrorClass $_) -Value $null -ErrorMessage $_.Exception.Message -ErrorRecord $_ }
 }
 
 function Add-VsatNsxPolicies {
@@ -304,7 +304,7 @@ function Add-VsatNsxPolicies {
         }
         catch {
             $partial = $true
-            Set-VsatFact -Asset $pa -Name 'rules' -Status (Get-VsatErrorClass $_) -Value $null -ErrorMessage $_.Exception.Message
+            Set-VsatFact -Asset $pa -Name 'rules' -Status (Get-VsatErrorClass $_) -Value $null -ErrorMessage $_.Exception.Message -ErrorRecord $_
         }
     }
     if ($partial) { return @{ count = $count; status = 'partial'; error = 'One or more policy rule listings were truncated or failed' } }

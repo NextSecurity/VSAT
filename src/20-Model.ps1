@@ -178,11 +178,29 @@ function Set-VsatFact {
         [Parameter(Mandatory)][string]$Name,
         [ValidateSet('ok', 'absent', 'denied', 'error', 'unsupported')][string]$Status = 'ok',
         [AllowNull()]$Value,
-        [string]$ErrorMessage
+        [string]$ErrorMessage,
+        [System.Management.Automation.ErrorRecord]$ErrorRecord
     )
     $f = [ordered]@{ status = $Status; value = $Value }
     if ($ErrorMessage) { $f.error = (Protect-VsatText $ErrorMessage) }
     $Asset.facts[$Name] = $f
+    if ($Status -notin 'denied', 'error') { return }
+    # One debug line per failed read (collection.log only), capped; Add-VsatReadProblems counts them all from evidence.
+    # No -ErrorRecord to Write-VsatLog: that would add a problem and a detail block per read.
+    try {
+        $script:VsatFactLogCount++
+        if ($script:VsatFactLogCount -gt 201) { return }
+        if ($script:VsatFactLogCount -eq 201) { Write-VsatLog -Level debug -Source 'read' -Message 'Further failed reads are counted, not listed. The diagnosis at the end gives the totals.'; return }
+        $op = $null
+        if ($ErrorRecord) {
+            for ($e = $ErrorRecord.Exception; $e -and -not $op; $e = $e.InnerException) { if ($e.Data['vsat.operation']) { $op = [string]$e.Data['vsat.operation'] } }
+            if (-not $op -and $ErrorRecord.InvocationInfo -and $ErrorRecord.InvocationInfo.MyCommand) { $op = [string]$ErrorRecord.InvocationInfo.MyCommand.Name }
+        }
+        $op = if ($op) { "${op}: " } else { '' }
+        $msg = (([string]$ErrorMessage) -split '\r?\n')[0]
+        Write-VsatLog -Level debug -Source 'read' -Message (Protect-VsatDetailText ("Read $Name on $($Asset.id) ${Status}: $op$msg").TrimEnd(' ', ':'))
+    }
+    catch { }
 }
 
 function Invoke-VsatFact {
@@ -196,7 +214,7 @@ function Invoke-VsatFact {
         else { Set-VsatFact -Asset $VsatFactAsset -Name $VsatFactName -Status ok -Value $vsatFactValue }
     }
     catch {
-        Set-VsatFact -Asset $VsatFactAsset -Name $VsatFactName -Status (Get-VsatErrorClass $_) -Value $null -ErrorMessage $_.Exception.Message
+        Set-VsatFact -Asset $VsatFactAsset -Name $VsatFactName -Status (Get-VsatErrorClass $_) -Value $null -ErrorMessage $_.Exception.Message -ErrorRecord $_
     }
 }
 
