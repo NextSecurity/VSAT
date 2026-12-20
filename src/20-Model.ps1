@@ -259,7 +259,12 @@ function Invoke-VsatCollector {
     catch {
         $vsatCollRec.status = Get-VsatErrorClass $_
         $vsatCollRec.error = Protect-VsatText $_.Exception.Message
-        Write-VsatLog -Level warn -Source $VsatCollName -Message "Collector $VsatCollName on $VsatCollEndpoint failed ($($vsatCollRec.status)): $($vsatCollRec.error)"
+        $vsatCollMsg = "Collector $VsatCollName on $VsatCollEndpoint failed ($($vsatCollRec.status)): $($vsatCollRec.error)"
+        if ($vsatCollRec.status -in @('error', 'denied')) {
+            $vsatCollEp = @($VsatCollEvidence.scope.endpoints | Where-Object { $_.id -eq $VsatCollEndpoint })[0]
+            Write-VsatLog -Level warn -Source $VsatCollName -Message $vsatCollMsg -ErrorRecord $_ -Target $vsatCollEp.address -TargetType $vsatCollEp.type -Operation "collector $VsatCollName" -Phase collector
+        }
+        else { Write-VsatLog -Level warn -Source $VsatCollName -Message $vsatCollMsg }
     }
     $vsatCollRec.endedUtc = (Get-VsatUtcNow)
     $VsatCollEvidence.collection.collectors.Add($vsatCollRec)

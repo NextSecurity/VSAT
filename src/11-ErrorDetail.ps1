@@ -92,6 +92,15 @@ function Get-VsatErrorDetail {
     while ($ex -and $chain.Count -lt 8) { $chain += $ex; $ex = $ex.InnerException }
     if (-not $Operation) { foreach ($e in $chain) { if ($e.Data -and $e.Data['vsat.operation']) { $Operation = [string]$e.Data['vsat.operation']; break } } }
     if ($Operation) { $lines.Add("operation: $Operation") }
+    if ($Target -and $script:VsatRestOperations) {
+        # Entries are "<METHOD> <host><path>" (src/30-Transport.ps1); newest last, so scan back for the last 5 to this host.
+        $recent = @(); $ops = $script:VsatRestOperations
+        for ($i = $ops.Count - 1; $i -ge 0 -and $recent.Count -lt 5; $i--) {
+            $h = (($ops[$i] -split ' ', 2)[-1] -split '/', 2)[0]
+            if ($h -eq $Target) { $recent = @($ops[$i]) + $recent }
+        }
+        if ($recent.Count) { $lines.Add('recent calls: ' + ($recent -join ', ')) }
+    }
     $cmd = $null; if ($ErrorRecord.InvocationInfo -and $ErrorRecord.InvocationInfo.MyCommand) { $cmd = $ErrorRecord.InvocationInfo.MyCommand.Name }
     $fqid = [string]$ErrorRecord.FullyQualifiedErrorId
     # A bare 'throw <exception>' sets the id to the message: name the type instead.
