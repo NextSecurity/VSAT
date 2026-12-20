@@ -1,0 +1,428 @@
+#region Diagnosis
+# End-of-run diagnosis: each run problem ($script:VsatProblems) is matched to a cause in plain
+# words, numbered fix steps and the exact rerun command. Read by a customer who may have no one
+# to call, so every line says what failed, why, and what to run next.
+
+# Only these parameters reach a rerun command, in this order, so credentials never appear.
+$script:VsatSafeParams = @('Server', 'NsxServer', 'NsxDeclaredAbsent', 'Demo', 'Replay', 'Receipt', 'VerifyEvidence', 'TrustedSigners', 'ScopeFile', 'Profile', 'OutputPath', 'Cli', 'Guided', 'CollectOnly', 'Redact', 'AuditPack', 'Baseline', 'TrustedThumbprint', 'EngagementStart', 'ImportEvidence', 'Scenario', 'Plan', 'SignEvidence', 'HyperVServer', 'HyperVEvidence', 'KvmServer', 'KvmUser', 'KvmEvidence', 'NoBrowser')
+$script:VsatTypeLabel = @{ nsx = 'NSX'; vcenter = 'vCenter'; esxi = 'ESXi'; kvm = 'KVM'; hyperv = 'Hyper-V' }
+$script:VsatTypeParam = @{ nsx = 'NsxServer'; vcenter = 'Server'; esxi = 'Server'; kvm = 'KvmServer'; hyperv = 'HyperVServer' }
+
+function Get-VsatRerunCommand {
+    # One command line built from the parameters the user passed. -Set adds or replaces (pins
+    # merge, a new pin replaces an older one for the same host); -Remove drops parameters.
+    param([Parameter(Mandatory)][hashtable]$A, [hashtable]$Set = @{}, [string[]]$Remove = @())
+    $viaCmd = [bool]$env:VSAT_HOME
+    $hostOf = { param($pin) ("$pin" -split '=', 2)[0].Trim().ToLowerInvariant() }
+    $v = @{}
+    # The old OutputPath is dropped: the next run gets a fresh folder unless -Set names one.
+    foreach ($k in $script:VsatSafeParams) { if ($A.ContainsKey($k) -and $k -ne 'OutputPath') { $v[$k] = $A[$k] } }
+    foreach ($k in $Set.Keys) {
+        if ($k -ne 'TrustedThumbprint') { $v[$k] = $Set[$k]; continue }
+        $new = @(@($Set[$k]) | ForEach-Object { "$_" -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        $newHosts = @($new | ForEach-Object { & $hostOf $_ })
+        $old = @(@($v[$k]) | ForEach-Object { "$_" -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ -and (& $hostOf $_) -notin $newHosts })
+        $v[$k] = @($old) + @($new)
+    }
+    foreach ($k in $Remove) { $v.Remove($k) }
+    $quote = {
+        param([string]$s)
+        if ($s -notmatch '[\s;|&$`''"(){}<>,@=]') { return $s }
+        if ($viaCmd) { return '"' + $s.Replace('"', '""') + '"' }
+        return "'" + $s.Replace("'", "''") + "'"
+    }
+    $prefix = if ($viaCmd) { '.\VSAT.cmd' }
+    elseif ($script:VsatRoot -and (Test-Path -LiteralPath (Join-Path $script:VsatRoot 'VSAT.psd1'))) { 'vsat' }
+    elseif (Test-VsatIsWindows) { '.\vsat.ps1' } else { './vsat.ps1' }
+    $parts = [System.Collections.Generic.List[string]]::new()
+    $parts.Add($prefix)
+    foreach ($k in $script:VsatSafeParams) {
+        if (-not $v.ContainsKey($k)) { continue }
+        $val = $v[$k]
+        if ($val -is [bool] -or $val -is [System.Management.Automation.SwitchParameter]) { if ($val) { $parts.Add("-$k") }; continue }
+        $items = @(@($val) | ForEach-Object { "$_" } | Where-Object { $_ -ne '' })
+        if (-not $items.Count) { continue }
+        if ($k -eq 'Profile' -and $items[0] -eq 'standard') { continue }
+        # VSAT.cmd passes everything through pwsh -File, which hands over "a,b" as one string.
+        $text = if ($viaCmd) { & $quote ($items -join ',') } else { @($items | ForEach-Object { & $quote $_ }) -join ',' }
+        $parts.Add("-$k $text")
+    }
+    return ($parts -join ' ')
+}
+
+function Join-VsatWords {
+    param([string[]]$Words)
+    $w = @($Words | Where-Object { $_ })
+    if ($w.Count -le 1) { return ($w -join '') }
+    return (($w[0..($w.Count - 2)] -join ', ') + ' and ' + $w[-1])
+}
+
+function New-VsatRunStep {
+    # A step that ends with a rerun command; in the browser UI the endpoints live on the page.
+    param($C, [string]$Lead, [hashtable]$Set = @{}, [string[]]$Remove = @(), [hashtable]$A)
+    if ($C.ui) { return 'Fix this on the browser page and press Run again.' }
+    if (-not $A) { $A = $C.A }
+    return "$Lead`n$(Get-VsatRerunCommand -A $A -Set $Set -Remove $Remove)"
+}
+
+function Get-VsatSwapSet {
+    # -Set that replaces this problem's target in the parameter the user passed it with, or $null.
+    param($C, [string]$New)
+    $k = $script:VsatTypeParam[$C.t.type]
+    if (-not $k -or -not $C.t.target) { return $null }
+    $want = $C.t.target.ToLowerInvariant()
+    $found = $false
+    $list = foreach ($x in @(@($C.A[$k]) | ForEach-Object { "$_" -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+        if (-not $found -and (ConvertTo-VsatEndpointAddress $x) -eq $want) { $found = $true; $New } else { $x }
+    }
+    if ($found) { return @{ $k = @($list) } }
+    return $null
+}
+
+function Get-VsatTlsSteps {
+    param($C, [switch]$NameMismatch, [switch]$Chain)
+    $t = $C.t; $s = [System.Collections.Generic.List[string]]::new()
+    if ($C.f.sha256) {
+        $sha = ([string]$C.f.sha256).ToLowerInvariant()
+        $s.Add("On a machine with a browser, open $($t.url), view the TLS certificate and check that its SHA-256 fingerprint is:`n$($sha.ToUpperInvariant() -replace '(..)(?!$)', '$1:')")
+        if ($C.ui) { $s.Add("If it matches, paste this value into the Certificate thumbprint field for $($t.target) on the browser page and press Run again:`n$sha") }
+        else {
+            $s.Add((New-VsatRunStep $C 'If it matches, run this command. VSAT asks for the passwords again:' @{ TrustedThumbprint = "$($t.target)=$sha" }))
+            $s.Add("To check it step by step on screen instead, run:`n$(Get-VsatRerunCommand -A $C.A -Set @{ Guided = $true } -Remove 'Cli')")
+        }
+    }
+    else {
+        $s.Add("Show the TLS certificate and its SHA-256 fingerprint:`n$($C.doctor)")
+        $s.Add("On a machine with a browser, open $($t.url) and check that the TLS certificate shows the same fingerprint.")
+        if ($C.ui) { $s.Add("If it matches, paste the fingerprint into the Certificate thumbprint field for $($t.target) on the browser page and press Run again.") }
+        else { $s.Add("If it matches, run this command and approve it on screen:`n$(Get-VsatRerunCommand -A $C.A -Set @{ Guided = $true } -Remove 'Cli')") }
+    }
+    $san = if ($C.f.sansRaw) { ConvertTo-VsatSanList -Raw ([string]$C.f.sansRaw) } else { $null }
+    $alt = if ($san -and $san.parsed) { @($san.dns)[0] } else { $null }
+    $swap = $null
+    if ($alt) {
+        $newAddr = if ($t.target -match ':\d+$') { "${alt}:$($t.port)" } else { $alt }
+        $swap = Get-VsatSwapSet $C $newAddr
+    }
+    $ca = "To avoid the pin next time, import the CA that signed it into this machine's trust store"
+    if ($NameMismatch -and $alt -and ($swap -or $C.ui)) {
+        $lead = if ($Chain) { "$ca, then connect with a name the TLS certificate lists" } else { 'To avoid the pin next time, connect with a name the TLS certificate lists' }
+        if ($C.ui) { $s.Add("$lead, such as $alt.") } else { $s.Add("${lead}:`n$(Get-VsatRerunCommand -A $C.A -Set $swap)") }
+    }
+    elseif ($NameMismatch -and $Chain) { $s.Add("$ca, or ask for a TLS certificate that names $($t.host).") }
+    elseif ($NameMismatch) { $s.Add("To avoid the pin next time, ask for a TLS certificate that names $($t.host).") }
+    else { $s.Add("$ca.") }
+    return $s.ToArray()
+}
+
+function Get-VsatPortTest {
+    param($T)
+    if (Test-VsatIsWindows) { return "Test-NetConnection $($T.host) -Port $($T.port)" }
+    return "Test-Connection -TargetName $($T.host) -TcpPort $($T.port)"
+}
+
+$script:VsatTlsTypes = @('nsx', 'vcenter', 'esxi')
+$script:VsatChainPattern = 'RemoteCertificateChainErrors|UntrustedRoot|PartialChain|trust relationship|Invalid server certificate|InvalidCertificateAction'
+
+# Ordered; the first match wins. Facts from the failure-time TLS probe come before message text,
+# because message text may be localized.
+$script:VsatDiagnosisCatalog = @(
+    @{ id = 'receipt'; match = { param($c) $false }
+        title = { param($c) 'the package does not match the receipt code' }
+        why = { param($c) 'this is not the package from that session, or it was changed after collection.' }
+        steps = { param($c) @('Ask the customer for the original assessment.vsat.zip and its receipt code.', (New-VsatRunStep $c 'Then replay it again:')) } }
+    @{ id = 'arguments'; match = { param($c) $c.p.phase -eq 'arguments' }
+        title = { param($c) 'a parameter needs fixing' }
+        why = { param($c) $c.first }
+        steps = { param($c)
+            if ($c.text -match '-Guided needs an interactive console') {
+                @('Run the same command in a PowerShell window.', "Or run without -Guided. This shows each TLS certificate and the -TrustedThumbprint value to add:`n$($c.doctor)")
+            }
+            elseif ($c.text -match '-Guided supports vCenter and NSX') { @((New-VsatRunStep $c 'Run it with -Cli instead:' @{ Cli = $true } @('Guided'))) }
+            else { @('Fix the parameter named above, then run the command again.') } } }
+    @{ id = 'output-folder'; match = { param($c) $c.p.phase -eq 'output' }
+        title = { param($c) 'VSAT cannot write to the output folder' }
+        why = { param($c) $c.first }
+        steps = { param($c) @((New-VsatRunStep $c 'Run again with a folder you can write to:' @{ OutputPath = [IO.Path]::Combine($HOME, 'vsat-output') })) } }
+    @{ id = 'stale-session'; match = { param($c) $c.text -match 'Cannot find an overload for' }
+        title = { param($c) if ($c.t.target) { "VSAT stopped while checking $($c.t.target)" } else { 'VSAT stopped' } }
+        why = { param($c) 'code from another VSAT version is still loaded in this PowerShell window, and the two versions do not fit together.' }
+        steps = { param($c) @('Close this PowerShell window and open a new PowerShell window.', "Go to the VSAT folder. On Windows, also run:`nSet-ExecutionPolicy -Scope Process Bypass", (New-VsatRunStep $c 'Run the same command again:')) } }
+    @{ id = 'tls-helper'; types = $script:VsatTlsTypes; match = { param($c) $c.text -match 'TLS helper (is )?unavailable|Cannot check certificate fingerprints' }
+        title = { param($c) 'VSAT cannot check TLS certificates on this machine' }
+        why = { param($c)
+            if ("$script:VsatTlsError $($c.text)" -match '4\.7\.1') { 'this Windows PowerShell runs on a .NET Framework older than 4.7.1, which VSAT needs to check TLS certificate pins.' }
+            else { 'VSAT could not load its TLS helper. Application control on this machine may block it.' } }
+        steps = { param($c)
+            $first = if ("$script:VsatTlsError $($c.text)" -match '4\.7\.1') { 'Install .NET Framework 4.8 from local media, or use PowerShell 7 from the VSAT offline package.' }
+            else { 'Ask your administrator to allow the signed VSAT package. VSAT does not bypass application control.' }
+            @($first, "Check the result:`n$($c.doctor)", (New-VsatRunStep $c 'Then run the same command again:')) } }
+    @{ id = 'pin-mismatch'; match = { param($c) $c.text -match 'does not match the approved fingerprint' }
+        title = { param($c) if ($c.t.type -eq 'kvm') { "$($c.who): the SSH host key is not the one you pinned" } else { "$($c.who): the TLS certificate is not the one you pinned" } }
+        why = { param($c)
+            if ($c.t.type -eq 'kvm') { "$($c.t.host) presented a different SSH host key. The host may have been rebuilt, or the pin may be for another host." }
+            else { "$($c.t.host) presented a different TLS certificate. It may have been replaced, or the pin may be for another host." } }
+        steps = { param($c)
+            $t = $c.t
+            if ($t.type -eq 'kvm') {
+                return @("On the console of $($t.host), read its host key fingerprint:`nssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub",
+                    'Ask the host owner whether the key was changed. Do not pin a new value until they confirm it.',
+                    (New-VsatRunStep $c 'Run again with the fingerprint from step 1. It starts with SHA256:' @{ TrustedThumbprint = "$($t.target)=SHA256:<fingerprint from step 1>" }))
+            }
+            $first = "Ask the $($t.label) administrator whether the TLS certificate on $($t.host) was replaced. Do not pin a new value until they confirm it."
+            if ($c.ui) { return @($first, "Show the new fingerprint:`n$($c.doctor)", "Paste it into the Certificate thumbprint field for $($t.target) on the browser page and press Run again.") }
+            $a2 = $c.A.Clone()
+            $a2.TrustedThumbprint = @(@($c.A.TrustedThumbprint) | ForEach-Object { "$_" -split ',' } | Where-Object { $_.Trim() -and ($_.Trim() -split '=', 2)[0].ToLowerInvariant() -ne $t.target.ToLowerInvariant() })
+            @($first, "Read the new fingerprint and approve it on screen:`n$(Get-VsatRerunCommand -A $a2 -Set @{ Guided = $true } -Remove 'Cli')") } }
+    @{ id = 'tls-expired'; types = $script:VsatTlsTypes; match = { param($c) $c.f.expired -eq $true -or $c.text -match 'NotTimeValid|certificate has expired' }
+        title = { param($c) "$($c.who): the TLS certificate has expired" }
+        why = { param($c) if ("$($c.f.notAfter)" -match '^\d{4}-\d{2}-\d{2}') { "it expired on $($Matches[0])." } else { 'it is past its end date.' } }
+        steps = { param($c)
+            $t = $c.t
+            $s = @("Ask the $($t.label) administrator to renew the TLS certificate on $($t.host).")
+            if ($c.f.sha256) {
+                $sha = ([string]$c.f.sha256).ToLowerInvariant()
+                $s += "Until then you can pin it. First, on a machine with a browser, open $($t.url), view the TLS certificate and check that its SHA-256 fingerprint is:`n$($sha.ToUpperInvariant() -replace '(..)(?!$)', '$1:')"
+                if ($c.ui) { $s += "If it matches, paste this value into the Certificate thumbprint field for $($t.target) on the browser page and press Run again:`n$sha" }
+                else { $s += New-VsatRunStep $c 'If it matches, run this command. VSAT asks for the passwords again:' @{ TrustedThumbprint = "$($t.target)=$sha" } }
+            }
+            else { $s += "Until then you can pin it. Show its fingerprint, then check it in a browser on $($t.url):`n$($c.doctor)" }
+            $s } }
+    @{ id = 'tls-name'; types = $script:VsatTlsTypes
+        match = { param($c) if ($c.pe) { $c.pe -match 'NameMismatch' } else { $c.text -match 'RemoteCertificateNameMismatch' } }
+        title = { param($c) "$($c.who): the TLS certificate does not name the address you used" }
+        why = { param($c)
+            $san = if ($c.f.sansRaw) { ConvertTo-VsatSanList -Raw ([string]$c.f.sansRaw) } else { $null }
+            $names = if ($san -and $san.parsed) { Join-VsatWords @(($san.text -split ',\s*') -replace '^(DNS|IP):', '') } elseif ($san) { [string]$san.text } else { '' }
+            $tail = if ($c.chain) { ', and no CA trusted by this machine signed it.' } else { '.' }
+            if ($names) { "it names $names, not $($c.t.host)$tail" } else { "it does not list $($c.t.host)$tail" } }
+        steps = { param($c) Get-VsatTlsSteps $c -NameMismatch -Chain:$c.chain } }
+    @{ id = 'tls-untrusted'; types = $script:VsatTlsTypes
+        match = { param($c) $c.pe -match 'ChainErrors' -or $c.text -match $script:VsatChainPattern }
+        title = { param($c) "$($c.who): this machine does not trust the TLS certificate" }
+        why = { param($c)
+            if ($c.f.issuer -and $c.f.issuer -eq $c.f.subject) { 'it is self-signed, so no CA trusted by this machine vouches for it.' }
+            elseif ($c.f.issuer) { "it was issued by $($c.f.issuer), a CA this machine does not trust." }
+            else { 'no CA trusted by this machine signed it.' } }
+        steps = { param($c) Get-VsatTlsSteps $c -Chain } }
+    @{ id = 'dns'; match = { param($c) $c.text -match 'HostNotFound|NameResolutionFailure|No such host is known|nodename nor servname|Name or service not known|could not be resolved' }
+        title = { param($c) "$($c.who): this machine cannot find that name" }
+        why = { param($c) "$($c.t.host) does not resolve to an address from this machine." }
+        steps = { param($c)
+            $t = $c.t
+            $s = @("Check the name from this machine:`n[System.Net.Dns]::GetHostAddresses('$($t.host)')")
+            $swap = Get-VsatSwapSet $c '<IP address>'
+            if ($c.ui) { $s += 'If the name is right but this machine has no DNS for it, enter the IP address on the browser page and press Run again.' }
+            elseif ($swap) { $s += "If the name is right but this machine has no DNS for it, use the IP address. Replace <IP address> in this command:`n$(Get-VsatRerunCommand -A $c.A -Set $swap)" }
+            else { $s += 'If the name is right but this machine has no DNS for it, use the IP address instead.' }
+            if ($t.type -in $script:VsatTlsTypes) { $s += 'If the TLS certificate does not list the IP address, VSAT stops and prints the steps to approve it.' }
+            $s } }
+    @{ id = 'refused'; match = { param($c) $c.text -match 'ConnectionRefused|actively refused|Connection refused' }
+        title = { param($c) "$($c.who): nothing accepts connections on TCP $($c.t.port)" }
+        why = { param($c) "$($c.t.host) answered, but refused the connection on TCP $($c.t.port)." }
+        steps = { param($c)
+            @("Test the port from this machine:`n$(Get-VsatPortTest $c.t)",
+                "If the test fails, check that $($c.t.port) is the right port and that the $($c.t.label) service on $($c.t.host) is running.",
+                (New-VsatRunStep $c 'Then run the same command again:')) } }
+    @{ id = 'timeout'; match = { param($c) $c.text -match 'TimedOut|Timeout\b|timed out|TCP connect timeout|HttpClient.Timeout|connection attempt failed' }
+        title = { param($c) "$($c.who): no answer on TCP $($c.t.port)" }
+        why = { param($c) "$($c.t.host) did not answer on TCP $($c.t.port) in time. A firewall may be dropping the traffic." }
+        steps = { param($c)
+            $lead = if ($c.retry) { 'If the test passes, run the same command once more. Some failures are temporary:' } else { 'If the test passes, run the same command again:' }
+            @("Test the port from this machine:`n$(Get-VsatPortTest $c.t)",
+                "If the test fails, ask the network team to allow TCP $($c.t.port) from this machine to $($c.t.host).",
+                (New-VsatRunStep $c $lead)) } }
+    @{ id = 'proxy'; match = { param($c) $c.text -match '\b407\b|Proxy Authentication Required' }
+        title = { param($c) "$($c.who): a proxy asked for a login" }
+        why = { param($c) "a proxy between this machine and $($c.t.host) answered with HTTP 407. VSAT does not log in to proxies." }
+        steps = { param($c)
+            if ($c.t.type -in 'vcenter', 'esxi') {
+                @("PowerCLI may be set to use a proxy. Turn that off for this window only:`nSet-PowerCLIConfiguration -Scope Session -ProxyPolicy NoProxy -Confirm:`$false", (New-VsatRunStep $c 'Run the same command again in the same window:'))
+            }
+            else { @("Ask the network team to let this machine reach $($c.t.host) on TCP $($c.t.port) without a proxy.", (New-VsatRunStep $c 'Then run the same command again:')) } } }
+    @{ id = 'login'; match = { param($c) $c.text -match 'NSX rejected the login|incorrect user name or password|Cannot complete login|HTTP 401' }
+        title = { param($c) "$($c.who): the login was rejected" }
+        why = { param($c) 'the user name or password was not accepted.' }
+        steps = { param($c)
+            @('Check the user name and password. Directory accounts need the user@domain form.',
+                'After several failed tries the account may be locked for a while. If so, wait or ask an administrator to unlock it before you try again.',
+                (New-VsatRunStep $c 'Run the command again. VSAT asks for the user name and password:')) } }
+    @{ id = 'role'; match = { param($c) $c.p.status -eq 'denied' -or $c.text -match 'HTTP 403|NoPermission|not authori[sz]ed' }
+        title = { param($c) "$($c.who): the account is missing read rights" }
+        why = { param($c) 'the account was refused access to some of the data VSAT reads.' }
+        steps = { param($c)
+            $first = switch ($c.t.type) {
+                'nsx' { 'Ask the NSX administrator to give this account the Auditor role.' }
+                'vcenter' { 'Ask the vCenter administrator to give this account the Read-only role on the vCenter root object, with Propagate to children selected.' }
+                'esxi' { 'Ask the host administrator to give this account the Read-only role.' }
+                default { 'Ask the administrator to give this account read access.' }
+            }
+            @($first, (New-VsatRunStep $c 'Then run the same command again:')) } }
+    @{ id = 'powercli'; types = @('vcenter', 'esxi'); match = { param($c) $c.text -match 'PowerCLI is required|VMware.VimAutomation.Core not found|PowerCLI .*not available' }
+        title = { param($c) 'PowerCLI is missing or too old on this machine' }
+        why = { param($c) 'VSAT needs VMware.VimAutomation.Core 13 or later to read vCenter and ESXi.' }
+        steps = { param($c)
+            @("If this machine can reach the PowerShell Gallery, run:`n$(Get-VsatPowerCliFixCommand)",
+                'If it cannot, build the VSAT offline package on a connected machine and copy it here. It includes PowerCLI. The steps are in docs/offline-package.md.',
+                "Check the result:`n$(Get-VsatRerunCommand -A @{}) -Doctor",
+                (New-VsatRunStep $c 'Then run the same command again:')) } }
+)
+$script:VsatDiagnosisUnknown = @{ id = 'unknown'
+    title = { param($c)
+        $what = if ($c.p.operation) { [string]$c.p.operation } else { [string]$c.p.phase }
+        if ($c.t.target -and $what) { "something failed that VSAT does not recognize ($what on $($c.t.target))" } else { 'something failed that VSAT does not recognize' } }
+    why = { param($c) $c.first }
+    steps = { param($c)
+        $send = 'send collection.log and troubleshooting.txt to your VSAT support contact.'
+        if ($c.p.marker) { $send += " The full error is under $($c.p.marker)." }
+        if ($c.retry) { @((New-VsatRunStep $c 'Run the same command once more. Some failures are temporary:'), "If it fails again, $send") }
+        else { @("Please $send") } } }
+
+function Get-VsatDiagnosis {
+    # Problems -> objects { id; title; why; steps; markers; targets }. Problems with the same
+    # cause and the same fix collapse into one block that lists every target and marker.
+    param([object[]]$Problems = @(), [hashtable]$A = @{})
+    $groups = [ordered]@{}
+    foreach ($p in @($Problems | Where-Object { $_ })) {
+        $type = [string]$p.targetType
+        $target = [string]$p.target
+        $def = if ($type -eq 'kvm') { 22 } elseif ($type -eq 'hyperv') { if ($target -match '^https://') { 5986 } else { 5985 } } else { 443 }
+        $bare = $target -replace '^[A-Za-z][A-Za-z0-9+.-]*://', '' -replace '[/?#].*$', ''
+        $sp = if ($bare) { Split-VsatAddress -Address $bare -DefaultPort $def } else { @{ host = ''; port = $def } }
+        $label = [string]$script:VsatTypeLabel[$type]
+        $t = @{ target = $bare; host = $sp.host; port = $sp.port; type = $type; label = $label
+            url = $(if ($sp.port -ne 443) { "https://$($sp.host):$($sp.port)" } else { "https://$($sp.host)" }) }
+        $f = if ($p.facts) { $p.facts } else { @{} }
+        $text = if ($p.text) { [string]$p.text } else { [string]$p.message }
+        $first = (([string]$p.message) -split '\r?\n')[0]
+        if ($first.Length -gt 200) { $first = $first.Substring(0, 200) }
+        $pe = [string]$f.policyErrors
+        $docKey = $script:VsatTypeParam[$type]
+        $docA = if ($docKey -and $bare) { @{ $docKey = @($bare) } } else { @{ Server = $A.Server; NsxServer = $A.NsxServer } }
+        $c = @{ p = $p; t = $t; A = $A; f = $f; text = $text; first = $first; pe = $pe; ui = [bool]$script:VsatUiMode
+            retry = ($p.phase -in 'connect', 'collector'); doctor = "$(Get-VsatRerunCommand -A $docA) -Doctor"
+            chain = $(if ($pe) { $pe -match 'ChainErrors' } else { $text -match $script:VsatChainPattern })
+            who = $(if ($label -and $bare) { "$label $bare" } else { $bare }) }
+        $entry = $null
+        if ($p.id) { $entry = @($script:VsatDiagnosisCatalog | Where-Object { $_.id -eq $p.id })[0] }
+        if (-not $entry) {
+            foreach ($e in $script:VsatDiagnosisCatalog) {
+                if ($e.types -and $type -and $type -notin $e.types) { continue }
+                if (& $e.match $c) { $entry = $e; break }
+            }
+        }
+        if (-not $entry) { $entry = $script:VsatDiagnosisUnknown }
+        $why = [string](& $entry.why $c)
+        $steps = @(& $entry.steps $c | Where-Object { $_ })
+        $key = "$($entry.id)|$why|$($steps -join '|')"
+        if (-not $groups.Contains($key)) { $groups[$key] = @{ entry = $entry; c = $c; why = $why; steps = $steps; markers = [System.Collections.Generic.List[string]]::new(); targets = [System.Collections.Generic.List[string]]::new() } }
+        $g = $groups[$key]
+        if ($p.marker -and -not $g.markers.Contains([string]$p.marker)) { $g.markers.Add([string]$p.marker) }
+        if ($bare -and -not $g.targets.Contains($bare)) { $g.targets.Add($bare) }
+    }
+    foreach ($g in $groups.Values) {
+        $c = $g.c
+        if ($g.targets.Count -gt 1) { $c.who = "$($c.t.label) $($g.targets -join ', ')".Trim() }
+        $title = [string](& $g.entry.title $c)
+        if ($title -match '^: ') { $title = $title.Substring(2) }
+        if ($title) { $title = $title.Substring(0, 1).ToUpperInvariant() + $title.Substring(1) }
+        # An object, not a dictionary: a single block must still index as [0] and count as 1.
+        [pscustomobject][ordered]@{ id = $g.entry.id; title = $title; why = $g.why; steps = $g.steps; markers = $g.markers.ToArray(); targets = $g.targets.ToArray() }
+    }
+}
+
+function Format-VsatWrapped {
+    # Word wrap at 78 columns; continuation lines start with $Indent.
+    param([string]$First, [string]$Indent, [string]$Text)
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $line = $First; $has = $false
+    foreach ($w in @($Text -split '\s+' | Where-Object { $_ })) {
+        if ($has -and ($line.Length + 1 + $w.Length) -gt 78) { $lines.Add($line); $line = $Indent }
+        $line += ' ' + $w; $has = $true
+    }
+    $lines.Add($line)
+    return $lines.ToArray()
+}
+
+function Format-VsatDiagnosis {
+    # Blocks -> console lines. In each step, the first line is prose; later lines are commands,
+    # printed whole so they can be copied.
+    param([object[]]$Blocks = @(), [string]$OutputDir)
+    $bar = '=' * 78
+    $n = @($Blocks).Count
+    $out = [System.Collections.Generic.List[string]]::new()
+    $out.Add($bar)
+    $out.Add(" WHAT FAILED AND WHAT TO RUN NEXT ($n problem$(if ($n -ne 1) { 's' }))")
+    $out.Add($bar)
+    $i = 0
+    foreach ($b in @($Blocks)) {
+        $i++
+        $out.AddRange([string[]](Format-VsatWrapped " $i." '   ' $b.title))
+        $label = if ($b.id -eq 'unknown') { 'What happened:' } else { 'Why:' }
+        $out.AddRange([string[]](Format-VsatWrapped "    $label" (' ' * (4 + $label.Length)) $b.why))
+        $out.Add('    Fix:')
+        $j = 0
+        foreach ($s in @($b.steps)) {
+            $j++
+            $parts = "$s" -split "`n"
+            $out.AddRange([string[]](Format-VsatWrapped "      $j." '        ' $parts[0]))
+            foreach ($cmd in @($parts | Select-Object -Skip 1)) { $out.Add("         $cmd") }
+        }
+        if (@($b.markers).Count) {
+            if ($OutputDir) { $out.Add("    Details: collection.log, search for $(@($b.markers) -join ', ')") }
+            else { $out.Add("    Log code: $(@($b.markers) -join ', ')") }
+        }
+    }
+    $out.Add('-' * 78)
+    if ($OutputDir) {
+        $out.Add(' Still stuck? Send these two files to your VSAT support contact.')
+        $out.Add(' They contain host names, so never attach them to a public issue:')
+        $out.Add('   ' + [IO.Path]::Combine($OutputDir, 'collection.log'))
+        $out.Add('   ' + [IO.Path]::Combine($OutputDir, 'troubleshooting.txt'))
+    }
+    else { $out.Add(' Still stuck? Copy the text above and send it to your VSAT support contact.') }
+    $out.Add($bar)
+    return $out.ToArray()
+}
+
+function Show-VsatDiagnosis {
+    # Prints the diagnosis once per run and writes troubleshooting.txt beside collection.log.
+    # Silent with no problems or on cancel (exit 4). Write-Host only; never throws.
+    param([hashtable]$A = @{}, [int]$ExitCode = -1)
+    try {
+        if ($ExitCode -eq 4 -or $script:VsatDiagnosisShown) { return }
+        if (-not $script:VsatProblems -or -not $script:VsatProblems.Count) { return }
+        $script:VsatDiagnosisShown = $true
+        $blocks = @(Get-VsatDiagnosis -Problems @($script:VsatProblems) -A $A)
+        $dir = $null
+        if ($script:VsatLogFile) {
+            $d = Split-Path -Parent $script:VsatLogFile
+            if ($d -and (Test-Path -LiteralPath $d -PathType Container)) { $dir = $d }
+        }
+        $lines = Format-VsatDiagnosis -Blocks $blocks -OutputDir $dir
+        if ($dir) {
+            try {
+                $head = @("VSAT $script:VsatVersion troubleshooting", "Written: $(Get-VsatUtcNow)")
+                if ($ExitCode -ge 0) { $head += "Exit code: $ExitCode" }
+                [IO.File]::WriteAllLines((Join-Path $dir 'troubleshooting.txt'), [string[]]($head + '' + $lines))
+            }
+            catch { $lines = Format-VsatDiagnosis -Blocks $blocks }
+        }
+        Write-Host ''
+        foreach ($l in $lines) { Write-Host $l }
+    }
+    catch {
+        try { Write-VsatLog -Level debug -Source 'diagnosis' -Message "Diagnosis could not be shown: $($_.Exception.Message)" } catch { }
+    }
+}
+
+function Get-VsatFixHint {
+    # One-line hint for a known error message (browser UI endpoint errors), or $null.
+    param([string]$Message)
+    if (-not $Message) { return $null }
+    $b = @(Get-VsatDiagnosis -Problems @(@{ phase = 'connect'; message = $Message; text = $Message }) -A @{})[0]
+    if (-not $b -or $b.id -eq 'unknown') { return $null }
+    return "$($b.title). Details: $Message"
+}
+
+#endregion Diagnosis
