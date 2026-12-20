@@ -417,7 +417,8 @@ Describe 'Signed bytes are the statement file bytes on every PowerShell edition'
         $v.signature.fingerprint | Should -Be $script:FpA
         $s = Test-VsatEvidencePackage -Path $zip
         $s.outcome, $s.exitCode, $s.signature.legacyBom | Should -Be @('self-asserted', 2, $true)
-        (Write-VsatVerifyLines $v 6>&1 | Out-String) | Should -Match 'Signature: trusted \(.*VSAT 3\.0\.0 on Windows PowerShell 5\.1'
+        # Get-Text, not Out-String: 5.1 wraps Out-String at the console width.
+        ((Get-Text (Write-VsatVerifyLines $v 6>&1)) -join "`n") | Should -Match 'Signature: trusted \(.*VSAT 3\.0\.0 on Windows PowerShell 5\.1'
         # A current signature is not legacy, and a changed statement fails with or without the BOM.
         (Test-VsatEvidencePackage -Path $script:SignedZip -TrustedSigners $script:TrustA).signature.legacyBom | Should -BeFalse
         [IO.File]::WriteAllText("$zip.sigstatement.json", [IO.File]::ReadAllText("$zip.sigstatement.json").Replace('signer clock', 'signer Clock'))
