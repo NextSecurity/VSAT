@@ -269,9 +269,9 @@ For details, see [docs/offline-package.md](docs/offline-package.md).
 
 ## Troubleshooting
 
-When a run fails, VSAT ends with a block titled `WHAT FAILED AND WHAT TO RUN NEXT`, just before the receipt line. Each problem gets one sentence on why and numbered fix steps, with the exact command to run next. On a support call, ask the customer to read you the title and the lines under `Fix:`.
+When a run fails, VSAT ends with a block titled `WHAT FAILED AND WHAT TO RUN NEXT`, before the receipt line when there is one. Each problem gets one sentence on why and numbered fix steps, with the exact command to run next. On a support call, ask the customer to read you the title and the lines under `Fix:`.
 
-The same text goes to `troubleshooting.txt` next to `collection.log`. `collection.log` holds the full detail under the `VSAT-ERR-` code the block names: the call that failed, the calls just before it, the exception chain and an environment block, with secrets, entered account names and user folder paths replaced. If VSAT stops before it has an output folder, it saves both files in the default output folder or in the temp folder and prints the path. In the browser, the fix steps appear in the failed endpoint's row and under the FAILED banner.
+The same text goes to `troubleshooting.txt` next to `collection.log`. `collection.log` holds the full detail under the `VSAT-ERR-` code the block names: the call that failed, the calls just before it, the exception chain and an environment block, with secrets, entered account names and user folder paths replaced. If VSAT stops before it has an output folder, it saves both files in the output folder it would have used, or in the temp folder if it cannot write there, and prints the path. In the browser, the fix steps appear in the failed endpoint's row and under the FAILED banner.
 
 Errors that PowerShell shows before VSAT starts, such as a mistyped parameter or a script blocked by the execution policy, never reach VSAT. They are listed with their fixes in [quickstart Step 8](docs/quickstart.md#step-8-troubleshooting).
 

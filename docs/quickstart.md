@@ -195,11 +195,11 @@ If your auditor asked for a collect-only run, add `-CollectOnly`. The steps are 
 
 ### When a run fails, VSAT prints the fix
 
-From 3.1.0, a run that fails ends with a block titled `WHAT FAILED AND WHAT TO RUN NEXT`, just before the receipt line. Each problem in it has three parts:
+From 3.1.0, a run that fails ends with a block titled `WHAT FAILED AND WHAT TO RUN NEXT`, before the receipt line when there is one. Each problem in it has three parts:
 
 - `Why:` one sentence on the cause (`What happened:` when VSAT does not recognize the error).
 - `Fix:` numbered steps. Each command sits on its own line, ready to copy.
-- `Details:` the code to search for in `collection.log`, such as `VSAT-ERR-0001`.
+- `Details:` what to search for in `collection.log`, usually a code such as `VSAT-ERR-0001`.
 
 If you are helping someone over the phone, ask them to read you the title and the lines under `Fix:`. This is a real block for an NSX Manager that refused the connection:
 
@@ -233,9 +233,9 @@ When reads were refused, the run still completes and the block says how many, na
 ### Where the files are
 
 - `troubleshooting.txt` holds the same text as the screen. VSAT writes it next to `collection.log` only when something failed or a read was refused. It is not inside `assessment.vsat.zip` and the receipt code does not cover it.
-- `collection.log` holds the full detail under each `VSAT-ERR-` code: the phase, the target, the call that failed (for example `POST /api/session/create`), the last calls to the same host, the exception chain with error codes, and the script lines involved. An environment block at the top gives the VSAT, PowerShell and OS versions, the language mode, whether proxy variables are set, the parameters without credentials, and the pins in use. Passwords, tokens and cookies never reach the log. In the error detail and the environment block, VSAT also replaces the account names you entered, user folder paths (`C:\Users\<name>`, `/home/<name>`), this machine's name and its Windows domain. Target host names stay, because they are what was assessed. `collection.log` goes inside `assessment.vsat.zip`; `troubleshooting.txt` does not, and it keeps full paths in its commands.
-- If VSAT stops before it has an output folder (a bad scope file, a parameter it rejects, a failed `-Doctor` check), it still saves both files: in the output folder it would have used, or, if it cannot write there, in a `vsat-<date-time>` folder in the temp folder. It prints the path.
-- In the browser, a failed endpoint shows its fix steps in its row, and a failed run shows them under the FAILED banner. The same text goes to the console and to `troubleshooting.txt`.
+- `collection.log` holds the full detail under each `VSAT-ERR-` code: the phase, the target, the call that failed (for example `POST /api/session/create`), the last calls to the same host, the exception chain with error codes, and the script lines involved. An environment block at the top gives the VSAT, PowerShell and OS versions, the language mode, whether proxy variables are set, the parameters without credentials, and the pins in use. Passwords, tokens and cookies are masked before anything is written. In the error detail and the environment block, VSAT also replaces the account names you entered, user folder paths (`C:\Users\<name>`, `/home/<name>`), this machine's name and its Windows domain. Target host names stay, because they are what was assessed. `collection.log` goes inside `assessment.vsat.zip`; `troubleshooting.txt` does not, and it keeps full paths in its commands.
+- If VSAT stops before it has an output folder (a bad scope file, a parameter combination VSAT rejects such as `-Scenario` with `-Doctor`, a failed `-Doctor` check), it still saves both files: in the output folder it would have used, or, if it cannot write there, in a `vsat-<date-time>` folder in the temp folder. It prints the path.
+- In the browser, a failed endpoint shows its fix steps in its row, and a failed run shows them under the FAILED banner. For a failed run, the same text also goes to the console and to `troubleshooting.txt`.
 
 A run with no problems, a canceled run and Ctrl+C print no block and write no `troubleshooting.txt`.
 
