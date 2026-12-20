@@ -88,9 +88,13 @@ function Invoke-VsatDoctor {
             $c = Get-VsatCertificateInfo -HostName $e
             if (-not $c) { & $add "Endpoint $e" 'warn' 'TLS helper unavailable; connectivity not probed'; continue }
             if ($c.trusted) { & $add "Endpoint $e" 'ok' "Reachable; certificate trusted ($($c.subject), expires $($c.notAfter))" }
-            else { & $add "Endpoint $e" 'warn' "Reachable; certificate NOT trusted ($($c.policyErrors)). Import the issuing CA, or approve this exact fingerprint with -TrustedThumbprint `"$e=$($c.sha256)`" after verifying it out of band." }
+            else {
+                $names = ''
+                if ("$($c.policyErrors)" -match 'NameMismatch' -and $c.sansRaw) { $names = " It names: $($c.sansRaw)." }
+                & $add "Endpoint $e" 'warn' "Reachable; certificate NOT trusted ($($c.policyErrors)). Import the issuing CA, or approve this exact fingerprint with -TrustedThumbprint `"$e=$($c.sha256)`" after verifying it out of band.$names"
+            }
         }
-        catch { & $add "Endpoint $e" 'fail' "Cannot reach ${e}:443 - $($_.Exception.Message)" }
+        catch { $hp = Split-VsatAddress $e; & $add "Endpoint $e" 'fail' "Cannot reach $($hp.host):$($hp.port) - $($_.Exception.Message)" }
     }
     & $add 'Internet access' 'ok' 'Not required: VSAT performs no downloads, telemetry or online lookups'
     return @($checks)

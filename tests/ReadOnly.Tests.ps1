@@ -56,7 +56,7 @@ Describe 'REST read-only guard' {
     ) { { Assert-VsatRestAllowed -Method $Method -Path $Path } | Should -Throw '*read-only guard*' }
     It 'does not follow redirects and does not use a proxy' {
         if (Initialize-VsatTls) {
-            $h = [VsatTls]::CreateHandler($null)
+            $h = $script:VsatTlsType::CreateHandler($null)
             $h.AllowAutoRedirect | Should -BeFalse
             $h.UseProxy | Should -BeFalse
             $h.ServerCertificateCustomValidationCallback | Should -BeNullOrEmpty   # OS trust store validation

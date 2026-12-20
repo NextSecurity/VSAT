@@ -142,8 +142,7 @@ jobs:
         shell: powershell
         run: |
           . .\vsat.ps1 -LibraryMode
-          [void](Initialize-VsatTls)
-          $ok = [bool]('VsatTls' -as [type])
+          [void](Initialize-VsatTls); $ok = [bool]$script:VsatTlsType
           "TLS helper available: $ok"
           if (-not $ok) { $script:VsatLog | Format-List | Out-String; throw 'VsatTls did not compile on Windows PowerShell 5.1; certificate pinning would be disabled' }
       - uses: actions/upload-artifact@v4

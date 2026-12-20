@@ -7,6 +7,8 @@
 
 $script:VsatPins = @{}
 $script:VsatPinTypeLoaded = $false
+$script:VsatTlsType = $null
+$script:VsatTlsError = ''
 $script:VsatRestAllowlist = @(
     @{ Method = 'POST';   Path = '/api/session/create' }    # NSX session login
     @{ Method = 'POST';   Path = '/api/session/destroy' }   # NSX session logout
@@ -23,11 +25,10 @@ function Initialize-VsatTls {
     if ($PSVersionTable.PSEdition -eq 'Desktop') { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 }
     try {
         if ($PSVersionTable.PSVersion.Major -lt 6) { Add-Type -AssemblyName System.Net.Http }
-        if (-not ('VsatTls' -as [type])) {
-            $refs = @('System.Net.Http', 'System.Net.Primitives', 'System.Net.Security', 'System.Net.Sockets', 'System.Security.Cryptography.X509Certificates', 'System.Security.Cryptography', 'System.Runtime', 'System.Collections')
-            # .NET Framework has no such facade assemblies: the same types live in System.dll, System.Net.Http.dll and mscorlib.
-            if ($PSVersionTable.PSEdition -eq 'Desktop') { $refs = @('System.Net.Http', 'System') }
-            $src = @'
+        $refs = @('System.Net.Http', 'System.Net.Primitives', 'System.Net.Security', 'System.Net.Sockets', 'System.Security.Cryptography.X509Certificates', 'System.Security.Cryptography', 'System.Runtime', 'System.Collections')
+        # .NET Framework has no such facade assemblies: the same types live in System.dll, System.Net.Http.dll and mscorlib.
+        if ($PSVersionTable.PSEdition -eq 'Desktop') { $refs = @('System.Net.Http', 'System') }
+        $src = @'
 using System;
 using System.Net.Http;
 using System.Net.Security;
@@ -35,7 +36,7 @@ using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-public static class VsatTls {
+public static class __VSATTLS__ {
     public static string Sha256(X509Certificate cert) {
         using (var sha = SHA256.Create()) {
             return BitConverter.ToString(sha.ComputeHash(cert.GetRawCertData())).Replace("-", "").ToLowerInvariant();
@@ -71,23 +72,31 @@ public static class VsatTls {
                 ssl.ReadTimeout = timeoutMs; ssl.WriteTimeout = timeoutMs;
                 if (tls12) ssl.AuthenticateAsClient(host, null, SslProtocols.Tls12, false); else ssl.AuthenticateAsClient(host);
                 var c2 = new X509Certificate2(seen);
-                return new string[] { Sha256(seen), c2.Subject, c2.Issuer, c2.NotAfter.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"), seenErrors.ToString() };
+                string sans = "";
+                foreach (X509Extension ext in c2.Extensions) { if (ext.Oid != null && ext.Oid.Value == "2.5.29.17") sans = ext.Format(false); }
+                return new string[] { Sha256(seen), c2.Subject, c2.Issuer, c2.NotAfter.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"), seenErrors.ToString(), sans };
             }
         }
     }
 }
 '@
-            Add-Type -TypeDefinition $src -Language CSharp -ReferencedAssemblies $refs -ErrorAction Stop -WarningAction SilentlyContinue 2>$null
+        # An older VSAT in the same session may have loaded a different helper; a name per source keeps them apart.
+        $name = 'VsatTls_' + (Get-VsatSha256 -Text $src).Substring(0, 12)
+        if (-not ($name -as [type])) {
+            Add-Type -TypeDefinition $src.Replace('__VSATTLS__', $name) -Language CSharp -ReferencedAssemblies $refs -ErrorAction Stop -WarningAction SilentlyContinue 2>$null
         }
+        $script:VsatTlsType = $name -as [type]
         $script:VsatPinTypeLoaded = $true
         return $true
     }
     catch {
         if ($_.Exception.Message -match 'ServerCertificateCustomValidationCallback') {
             $fw = if ('System.Runtime.InteropServices.RuntimeInformation' -as [type]) { [System.Runtime.InteropServices.RuntimeInformation]::FrameworkDescription } else { 'a .NET Framework older than 4.7.1' }
+            $script:VsatTlsError = "Certificate pinning needs .NET Framework 4.7.1 or later on Windows PowerShell 5.1 (this machine has $fw)."
             Write-VsatLog -Level warn -Source 'tls' -Message "Certificate pinning needs .NET Framework 4.7.1 or later on Windows PowerShell 5.1 (this machine has $fw). Install it, or use PowerShell 7.4+. Certificate pinning disabled; OS trust store is still enforced."
             return $false
         }
+        $script:VsatTlsError = "TLS helper unavailable (Add-Type blocked?): $($_.Exception.Message)"
         Write-VsatLog -Level warn -Source 'tls' -Message "TLS helper unavailable (Add-Type blocked?): $($_.Exception.Message). Certificate pinning disabled; OS trust store is still enforced."
         return $false
     }
@@ -149,8 +158,8 @@ function Get-VsatCertificateInfo {
     if (-not (Initialize-VsatTls)) { return $null }
     $a = Split-VsatAddress $HostName
     if ($Port -eq 0) { $Port = $a.port }
-    $r = [VsatTls]::Probe($a.host, $Port, 8000, ($PSVersionTable.PSEdition -eq 'Desktop'))
-    return [ordered]@{ sha256 = $r[0]; subject = $r[1]; issuer = $r[2]; notAfter = $r[3]; policyErrors = $r[4]; trusted = ($r[4] -eq 'None') }
+    $r = $script:VsatTlsType::Probe($a.host, $Port, 8000, ($PSVersionTable.PSEdition -eq 'Desktop'))
+    return [ordered]@{ sha256 = $r[0]; subject = $r[1]; issuer = $r[2]; notAfter = $r[3]; policyErrors = $r[4]; trusted = ($r[4] -eq 'None'); sansRaw = $r[5] }
 }
 
 function Assert-VsatRestAllowed {
@@ -176,7 +185,8 @@ function New-VsatRestSession {
     }
     else {
         $pin = $script:VsatPins[$Address.ToLowerInvariant()]
-        $handler = [VsatTls]::CreateHandler($pin)
+        if ($pin) { Write-VsatLog -Source 'tls' -Message "Using operator-approved TLS certificate pin for $Address (this session only)." }
+        $handler = $script:VsatTlsType::CreateHandler($pin)
     }
     $client = New-Object System.Net.Http.HttpClient($handler)
     $client.Timeout = [TimeSpan]::FromSeconds($script:VsatRestTimeoutSec)

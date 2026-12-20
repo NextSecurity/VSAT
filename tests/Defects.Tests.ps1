@@ -173,7 +173,7 @@ Describe 'Windows PowerShell 5.1: TLS 1.2 for NSX/vCenter connections' {
     It 'the certificate probe (-Doctor, pin check) pins TLS 1.2 only on Windows PowerShell (Desktop) and never names Tls13' {
         $src = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'src/30-Transport.ps1'))
         $src | Should -Match 'if \(tls12\) ssl\.AuthenticateAsClient\(host, null, SslProtocols\.Tls12, false\); else ssl\.AuthenticateAsClient\(host\);'
-        $src | Should -Match '\[VsatTls\]::Probe\(\$a\.host, \$Port, 8000, \(\$PSVersionTable\.PSEdition -eq ''Desktop''\)\)'
+        $src | Should -Match '\$script:VsatTlsType::Probe\(\$a\.host, \$Port, 8000, \(\$PSVersionTable\.PSEdition -eq ''Desktop''\)\)'
         $src | Should -Not -Match 'Tls13'
     }
     It 'names the .NET Framework 4.7.1 requirement when the pinning callback does not compile' {
@@ -189,5 +189,40 @@ Describe 'Windows PowerShell 5.1: TLS 1.2 for NSX/vCenter connections' {
     It 'vCenter (PowerCLI) runs Initialize-VsatTls before Connect-VIServer, with or without a pin' {
         $src = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'src/40-CollectVSphere.ps1'))
         $src | Should -Match '\[void\]\(Initialize-VsatTls\)[^\n]*\n\s*\$conn = Connect-VIServer'
+    }
+}
+
+Describe 'Stale TLS helper from an older VSAT' {
+    It 'probes with the 3.1 helper when a 2.7-shaped VsatTls is already loaded' {
+        $old = 'public static class VsatTls { public static string[] Probe(string host, int port, int timeoutMs) { return new string[] { "old" }; } }'
+        $code = "Add-Type -TypeDefinition '$old'; . '$($script:VsatScript)' -LibraryMode; `$script:VsatQuiet = `$true; " +
+            'try { [void](Get-VsatCertificateInfo -HostName "127.0.0.1:1"); "probe=ok" } catch { "probe=" + $_.Exception.Message }; "type=" + $script:VsatTlsType.Name'
+        $out = (& $script:Shell -NoProfile -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code)))) -join "`n"
+        $out | Should -Not -Match 'Cannot find an overload'
+        $out | Should -Match 'type=VsatTls_[0-9a-f]{12}'
+    }
+    It 'logs the operator-approved pin when an NSX session uses one' {
+        $saved = $script:VsatPins
+        try {
+            $script:VsatPins = @{ 'nsx01.test' = ('ab' * 32) }
+            if (Initialize-VsatTls) {
+                $s = New-VsatRestSession -Address 'nsx01.test' -Kind nsx
+                ($script:VsatLog | Select-Object -Last 1).message | Should -Be 'Using operator-approved TLS certificate pin for nsx01.test (this session only).'
+                $s.client.Dispose()
+            }
+        }
+        finally { $script:VsatPins = $saved }
+    }
+}
+Describe 'Doctor endpoint message keeps the given port' {
+    It 'prints host:port once' {
+        Mock Get-VsatCertificateInfo { throw 'boom' }
+        $c = @(Invoke-VsatDoctor -Endpoints @('nsx01.test:8443')) | Where-Object { $_.name -eq 'Endpoint nsx01.test:8443' }
+        $c.detail | Should -Be 'Cannot reach nsx01.test:8443 - boom'
+    }
+    It 'names the SANs the certificate carries on a name mismatch' {
+        Mock Get-VsatCertificateInfo { [ordered]@{ sha256 = ('ab' * 32); subject = 'CN=other'; issuer = 'CN=ca'; notAfter = 'x'; policyErrors = 'RemoteCertificateNameMismatch'; trusted = $false; sansRaw = 'DNS Name=other.test' } }
+        $c = @(Invoke-VsatDoctor -Endpoints @('nsx01.test')) | Where-Object { $_.name -eq 'Endpoint nsx01.test' }
+        $c.detail | Should -Match 'It names: DNS Name=other\.test\.$'
     }
 }
