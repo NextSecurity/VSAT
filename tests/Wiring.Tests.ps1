@@ -19,7 +19,15 @@ Describe 'Failure wiring' {
         $script:VsatProblems[0].marker | Should -Be 'VSAT-ERR-0001'
         $script:VsatProblems[0].phase | Should -Be 'connect'
         $script:VsatProblems[0].facts.sha256 | Should -Be ('ab' * 32)
+        [void](Connect-VsatTarget -Evidence $ev -Target @{ type = 'nsx'; address = 'nsx01.test'; credential = $script:Cred })
         Should -Invoke Get-VsatCertificateInfo -Exactly 1
+    }
+    It 'keeps the connect error, not the probe error, when the certificate read also fails' {
+        Mock Connect-VsatNsx { throw 'Connection to nsx01.test failed: RemoteCertificateNameMismatch' }
+        Mock Get-VsatCertificateInfo { throw 'probe broke' }
+        [void](Connect-VsatTarget -Evidence (New-VsatEvidence -Mode live) -Target @{ type = 'nsx'; address = 'nsx01.test'; credential = $script:Cred })
+        $script:VsatProblems[0].text | Should -Match 'RemoteCertificateNameMismatch'
+        $script:VsatProblems[0].text | Should -Not -Match 'probe broke'
     }
     It 'masks the login account in the log entry of a connect failure' {
         Mock Connect-VsatNsx { throw 'NSX rejected the login for CORP\jdoe-adm' }
