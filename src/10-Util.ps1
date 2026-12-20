@@ -21,6 +21,9 @@ function Protect-VsatText {
     # Generic token/credential shapes that can appear in exception text.
     $out = [regex]::Replace($out, '(?i)(authorization|proxy-authorization)(\s*[:=]\s*)(?:(?:basic|bearer|negotiate|ntlm|digest)\s+)?[^\s";,&]+', '$1$2********')
     $out = [regex]::Replace($out, '(?i)(x-xsrf-token|vmware-api-session-id|cookie|set-cookie|password|passwd|j_password|secret|token)(\s*[:=]\s*)("?)[^\s";,&]+', '$1$2$3********')
+    $out = [regex]::Replace($out, '(?i)(jsessionid|x-api-key|api[-_]?key)(\s*[:=]\s*)("?)[^\s";,&]+', '$1$2$3********')
+    $out = [regex]::Replace($out, '(?i)\b(bearer)\s+[^\s";,&]+', '$1 ********')
+    $out = [regex]::Replace($out, '(?i)\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]*@', '$1********@')
     # Terminal control characters from untrusted content must not reach the console.
     $out = [regex]::Replace($out, '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\x9B]', '?')
     return $out
@@ -29,24 +32,57 @@ function Protect-VsatText {
 function Get-VsatUtcNow { [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') }
 
 function Write-VsatLog {
+    # With -ErrorRecord the entry also gets a marker, a detail block for collection.log and a
+    # problem record (src/11-ErrorDetail.ps1). Building those never throws: on any error the
+    # plain entry is logged as before.
     param(
         [Parameter(Mandatory)][string]$Message,
         [ValidateSet('info', 'warn', 'error', 'debug')][string]$Level = 'info',
-        [string]$Source = 'vsat'
+        [string]$Source = 'vsat',
+        [System.Management.Automation.ErrorRecord]$ErrorRecord,
+        [string]$Target, [string]$TargetType, [string]$Operation, [string]$Phase,
+        [int]$ElapsedMs = -1, [hashtable]$Facts, [string]$ProblemId
     )
     $safe = Protect-VsatText $Message
     $entry = [ordered]@{ t = (Get-VsatUtcNow); level = $Level; source = $Source; message = $safe }
-    $script:VsatLog.Add($entry)
-    if ($script:VsatProgress) {
-        [void]$script:VsatProgress.log.Add($entry)
-        while ($script:VsatProgress.log.Count -gt 200) { $script:VsatProgress.log.RemoveAt(0) }
+    if ($ErrorRecord) {
+        try {
+            $d = Get-VsatErrorDetail -ErrorRecord $ErrorRecord -Target $Target -TargetType $TargetType -Operation $Operation -Phase $Phase -ElapsedMs $ElapsedMs -Facts $Facts
+            $script:VsatMarkerSeq++
+            $marker = 'VSAT-ERR-{0:D4}' -f $script:VsatMarkerSeq
+            $script:VsatDetailCount++
+            $detail = if ($script:VsatDetailCount -le 50) { Protect-VsatDetailText $d.detail }
+            elseif ($script:VsatDetailCount -eq 51) { '(detail limit reached; the first 50 failures are detailed above)' }
+            else { $null }
+            if ($detail -and $detail.Length -gt 8000) { $detail = $detail.Substring(0, 8000) }
+            Add-VsatProblem -Phase $(if ($Phase) { $Phase } else { 'run' }) -Message $Message -Target $Target -TargetType $TargetType -Id $ProblemId -Operation $Operation -Marker $marker -Text $d.text -Status (Get-VsatErrorClass $ErrorRecord) -Facts $d.facts
+            # The failure message often quotes the account name; the console keeps it, the log does not.
+            $entry.message = Protect-VsatDetailText $Message
+            $entry.marker = $marker
+            if ($detail) { $entry.detail = $detail }
+            $ErrorRecord.Exception.Data['vsat.logged'] = $true
+        }
+        catch { $entry = [ordered]@{ t = $entry.t; level = $Level; source = $Source; message = $safe } }
     }
-    if ($script:VsatLogFile) {
-        try { Add-Content -LiteralPath $script:VsatLogFile -Value ("{0} [{1}] {2}: {3}" -f $entry.t, $Level, $Source, $safe) -Encoding UTF8 } catch { }
-    }
+    Add-VsatLogEntry $entry
     if (-not $script:VsatQuiet -and $Level -ne 'debug') {
         $color = switch ($Level) { 'warn' { 'Yellow' } 'error' { 'Red' } default { 'Gray' } }
         Write-VsatConsoleLine -Text ("[{0}] {1}" -f $Source, $safe) -Color $color
+    }
+}
+
+function Add-VsatLogEntry {
+    # Memory, progress feed (served to the browser, so no detail) and the live collection.log.
+    param([Parameter(Mandatory)]$Entry)
+    $script:VsatLog.Add($Entry)
+    if ($script:VsatProgress) {
+        $feed = $Entry
+        if ($Entry.Contains('detail') -or $Entry.Contains('marker')) { $feed = [ordered]@{ t = $Entry.t; level = $Entry.level; source = $Entry.source; message = $Entry.message } }
+        [void]$script:VsatProgress.log.Add($feed)
+        while ($script:VsatProgress.log.Count -gt 200) { $script:VsatProgress.log.RemoveAt(0) }
+    }
+    if ($script:VsatLogFile) {
+        try { Add-Content -LiteralPath $script:VsatLogFile -Value (Format-VsatLogEntry $Entry) -Encoding UTF8 } catch { }
     }
 }
 

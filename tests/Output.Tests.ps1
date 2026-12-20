@@ -48,6 +48,16 @@ Describe 'Outputs' {
         }
         Protect-VsatText 'Authorization: Basic dXNlcjpwYXNz' | Should -Not -Match 'dXNlcjpwYXNz'
     }
+    It 'masks the secret part of <text>' -TestCases @(
+        @{ text = 'Cookie: JSESSIONID=abc123def'; secret = 'abc123def' }
+        @{ text = 'JSESSIONID=abc123def'; secret = 'abc123def' }
+        @{ text = 'failed with Bearer eyJhbGciOi.x.y here'; secret = 'eyJhbGciOi' }
+        @{ text = 'api_key=K1234567'; secret = 'K1234567' }
+        @{ text = 'x-api-key: K1234567'; secret = 'K1234567' }
+        @{ text = 'proxy https://user:pa55@proxy.test:8080 refused'; secret = 'user:pa55' }
+        @{ text = 'vmware-api-session-id: 0f1e2d3c'; secret = '0f1e2d3c' }
+        @{ text = 'Proxy-Authorization: Basic dXNlcjpwYXNz'; secret = 'dXNlcjpwYXNz' }
+    ) { Protect-VsatText $text | Should -Not -Match ([regex]::Escape($secret)) }
     It 'strips terminal control characters from untrusted text' {
         Protect-VsatText ("evil" + [char]27 + "[31mred") | Should -Not -Match ([char]27)
     }
