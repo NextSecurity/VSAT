@@ -203,7 +203,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:VsatVersion = '3.0.1'
-$script:VsatBuildCommit = 'src-2cef1e534200bfbe'
+$script:VsatBuildCommit = 'src-3dc07951425917df'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -242,7 +242,7 @@ function Get-VsatUtcNow { [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') }
 function Write-VsatLog {
     # With -ErrorRecord the entry also gets a marker, a detail block for collection.log and a
     # problem record (src/11-ErrorDetail.ps1). Building those never throws: on any error the
-    # plain entry is logged as before.
+    # plain entry is logged with the reason appended, so a broken detail path is never silent.
     param(
         [Parameter(Mandatory)][string]$Message,
         [ValidateSet('info', 'warn', 'error', 'debug')][string]$Level = 'info',
@@ -270,7 +270,7 @@ function Write-VsatLog {
             if ($detail) { $entry.detail = $detail }
             $ErrorRecord.Exception.Data['vsat.logged'] = $true
         }
-        catch { $entry = [ordered]@{ t = $entry.t; level = $Level; source = $Source; message = $safe } }
+        catch { $entry = [ordered]@{ t = $entry.t; level = $Level; source = $Source; message = "$safe (detail unavailable: $($_.Exception.GetType().FullName): $(Protect-VsatText $_.Exception.Message))" } }
     }
     Add-VsatLogEntry $entry
     if (-not $script:VsatQuiet -and $Level -ne 'debug') {
@@ -613,9 +613,10 @@ function Get-VsatErrorDetail {
     }
 
     # Script positions with the file name only: full paths can hold the user's folder name.
+    # Not [IO.Path]::GetFileName: on .NET Framework (5.1) it throws on the '<No file>' frame.
     $stack = @(([string]$ErrorRecord.ScriptStackTrace) -split '\r?\n' | Where-Object { $_ } | Select-Object -First 25)
     for ($i = 0; $i -lt $stack.Count; $i++) {
-        $s = [regex]::Replace(($stack[$i] -replace '^at ', ''), '(?<=, )(.+?)(?=: line \d+)', { param($m) [IO.Path]::GetFileName($m.Value) })
+        $s = [regex]::Replace(($stack[$i] -replace '^at ', ''), '(?<=, )(.+?)(?=: line \d+)', { param($m) ($m.Value -split '[\\/]')[-1] })
         $lines.Add($(if ($i -eq 0) { "at: $s" } else { "    $s" }))
     }
 
@@ -12369,7 +12370,8 @@ function Get-VsatDiagnosis {
         $title = [string](& $g.entry.title $c)
         if ($title -match '^: ') { $title = $title.Substring(2) }
         if ($title -and $title -cnotmatch '^vCenter\b') { $title = $title.Substring(0, 1).ToUpperInvariant() + $title.Substring(1) }
-        # An object, not a dictionary: a single block must still index as [0] and count as 1.
+        # An object, not a dictionary: a single block must still index as [0]. Wrap calls in @() to
+        # count: Windows PowerShell 5.1 gives a pscustomobject no .Count (PowerShell issue #3671).
         [pscustomobject][ordered]@{ id = $g.entry.id; title = $title; why = $g.why; steps = $g.steps; markers = $g.markers.ToArray(); targets = $g.targets.ToArray() }
     }
 }

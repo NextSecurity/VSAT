@@ -29,7 +29,7 @@ Describe 'Failure detail in the log' {
     It 'falls back to a plain entry when detail building throws' {
         Mock Get-VsatErrorDetail { throw 'detail broke' }
         { try { throw 'boom' } catch { Write-VsatLog -Level error -Message 'x' -ErrorRecord $_ } } | Should -Not -Throw
-        $script:VsatLog[-1].message | Should -Be 'x'
+        $script:VsatLog[-1].message | Should -Be 'x (detail unavailable: System.Management.Automation.RuntimeException: detail broke)'
         $script:VsatLog[-1].Contains('marker') | Should -BeFalse
         Should -Invoke Get-VsatErrorDetail -Times 1 -Exactly
     }

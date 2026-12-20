@@ -34,7 +34,7 @@ function Get-VsatUtcNow { [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') }
 function Write-VsatLog {
     # With -ErrorRecord the entry also gets a marker, a detail block for collection.log and a
     # problem record (src/11-ErrorDetail.ps1). Building those never throws: on any error the
-    # plain entry is logged as before.
+    # plain entry is logged with the reason appended, so a broken detail path is never silent.
     param(
         [Parameter(Mandatory)][string]$Message,
         [ValidateSet('info', 'warn', 'error', 'debug')][string]$Level = 'info',
@@ -62,7 +62,7 @@ function Write-VsatLog {
             if ($detail) { $entry.detail = $detail }
             $ErrorRecord.Exception.Data['vsat.logged'] = $true
         }
-        catch { $entry = [ordered]@{ t = $entry.t; level = $Level; source = $Source; message = $safe } }
+        catch { $entry = [ordered]@{ t = $entry.t; level = $Level; source = $Source; message = "$safe (detail unavailable: $($_.Exception.GetType().FullName): $(Protect-VsatText $_.Exception.Message))" } }
     }
     Add-VsatLogEntry $entry
     if (-not $script:VsatQuiet -and $Level -ne 'debug') {

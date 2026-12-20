@@ -93,7 +93,7 @@ Describe 'Catalog' {
     }
     It 'groups duplicate problems' {
         $p = 'vc01.test', 'vc02.test', 'vc03.test' | ForEach-Object { New-P 'Cannot complete login due to an incorrect user name or password.' -target $_ -type vcenter }
-        $b = Get-VsatDiagnosis -Problems $p -A @{ Server = @('vc01.test', 'vc02.test', 'vc03.test'); Cli = $true }
+        $b = @(Get-VsatDiagnosis -Problems $p -A @{ Server = @('vc01.test', 'vc02.test', 'vc03.test'); Cli = $true })
         $b.Count | Should -Be 1
         $b[0].targets.Count | Should -Be 3
     }

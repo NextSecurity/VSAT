@@ -146,9 +146,10 @@ function Get-VsatErrorDetail {
     }
 
     # Script positions with the file name only: full paths can hold the user's folder name.
+    # Not [IO.Path]::GetFileName: on .NET Framework (5.1) it throws on the '<No file>' frame.
     $stack = @(([string]$ErrorRecord.ScriptStackTrace) -split '\r?\n' | Where-Object { $_ } | Select-Object -First 25)
     for ($i = 0; $i -lt $stack.Count; $i++) {
-        $s = [regex]::Replace(($stack[$i] -replace '^at ', ''), '(?<=, )(.+?)(?=: line \d+)', { param($m) [IO.Path]::GetFileName($m.Value) })
+        $s = [regex]::Replace(($stack[$i] -replace '^at ', ''), '(?<=, )(.+?)(?=: line \d+)', { param($m) ($m.Value -split '[\\/]')[-1] })
         $lines.Add($(if ($i -eq 0) { "at: $s" } else { "    $s" }))
     }
 

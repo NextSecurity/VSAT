@@ -353,7 +353,8 @@ function Get-VsatDiagnosis {
         $title = [string](& $g.entry.title $c)
         if ($title -match '^: ') { $title = $title.Substring(2) }
         if ($title -and $title -cnotmatch '^vCenter\b') { $title = $title.Substring(0, 1).ToUpperInvariant() + $title.Substring(1) }
-        # An object, not a dictionary: a single block must still index as [0] and count as 1.
+        # An object, not a dictionary: a single block must still index as [0]. Wrap calls in @() to
+        # count: Windows PowerShell 5.1 gives a pscustomobject no .Count (PowerShell issue #3671).
         [pscustomobject][ordered]@{ id = $g.entry.id; title = $title; why = $g.why; steps = $g.steps; markers = $g.markers.ToArray(); targets = $g.targets.ToArray() }
     }
 }
