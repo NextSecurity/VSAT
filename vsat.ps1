@@ -203,7 +203,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:VsatVersion = '3.0.1'
-$script:VsatBuildCommit = 'src-d3f74050d1003974'
+$script:VsatBuildCommit = 'src-3b057512834ce725'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -559,6 +559,15 @@ function Get-VsatErrorDetail {
     while ($ex -and $chain.Count -lt 8) { $chain += $ex; $ex = $ex.InnerException }
     if (-not $Operation) { foreach ($e in $chain) { if ($e.Data -and $e.Data['vsat.operation']) { $Operation = [string]$e.Data['vsat.operation']; break } } }
     if ($Operation) { $lines.Add("operation: $Operation") }
+    if ($Target -and $script:VsatRestOperations) {
+        # Entries are "<METHOD> <host><path>" (src/30-Transport.ps1); newest last, so scan back for the last 5 to this host.
+        $recent = @(); $ops = $script:VsatRestOperations
+        for ($i = $ops.Count - 1; $i -ge 0 -and $recent.Count -lt 5; $i--) {
+            $h = (($ops[$i] -split ' ', 2)[-1] -split '/', 2)[0]
+            if ($h -eq $Target) { $recent = @($ops[$i]) + $recent }
+        }
+        if ($recent.Count) { $lines.Add('recent calls: ' + ($recent -join ', ')) }
+    }
     $cmd = $null; if ($ErrorRecord.InvocationInfo -and $ErrorRecord.InvocationInfo.MyCommand) { $cmd = $ErrorRecord.InvocationInfo.MyCommand.Name }
     $fqid = [string]$ErrorRecord.FullyQualifiedErrorId
     # A bare 'throw <exception>' sets the id to the message: name the type instead.
@@ -921,7 +930,12 @@ function Invoke-VsatCollector {
     catch {
         $vsatCollRec.status = Get-VsatErrorClass $_
         $vsatCollRec.error = Protect-VsatText $_.Exception.Message
-        Write-VsatLog -Level warn -Source $VsatCollName -Message "Collector $VsatCollName on $VsatCollEndpoint failed ($($vsatCollRec.status)): $($vsatCollRec.error)"
+        $vsatCollMsg = "Collector $VsatCollName on $VsatCollEndpoint failed ($($vsatCollRec.status)): $($vsatCollRec.error)"
+        if ($vsatCollRec.status -in @('error', 'denied')) {
+            $vsatCollEp = @($VsatCollEvidence.scope.endpoints | Where-Object { $_.id -eq $VsatCollEndpoint })[0]
+            Write-VsatLog -Level warn -Source $VsatCollName -Message $vsatCollMsg -ErrorRecord $_ -Target $vsatCollEp.address -TargetType $vsatCollEp.type -Operation "collector $VsatCollName" -Phase collector
+        }
+        else { Write-VsatLog -Level warn -Source $VsatCollName -Message $vsatCollMsg }
     }
     $vsatCollRec.endedUtc = (Get-VsatUtcNow)
     $VsatCollEvidence.collection.collectors.Add($vsatCollRec)
@@ -1439,9 +1453,11 @@ function Register-VsatPins {
     foreach ($p in @($Pins | ForEach-Object { "$_" -split ',' } | ForEach-Object { $_.Trim() })) {
         if (-not $p) { continue }
         if ($p -match '^\s*([^=\s]+)\s*=\s*(SHA256:[A-Za-z0-9+/]{43}=?)\s*$') { $script:VsatSshPins[$Matches[1].ToLowerInvariant()] = $Matches[2].TrimEnd('='); continue }
-        if ($p -notmatch '^\s*([^=\s]+)\s*=\s*([0-9A-Fa-f:]{64,95})\s*$') { throw "Invalid -TrustedThumbprint '$p'. Expected host=SHA256HEX." }
+        $bad = $null
+        if ($p -notmatch '^\s*([^=\s]+)\s*=\s*([0-9A-Fa-f:]{64,95})\s*$') { $bad = "Invalid -TrustedThumbprint '$p'. Expected host=SHA256HEX." }
+        elseif (($Matches[2] -replace ':', '').Length -ne 64) { $bad = "Invalid SHA-256 fingerprint for $($Matches[1])." }
+        if ($bad) { $x = [System.Exception]::new($bad); $x.Data['vsat.phase'] = 'arguments'; throw $x }
         $hex = ($Matches[2] -replace ':', '').ToLowerInvariant()
-        if ($hex.Length -ne 64) { throw "Invalid SHA-256 fingerprint for $($Matches[1])." }
         $script:VsatPins[(ConvertTo-VsatEndpointAddress $Matches[1])] = $hex
     }
 }
@@ -1537,6 +1553,12 @@ function Invoke-VsatRest {
     )
     Assert-VsatRestAllowed -Method $Method -Path $Path
     $attempt = 0
+    $op = "$Method $(($Path -split '\?')[0])"
+    # Same message text as before; the operation, attempt and HTTP status travel in Exception.Data for the log.
+    $fail = { param([string]$Text, $Inner, $Status)
+        $x = [System.Exception]::new($Text, $Inner); $x.Data['vsat.operation'] = $op; $x.Data['vsat.attempt'] = $attempt
+        if ($Status) { $x.Data['vsat.status'] = [int]$Status }
+        $x }
     while ($true) {
         $attempt++
         $req = New-Object System.Net.Http.HttpRequestMessage((New-Object System.Net.Http.HttpMethod($Method)), ($Session.base + $Path))
@@ -1552,7 +1574,7 @@ function Invoke-VsatRest {
         catch {
             $inner = $_.Exception
             while ($inner.InnerException) { $inner = $inner.InnerException }
-            throw "Connection to $($Session.address) failed: $($inner.Message)"
+            throw (& $fail "Connection to $($Session.address) failed: $($inner.Message)" $_.Exception)
         }
         finally { $req.Dispose() }
         $code = [int]$resp.StatusCode
@@ -1567,16 +1589,16 @@ function Invoke-VsatRest {
         }
         if ($code -ge 300 -and $code -lt 400) {
             $resp.Dispose()
-            throw "Endpoint $($Session.address) returned redirect $code for $Path; redirects are not followed to protect credentials."
+            throw (& $fail "Endpoint $($Session.address) returned redirect $code for $Path; redirects are not followed to protect credentials." $null $code)
         }
         $len = $resp.Content.Headers.ContentLength
-        if ($len -and $len -gt $script:VsatRestMaxBytes) { $resp.Dispose(); throw "Response from $Path exceeds size limit." }
+        if ($len -and $len -gt $script:VsatRestMaxBytes) { $resp.Dispose(); throw (& $fail "Response from $Path exceeds size limit." $null $code) }
         $text = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
-        if ($text.Length -gt $script:VsatRestMaxBytes) { $resp.Dispose(); throw "Response from $Path exceeds size limit." }
+        if ($text.Length -gt $script:VsatRestMaxBytes) { $resp.Dispose(); throw (& $fail "Response from $Path exceeds size limit." $null $code) }
         if ($code -ge 400) {
             $resp.Dispose()
             $snippet = if ($text.Length -gt 300) { $text.Substring(0, 300) } else { $text }
-            throw ("HTTP {0} {1} on {2}: {3}" -f $code, $resp.ReasonPhrase, ($Path -split '\?')[0], (Protect-VsatText $snippet))
+            throw (& $fail ("HTTP {0} {1} on {2}: {3}" -f $code, $resp.ReasonPhrase, ($Path -split '\?')[0], (Protect-VsatText $snippet)) $null $code)
         }
         if ($Raw) { $out = @{ status = $code; headers = $resp.Headers; body = $text }; $resp.Dispose(); return $out }
         $resp.Dispose()
@@ -1682,7 +1704,12 @@ function Connect-VsatVSphere {
         }
         $hp = Split-VsatAddress $Address
         [void](Initialize-VsatTls)   # Windows PowerShell 5.1: enable TLS 1.2 before PowerCLI connects, even without a pin.
-        $conn = Connect-VIServer -Server $hp.host -Port $hp.port -Credential $Credential -Protocol https -NotDefault -ErrorAction Stop -WarningAction SilentlyContinue
+        try { $conn = Connect-VIServer -Server $hp.host -Port $hp.port -Credential $Credential -Protocol https -NotDefault -ErrorAction Stop -WarningAction SilentlyContinue }
+        catch {
+            # For the detail block in collection.log (Get-VsatErrorDetail reads it).
+            try { $_.Exception.Data['vsat.operation'] = "Connect-VIServer -Server $($hp.host) -Port $($hp.port) -Protocol https" } catch { }
+            throw
+        }
     }
     finally {
         if ($pin) { Set-PowerCLIConfiguration -Scope Session -InvalidCertificateAction $(if ($restore) { $restore } else { 'Unset' }) -Confirm:$false -ErrorAction SilentlyContinue | Out-Null }
@@ -12394,6 +12421,7 @@ function Get-VsatFixHint {
 #region Orchestration
 
 $script:VsatSessions = [ordered]@{}
+$script:VsatProbedHosts = @{}   # hosts whose TLS certificate was already read after a connect failure
 
 function Get-VsatScopeFile {
     param([string]$Path)
@@ -12412,6 +12440,8 @@ function Connect-VsatTarget {
     $key = "$($Target.type)|$($Target.address)"
     if ($script:VsatSessions.Contains($key) -and $script:VsatSessions[$key].connected) { return $ep }
     Update-VsatProgress -Message "Connecting to $($Target.address)"
+    if ($Target.credential) { Register-VsatAccountName $Target.credential.UserName }
+    $sw = [Diagnostics.Stopwatch]::StartNew()
     try {
         if ($Target.thumbprint) { Register-VsatPins @("$($Target.address)=$($Target.thumbprint)") }
         if ($Target.type -eq 'nsx') { $sess = Connect-VsatNsx -Address $Target.address -Credential $Target.credential; $script:VsatSessions[$key] = @{ connected = $true; kind = 'nsx'; session = $sess; endpointId = $ep.id } }
@@ -12424,7 +12454,13 @@ function Connect-VsatTarget {
         $ep.status = 'failed'
         $ep.errors.Add($msg)
         Complete-VsatStep -Status failed
-        Write-VsatLog -Level error -Source 'session' -Message "Cannot connect to $($Target.type) $($Target.address): $msg"
+        $facts = $null
+        if ($_.Exception.Message -match 'RemoteCertificate|SSL|certificate|trust relationship' -and $Target.type -in @('nsx', 'vcenter', 'esxi') -and -not $script:VsatProbedHosts.ContainsKey($Target.address)) {
+            # One read of the presented certificate, so the log and the fix can name the mismatch.
+            $script:VsatProbedHosts[$Target.address] = $true
+            try { $facts = Get-VsatCertificateInfo -HostName $Target.address } catch { $facts = $null }
+        }
+        Write-VsatLog -Level error -Source 'session' -Message "Cannot connect to $($Target.type) $($Target.address): $msg" -ErrorRecord $_ -Target $Target.address -TargetType $Target.type -Phase connect -ElapsedMs ([int]$sw.ElapsedMilliseconds) -Facts $facts
     }
     return $ep
 }
@@ -12479,6 +12515,8 @@ function Invoke-VsatLiveCollection {
 function Invoke-VsatPlatformCollection {
     # Hyper-V and KVM: live collection or import of offline collector output.
     param([Parameter(Mandatory)]$Evidence, [Parameter(Mandatory)][hashtable]$A)
+    Register-VsatAccountName $A.KvmUser
+    if ($A.HyperVCredential) { Register-VsatAccountName $A.HyperVCredential.UserName }
     $script:VsatProgress.totalSteps += @($A.HyperVServer + $A.HyperVEvidence + $A.KvmServer + $A.KvmEvidence | Where-Object { $_ }).Count
     foreach ($s in @($A.HyperVServer | Where-Object { $_ })) {
         $ep = Add-VsatEndpoint -Evidence $Evidence -Type hyperv -Address $s.ToLowerInvariant()
@@ -12565,6 +12603,7 @@ function Write-VsatCollectSummary {
     Write-Host ' Send only assessment.vsat.zip to your auditor. It contains sensitive infrastructure data.' -ForegroundColor Cyan
     foreach ($f in @($Files)) { Write-Host ("   {0}" -f (Join-Path $OutputDir $f)) }
     Write-VsatTimingTable
+    Show-VsatDiagnosis -A $script:VsatArgs -ExitCode (Get-VsatCollectOnlyExitCode -Evidence $Evidence)
     Write-VsatReceiptLine $Receipt
 }
 
@@ -12609,6 +12648,7 @@ function Write-VsatSummary {
     foreach ($line in @($script:VsatSummaryLines)) {
         try { $null = & $line $Results } catch { Write-VsatLog -Level warn -Source 'summary' -Message "Summary line failed: $(Protect-VsatText $_.Exception.Message)" }
     }
+    Show-VsatDiagnosis -A $script:VsatArgs -ExitCode $st.exitCode
     Write-VsatReceiptLine $Receipt
     Write-Host ''
 }
@@ -12728,6 +12768,7 @@ function Get-VsatCliTargets {
 function Invoke-VsatMain {
     # The finally also runs on a fatal error or Ctrl+C, so the live line never outlives the run.
     param([hashtable]$A)
+    Reset-VsatProblems; $script:VsatDiagnosisShown = $false; $script:VsatLogFile = $null; $script:VsatUiMode = $false; $script:VsatProbedHosts = @{}; $script:VsatStage = $null
     try { Invoke-VsatMainBody -A $A }
     finally { Stop-VsatProgressRenderer }
 }
@@ -12769,11 +12810,20 @@ function Invoke-VsatMainBody {
     if ($A.AuditPack -and $A.CollectOnly -and -not $A.Replay) { Write-VsatLog -Level warn -Source 'audit-pack' -Message '-AuditPack has no effect with -CollectOnly (no findings); replay the package with -AuditPack' }
     $engagement = if ($A.EngagementStart) { Resolve-VsatEngagementStart -Value $A.EngagementStart -RunStartUtc (Get-VsatUtcNow) } else { $null }
 
-    $outDir = Resolve-VsatOutputDir $A.OutputPath
-    [void](New-Item -ItemType Directory -Path $outDir -Force)
-    [void](Protect-VsatDirectory -Path $outDir)
+    $outDir = $null
+    try {
+        $outDir = Resolve-VsatOutputDir $A.OutputPath
+        [void](New-Item -ItemType Directory -Path $outDir -Force)
+        [void](Protect-VsatDirectory -Path $outDir)
+    }
+    catch {
+        Add-VsatProblem -Phase output -Id output-folder -Message $_.Exception.Message -Target $(if ($outDir) { $outDir } else { [string]$A.OutputPath })
+        $_.Exception.Data['vsat.logged'] = $true
+        throw
+    }
     $script:VsatLogFile = Join-Path $outDir 'collection.log'
     Write-VsatLog -Message "VSAT $($script:VsatVersion) starting; output: $outDir"
+    Write-VsatEnvironmentHeader -A $A
     $baseline = Read-VsatBaseline $A.Baseline
 
     if ($A.Replay -or $A.VerifyEvidence) {
@@ -12784,9 +12834,10 @@ function Invoke-VsatMainBody {
         if ($A.Receipt) {
             # Verified before the package is opened: a mismatch never produces a report.
             try { $receiptCheck = Test-VsatReplayReceipt -Path $A.Replay -Code $A.Receipt }
-            catch { Write-VsatLog -Level error -Source 'receipt' -Message $_.Exception.Message; Write-Host (" RECEIPT NOT VERIFIED: {0}" -f (Protect-VsatText $_.Exception.Message)) -ForegroundColor Red; return 3 }
+            catch { Write-VsatLog -Level error -Source 'receipt' -Message $_.Exception.Message; Add-VsatProblem -Phase receipt -Id receipt -Message $_.Exception.Message; Write-Host (" RECEIPT NOT VERIFIED: {0}" -f (Protect-VsatText $_.Exception.Message)) -ForegroundColor Red; return 3 }
             if (-not $receiptCheck.verified) {
                 Write-VsatLog -Level error -Source 'receipt' -Message "Receipt mismatch: $($A.Replay) has receipt $($receiptCheck.actual), expected $($receiptCheck.code). This is not the package from that session, or it was changed."
+                Add-VsatProblem -Phase receipt -Id receipt -Message "This package has receipt $($receiptCheck.actual), expected $($receiptCheck.code)."
                 Write-Host (" RECEIPT MISMATCH: this package has {0}, expected {1}. It is not the package from that session, or it was changed." -f $receiptCheck.actual, $receiptCheck.code) -ForegroundColor Red
                 return 3
             }
@@ -12838,7 +12889,7 @@ function Invoke-VsatMainBody {
         $otherPlatforms = @($A.HyperVServer) + @($A.HyperVEvidence) + @($A.KvmServer) + @($A.KvmEvidence) | Where-Object { $_ }
         $interactive = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and -not $otherPlatforms.Count
         if ($A.Guided) {
-            if ($otherPlatforms.Count) { Write-Host '-Guided supports vCenter and NSX targets. Use -Cli for Hyper-V and KVM.' -ForegroundColor Red; return 3 }
+            if ($otherPlatforms.Count) { $m = '-Guided supports vCenter and NSX targets. Use -Cli for Hyper-V and KVM.'; Add-VsatProblem -Phase arguments -Id arguments -Message $m; Write-Host $m -ForegroundColor Red; return 3 }
             # Addresses and certificate approval come before any credential prompt.
             $guided = Invoke-VsatGuidedPins -A $A -Scope $scope -Interactive:$interactive
             if ($null -ne $guided) { return $guided }
@@ -12904,7 +12955,7 @@ function Invoke-VsatGuidedPins {
     # the untrusted ones only after the operator types YES. Returns $null to continue the run,
     # 3 when certificates cannot be checked, or 4 when the operator stops.
     param([Parameter(Mandatory)][hashtable]$A, $Scope, [switch]$Interactive)
-    if (-not $Interactive) { Write-Host '-Guided needs an interactive console. Run it in a PowerShell window, or use -Cli with -TrustedThumbprint.' -ForegroundColor Red; return 3 }
+    if (-not $Interactive) { $m = '-Guided needs an interactive console. Run it in a PowerShell window, or use -Cli with -TrustedThumbprint.'; Add-VsatProblem -Phase arguments -Id arguments -Message $m; Write-Host $m -ForegroundColor Red; return 3 }
     $inScope = { param([string[]]$Types) @(Get-VsatProp $Scope 'endpoints' @() | Where-Object { $_.type -in $Types } | ForEach-Object { $_.address }) }
     if (-not @(@($A.Server) + (& $inScope 'vcenter', 'esxi') | Where-Object { $_ }).Count) {
         $in = Read-Host 'vCenter or ESXi address (host, IP, host:port or https://host)'
@@ -12920,8 +12971,14 @@ function Invoke-VsatGuidedPins {
     $approve = @()
     foreach ($e in $addresses) {
         try { $c = Get-VsatCertificateInfo -HostName $e }
-        catch { Write-Host ("Cannot reach {0}: {1}" -f $e, (Protect-VsatText $_.Exception.Message)) -ForegroundColor Red; return 3 }
-        if (-not $c) { Write-Host 'Cannot check certificate fingerprints on this machine (TLS helper unavailable). Run .\vsat.ps1 -Doctor, or pass -TrustedThumbprint yourself.' -ForegroundColor Red; return 3 }
+        catch {
+            Write-VsatLog -Level debug -Source 'guided' -Message "Cannot check the TLS certificate on $e" -ErrorRecord $_ -Target $e -Phase guided-probe
+            Write-Host ("Cannot reach {0}: {1}" -f $e, (Protect-VsatText $_.Exception.Message)) -ForegroundColor Red; return 3
+        }
+        if (-not $c) {
+            Add-VsatProblem -Phase guided-probe -Id tls-helper -Target $e -Message $(if ($script:VsatTlsError) { $script:VsatTlsError } else { 'TLS helper unavailable.' })
+            Write-Host 'Cannot check certificate fingerprints on this machine (TLS helper unavailable). Run .\vsat.ps1 -Doctor, or pass -TrustedThumbprint yourself.' -ForegroundColor Red; return 3
+        }
         if ($c.trusted) { Write-Host ("{0}: certificate trusted by this machine ({1}, expires {2})" -f $e, (Protect-VsatText $c.subject), $c.notAfter) -ForegroundColor Green; continue }
         Write-Host ("{0}: certificate NOT trusted by this machine ({1})" -f $e, (Protect-VsatText $c.policyErrors)) -ForegroundColor Yellow
         Write-Host ("  Subject: {0}" -f (Protect-VsatText $c.subject))

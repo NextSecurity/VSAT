@@ -1,6 +1,7 @@
 #region Orchestration
 
 $script:VsatSessions = [ordered]@{}
+$script:VsatProbedHosts = @{}   # hosts whose TLS certificate was already read after a connect failure
 
 function Get-VsatScopeFile {
     param([string]$Path)
@@ -19,6 +20,8 @@ function Connect-VsatTarget {
     $key = "$($Target.type)|$($Target.address)"
     if ($script:VsatSessions.Contains($key) -and $script:VsatSessions[$key].connected) { return $ep }
     Update-VsatProgress -Message "Connecting to $($Target.address)"
+    if ($Target.credential) { Register-VsatAccountName $Target.credential.UserName }
+    $sw = [Diagnostics.Stopwatch]::StartNew()
     try {
         if ($Target.thumbprint) { Register-VsatPins @("$($Target.address)=$($Target.thumbprint)") }
         if ($Target.type -eq 'nsx') { $sess = Connect-VsatNsx -Address $Target.address -Credential $Target.credential; $script:VsatSessions[$key] = @{ connected = $true; kind = 'nsx'; session = $sess; endpointId = $ep.id } }
@@ -31,7 +34,13 @@ function Connect-VsatTarget {
         $ep.status = 'failed'
         $ep.errors.Add($msg)
         Complete-VsatStep -Status failed
-        Write-VsatLog -Level error -Source 'session' -Message "Cannot connect to $($Target.type) $($Target.address): $msg"
+        $facts = $null
+        if ($_.Exception.Message -match 'RemoteCertificate|SSL|certificate|trust relationship' -and $Target.type -in @('nsx', 'vcenter', 'esxi') -and -not $script:VsatProbedHosts.ContainsKey($Target.address)) {
+            # One read of the presented certificate, so the log and the fix can name the mismatch.
+            $script:VsatProbedHosts[$Target.address] = $true
+            try { $facts = Get-VsatCertificateInfo -HostName $Target.address } catch { $facts = $null }
+        }
+        Write-VsatLog -Level error -Source 'session' -Message "Cannot connect to $($Target.type) $($Target.address): $msg" -ErrorRecord $_ -Target $Target.address -TargetType $Target.type -Phase connect -ElapsedMs ([int]$sw.ElapsedMilliseconds) -Facts $facts
     }
     return $ep
 }
@@ -86,6 +95,8 @@ function Invoke-VsatLiveCollection {
 function Invoke-VsatPlatformCollection {
     # Hyper-V and KVM: live collection or import of offline collector output.
     param([Parameter(Mandatory)]$Evidence, [Parameter(Mandatory)][hashtable]$A)
+    Register-VsatAccountName $A.KvmUser
+    if ($A.HyperVCredential) { Register-VsatAccountName $A.HyperVCredential.UserName }
     $script:VsatProgress.totalSteps += @($A.HyperVServer + $A.HyperVEvidence + $A.KvmServer + $A.KvmEvidence | Where-Object { $_ }).Count
     foreach ($s in @($A.HyperVServer | Where-Object { $_ })) {
         $ep = Add-VsatEndpoint -Evidence $Evidence -Type hyperv -Address $s.ToLowerInvariant()
@@ -172,6 +183,7 @@ function Write-VsatCollectSummary {
     Write-Host ' Send only assessment.vsat.zip to your auditor. It contains sensitive infrastructure data.' -ForegroundColor Cyan
     foreach ($f in @($Files)) { Write-Host ("   {0}" -f (Join-Path $OutputDir $f)) }
     Write-VsatTimingTable
+    Show-VsatDiagnosis -A $script:VsatArgs -ExitCode (Get-VsatCollectOnlyExitCode -Evidence $Evidence)
     Write-VsatReceiptLine $Receipt
 }
 
@@ -216,6 +228,7 @@ function Write-VsatSummary {
     foreach ($line in @($script:VsatSummaryLines)) {
         try { $null = & $line $Results } catch { Write-VsatLog -Level warn -Source 'summary' -Message "Summary line failed: $(Protect-VsatText $_.Exception.Message)" }
     }
+    Show-VsatDiagnosis -A $script:VsatArgs -ExitCode $st.exitCode
     Write-VsatReceiptLine $Receipt
     Write-Host ''
 }
@@ -335,6 +348,7 @@ function Get-VsatCliTargets {
 function Invoke-VsatMain {
     # The finally also runs on a fatal error or Ctrl+C, so the live line never outlives the run.
     param([hashtable]$A)
+    Reset-VsatProblems; $script:VsatDiagnosisShown = $false; $script:VsatLogFile = $null; $script:VsatUiMode = $false; $script:VsatProbedHosts = @{}; $script:VsatStage = $null
     try { Invoke-VsatMainBody -A $A }
     finally { Stop-VsatProgressRenderer }
 }
@@ -376,11 +390,20 @@ function Invoke-VsatMainBody {
     if ($A.AuditPack -and $A.CollectOnly -and -not $A.Replay) { Write-VsatLog -Level warn -Source 'audit-pack' -Message '-AuditPack has no effect with -CollectOnly (no findings); replay the package with -AuditPack' }
     $engagement = if ($A.EngagementStart) { Resolve-VsatEngagementStart -Value $A.EngagementStart -RunStartUtc (Get-VsatUtcNow) } else { $null }
 
-    $outDir = Resolve-VsatOutputDir $A.OutputPath
-    [void](New-Item -ItemType Directory -Path $outDir -Force)
-    [void](Protect-VsatDirectory -Path $outDir)
+    $outDir = $null
+    try {
+        $outDir = Resolve-VsatOutputDir $A.OutputPath
+        [void](New-Item -ItemType Directory -Path $outDir -Force)
+        [void](Protect-VsatDirectory -Path $outDir)
+    }
+    catch {
+        Add-VsatProblem -Phase output -Id output-folder -Message $_.Exception.Message -Target $(if ($outDir) { $outDir } else { [string]$A.OutputPath })
+        $_.Exception.Data['vsat.logged'] = $true
+        throw
+    }
     $script:VsatLogFile = Join-Path $outDir 'collection.log'
     Write-VsatLog -Message "VSAT $($script:VsatVersion) starting; output: $outDir"
+    Write-VsatEnvironmentHeader -A $A
     $baseline = Read-VsatBaseline $A.Baseline
 
     if ($A.Replay -or $A.VerifyEvidence) {
@@ -391,9 +414,10 @@ function Invoke-VsatMainBody {
         if ($A.Receipt) {
             # Verified before the package is opened: a mismatch never produces a report.
             try { $receiptCheck = Test-VsatReplayReceipt -Path $A.Replay -Code $A.Receipt }
-            catch { Write-VsatLog -Level error -Source 'receipt' -Message $_.Exception.Message; Write-Host (" RECEIPT NOT VERIFIED: {0}" -f (Protect-VsatText $_.Exception.Message)) -ForegroundColor Red; return 3 }
+            catch { Write-VsatLog -Level error -Source 'receipt' -Message $_.Exception.Message; Add-VsatProblem -Phase receipt -Id receipt -Message $_.Exception.Message; Write-Host (" RECEIPT NOT VERIFIED: {0}" -f (Protect-VsatText $_.Exception.Message)) -ForegroundColor Red; return 3 }
             if (-not $receiptCheck.verified) {
                 Write-VsatLog -Level error -Source 'receipt' -Message "Receipt mismatch: $($A.Replay) has receipt $($receiptCheck.actual), expected $($receiptCheck.code). This is not the package from that session, or it was changed."
+                Add-VsatProblem -Phase receipt -Id receipt -Message "This package has receipt $($receiptCheck.actual), expected $($receiptCheck.code)."
                 Write-Host (" RECEIPT MISMATCH: this package has {0}, expected {1}. It is not the package from that session, or it was changed." -f $receiptCheck.actual, $receiptCheck.code) -ForegroundColor Red
                 return 3
             }
@@ -445,7 +469,7 @@ function Invoke-VsatMainBody {
         $otherPlatforms = @($A.HyperVServer) + @($A.HyperVEvidence) + @($A.KvmServer) + @($A.KvmEvidence) | Where-Object { $_ }
         $interactive = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and -not $otherPlatforms.Count
         if ($A.Guided) {
-            if ($otherPlatforms.Count) { Write-Host '-Guided supports vCenter and NSX targets. Use -Cli for Hyper-V and KVM.' -ForegroundColor Red; return 3 }
+            if ($otherPlatforms.Count) { $m = '-Guided supports vCenter and NSX targets. Use -Cli for Hyper-V and KVM.'; Add-VsatProblem -Phase arguments -Id arguments -Message $m; Write-Host $m -ForegroundColor Red; return 3 }
             # Addresses and certificate approval come before any credential prompt.
             $guided = Invoke-VsatGuidedPins -A $A -Scope $scope -Interactive:$interactive
             if ($null -ne $guided) { return $guided }
@@ -511,7 +535,7 @@ function Invoke-VsatGuidedPins {
     # the untrusted ones only after the operator types YES. Returns $null to continue the run,
     # 3 when certificates cannot be checked, or 4 when the operator stops.
     param([Parameter(Mandatory)][hashtable]$A, $Scope, [switch]$Interactive)
-    if (-not $Interactive) { Write-Host '-Guided needs an interactive console. Run it in a PowerShell window, or use -Cli with -TrustedThumbprint.' -ForegroundColor Red; return 3 }
+    if (-not $Interactive) { $m = '-Guided needs an interactive console. Run it in a PowerShell window, or use -Cli with -TrustedThumbprint.'; Add-VsatProblem -Phase arguments -Id arguments -Message $m; Write-Host $m -ForegroundColor Red; return 3 }
     $inScope = { param([string[]]$Types) @(Get-VsatProp $Scope 'endpoints' @() | Where-Object { $_.type -in $Types } | ForEach-Object { $_.address }) }
     if (-not @(@($A.Server) + (& $inScope 'vcenter', 'esxi') | Where-Object { $_ }).Count) {
         $in = Read-Host 'vCenter or ESXi address (host, IP, host:port or https://host)'
@@ -527,8 +551,14 @@ function Invoke-VsatGuidedPins {
     $approve = @()
     foreach ($e in $addresses) {
         try { $c = Get-VsatCertificateInfo -HostName $e }
-        catch { Write-Host ("Cannot reach {0}: {1}" -f $e, (Protect-VsatText $_.Exception.Message)) -ForegroundColor Red; return 3 }
-        if (-not $c) { Write-Host 'Cannot check certificate fingerprints on this machine (TLS helper unavailable). Run .\vsat.ps1 -Doctor, or pass -TrustedThumbprint yourself.' -ForegroundColor Red; return 3 }
+        catch {
+            Write-VsatLog -Level debug -Source 'guided' -Message "Cannot check the TLS certificate on $e" -ErrorRecord $_ -Target $e -Phase guided-probe
+            Write-Host ("Cannot reach {0}: {1}" -f $e, (Protect-VsatText $_.Exception.Message)) -ForegroundColor Red; return 3
+        }
+        if (-not $c) {
+            Add-VsatProblem -Phase guided-probe -Id tls-helper -Target $e -Message $(if ($script:VsatTlsError) { $script:VsatTlsError } else { 'TLS helper unavailable.' })
+            Write-Host 'Cannot check certificate fingerprints on this machine (TLS helper unavailable). Run .\vsat.ps1 -Doctor, or pass -TrustedThumbprint yourself.' -ForegroundColor Red; return 3
+        }
         if ($c.trusted) { Write-Host ("{0}: certificate trusted by this machine ({1}, expires {2})" -f $e, (Protect-VsatText $c.subject), $c.notAfter) -ForegroundColor Green; continue }
         Write-Host ("{0}: certificate NOT trusted by this machine ({1})" -f $e, (Protect-VsatText $c.policyErrors)) -ForegroundColor Yellow
         Write-Host ("  Subject: {0}" -f (Protect-VsatText $c.subject))

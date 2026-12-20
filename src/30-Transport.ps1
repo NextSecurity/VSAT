@@ -108,9 +108,11 @@ function Register-VsatPins {
     foreach ($p in @($Pins | ForEach-Object { "$_" -split ',' } | ForEach-Object { $_.Trim() })) {
         if (-not $p) { continue }
         if ($p -match '^\s*([^=\s]+)\s*=\s*(SHA256:[A-Za-z0-9+/]{43}=?)\s*$') { $script:VsatSshPins[$Matches[1].ToLowerInvariant()] = $Matches[2].TrimEnd('='); continue }
-        if ($p -notmatch '^\s*([^=\s]+)\s*=\s*([0-9A-Fa-f:]{64,95})\s*$') { throw "Invalid -TrustedThumbprint '$p'. Expected host=SHA256HEX." }
+        $bad = $null
+        if ($p -notmatch '^\s*([^=\s]+)\s*=\s*([0-9A-Fa-f:]{64,95})\s*$') { $bad = "Invalid -TrustedThumbprint '$p'. Expected host=SHA256HEX." }
+        elseif (($Matches[2] -replace ':', '').Length -ne 64) { $bad = "Invalid SHA-256 fingerprint for $($Matches[1])." }
+        if ($bad) { $x = [System.Exception]::new($bad); $x.Data['vsat.phase'] = 'arguments'; throw $x }
         $hex = ($Matches[2] -replace ':', '').ToLowerInvariant()
-        if ($hex.Length -ne 64) { throw "Invalid SHA-256 fingerprint for $($Matches[1])." }
         $script:VsatPins[(ConvertTo-VsatEndpointAddress $Matches[1])] = $hex
     }
 }
@@ -206,6 +208,12 @@ function Invoke-VsatRest {
     )
     Assert-VsatRestAllowed -Method $Method -Path $Path
     $attempt = 0
+    $op = "$Method $(($Path -split '\?')[0])"
+    # Same message text as before; the operation, attempt and HTTP status travel in Exception.Data for the log.
+    $fail = { param([string]$Text, $Inner, $Status)
+        $x = [System.Exception]::new($Text, $Inner); $x.Data['vsat.operation'] = $op; $x.Data['vsat.attempt'] = $attempt
+        if ($Status) { $x.Data['vsat.status'] = [int]$Status }
+        $x }
     while ($true) {
         $attempt++
         $req = New-Object System.Net.Http.HttpRequestMessage((New-Object System.Net.Http.HttpMethod($Method)), ($Session.base + $Path))
@@ -221,7 +229,7 @@ function Invoke-VsatRest {
         catch {
             $inner = $_.Exception
             while ($inner.InnerException) { $inner = $inner.InnerException }
-            throw "Connection to $($Session.address) failed: $($inner.Message)"
+            throw (& $fail "Connection to $($Session.address) failed: $($inner.Message)" $_.Exception)
         }
         finally { $req.Dispose() }
         $code = [int]$resp.StatusCode
@@ -236,16 +244,16 @@ function Invoke-VsatRest {
         }
         if ($code -ge 300 -and $code -lt 400) {
             $resp.Dispose()
-            throw "Endpoint $($Session.address) returned redirect $code for $Path; redirects are not followed to protect credentials."
+            throw (& $fail "Endpoint $($Session.address) returned redirect $code for $Path; redirects are not followed to protect credentials." $null $code)
         }
         $len = $resp.Content.Headers.ContentLength
-        if ($len -and $len -gt $script:VsatRestMaxBytes) { $resp.Dispose(); throw "Response from $Path exceeds size limit." }
+        if ($len -and $len -gt $script:VsatRestMaxBytes) { $resp.Dispose(); throw (& $fail "Response from $Path exceeds size limit." $null $code) }
         $text = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
-        if ($text.Length -gt $script:VsatRestMaxBytes) { $resp.Dispose(); throw "Response from $Path exceeds size limit." }
+        if ($text.Length -gt $script:VsatRestMaxBytes) { $resp.Dispose(); throw (& $fail "Response from $Path exceeds size limit." $null $code) }
         if ($code -ge 400) {
             $resp.Dispose()
             $snippet = if ($text.Length -gt 300) { $text.Substring(0, 300) } else { $text }
-            throw ("HTTP {0} {1} on {2}: {3}" -f $code, $resp.ReasonPhrase, ($Path -split '\?')[0], (Protect-VsatText $snippet))
+            throw (& $fail ("HTTP {0} {1} on {2}: {3}" -f $code, $resp.ReasonPhrase, ($Path -split '\?')[0], (Protect-VsatText $snippet)) $null $code)
         }
         if ($Raw) { $out = @{ status = $code; headers = $resp.Headers; body = $text }; $resp.Dispose(); return $out }
         $resp.Dispose()
