@@ -150,7 +150,8 @@ Describe 'Self-signed vCenter and NSX in one run' {
         Mock Connect-VsatVSphere { throw 'Invalid server certificate. Use Set-PowerCLIConfiguration to set the value for the InvalidCertificateAction option to Prompt if you''d like to connect once.' }
         Mock Connect-VsatNsx { throw 'The SSL connection could not be established. The remote certificate is invalid according to the validation procedure: RemoteCertificateChainErrors' }
         Mock Get-VsatCertificateInfo { @{ sha256 = $(if ($HostName -like 'vc01*') { 'c1' * 32 } else { 'a2' * 32 }); policyErrors = 'RemoteCertificateChainErrors'; issuer = "CN=$HostName"; subject = "CN=$HostName"; expired = $false; trusted = $false } }
-        $text = Invoke-VsatMain -A @{ Cli = $true; Server = @('vc01.test'); NsxServer = @('nsx01.test'); Credential = $cred; NsxCredential = $cred; OutputPath = $out } 6>&1 | Out-String
+        # Not Out-String: Windows PowerShell 5.1 wraps its output at the host width and splits the long command.
+        $text = @(Invoke-VsatMain -A @{ Cli = $true; Server = @('vc01.test'); NsxServer = @('nsx01.test'); Credential = $cred; NsxCredential = $cred; OutputPath = $out } 6>&1 | ForEach-Object { "$_" }) -join "`n"
         $file = [IO.File]::ReadAllText((Join-Path $out 'troubleshooting.txt'))
         foreach ($t in $text, $file) {
             $cmds = @($t -split '\r?\n' | Where-Object { $_ -match '^\s*\S*vsat\S* .*-TrustedThumbprint' })
