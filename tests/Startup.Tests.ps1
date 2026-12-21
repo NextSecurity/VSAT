@@ -86,8 +86,10 @@ Describe 'Startup failures' {
         $o = Join-Path $TestDrive 'Users/jdoe/out'
         $null = Invoke-VsatMain -A @{ Demo = $true; Cli = $true; NoBrowser = $true; CollectOnly = $true; OutputPath = $o }
         $log = Get-Content -Raw (Join-Path $o 'collection.log')
-        $log | Should -Match 'starting; output: .*Users/<user>/out'
-        $log | Should -Not -Match 'jdoe'
+        # Windows masks only a drive-root user folder (C:\Users\<name>): there TestDrive sits under the runner's own one.
+        $who = if ([IO.Path]::DirectorySeparatorChar -eq '\') { [Environment]::UserName } else { 'jdoe' }
+        $log | Should -Match 'starting; output: \S*[\\/]Users[\\/]<user>[\\/]'
+        $log | Should -Not -Match ([regex]::Escape($who))
     }
 
     It 'a bad receipt input (missing file or a .json) shows the package fix, not "does not match" (item 4)' {

@@ -192,7 +192,8 @@ Describe 'Scenario solver (Task 9)' {
         $log = & $script:Shell -NoProfile -File $script:VsatScript -Demo -Cli -NoBrowser -Scenario $bad -OutputPath $out 2>&1
         $LASTEXITCODE | Should -Be 3
         ($log | Out-String) | Should -Match 'remove lists nothing'
-        @(Get-ChildItem -Path $out -Recurse -File -ErrorAction SilentlyContinue).Count | Should -Be 0
+        # No assessment output: only the early log and the fix text VSAT saves when it stops before collecting.
+        @(Get-ChildItem -Path $out -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object Name | Sort-Object) | Should -Be @('collection.log', 'troubleshooting.txt')
     }
 
     It 'writes scenarios.json in a -Demo -Scenario run and keeps the receipt last' {
