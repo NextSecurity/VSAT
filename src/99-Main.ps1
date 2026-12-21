@@ -632,6 +632,8 @@ function Invoke-VsatUi {
     $state.nsx = @{ discovery = @{ status = 'unknown'; evidence = @(); managersDiscovered = @() }; declaredAbsent = [bool](Get-VsatProp $Scope 'nsxDeclaredAbsent' $false); coverageHint = 'Add an NSX Manager or declare that NSX is not deployed.' }
     $state.result = $null
     $state.diagnosis = $null
+    # Shown next to the fix steps: they point at collection.log in this folder.
+    $state.outputDir = $OutputDir
     $state.reportHtml = $null
     $state.progress = [hashtable]::Synchronized(@{})
     Initialize-VsatProgress -Shared $state.progress

@@ -203,7 +203,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:VsatVersion = '3.0.1'
-$script:VsatBuildCommit = 'src-07242276a2affda2'
+$script:VsatBuildCommit = 'src-4c4795e744f34a69'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -11809,7 +11809,7 @@ $script:VsatServerScript = {
             version = $State.version; mode = $State.mode; profile = $State.profile; phase = $State.phase; collectOnly = [bool]$State.collectOnly
             doctor = $State.doctor; endpoints = @($State.endpoints); nsx = $State.nsx
             progress = [ordered]@{ phase = $p.phase; message = $p.message; step = $p.step; totalSteps = $p.totalSteps; counts = $p.counts; log = @($p.log | Select-Object -Last 50) }
-            result = $State.result; diagnosis = $State.diagnosis
+            result = $State.result; diagnosis = $State.diagnosis; outputDir = $State.outputDir
         }
     }
 
@@ -13149,6 +13149,8 @@ function Invoke-VsatUi {
     $state.nsx = @{ discovery = @{ status = 'unknown'; evidence = @(); managersDiscovered = @() }; declaredAbsent = [bool](Get-VsatProp $Scope 'nsxDeclaredAbsent' $false); coverageHint = 'Add an NSX Manager or declare that NSX is not deployed.' }
     $state.result = $null
     $state.diagnosis = $null
+    # Shown next to the fix steps: they point at collection.log in this folder.
+    $state.outputDir = $OutputDir
     $state.reportHtml = $null
     $state.progress = [hashtable]::Synchronized(@{})
     Initialize-VsatProgress -Shared $state.progress
@@ -28559,6 +28561,8 @@ var VsatBlastView = (function () {
     }, 'btn-sm', { 'aria-label': 'Copy command' });
     return h('div', { class: 'fix-cmd' }, code, copy);
   }
+  // "collection.log in <folder>": the page names the folder, so nobody has to ask where it is.
+  function inFolder() { return S && S.outputDir ? h('span', { class: 'mono' }, str(S.outputDir)) : 'the output folder'; }
   function fixList(blocks) {
     return h('ol', { class: 'fix-list' }, arr(blocks).map(function (b) {
       b = obj(b);
@@ -28569,7 +28573,7 @@ var VsatBlastView = (function () {
           const lines = str(s).split('\n');
           return h('li', null, lines[0], lines.slice(1).filter(function (l) { return l.trim(); }).map(commandLine));
         })) : null,
-        codes.length ? h('p', { class: 'small muted' }, 'Log code: ', h('span', { class: 'mono' }, codes.join(', ')), '. Search for it in collection.log in the output folder.') : null);
+        codes.length ? h('p', { class: 'small muted' }, 'Log code: ', h('span', { class: 'mono' }, codes.join(', ')), '. Search for it in collection.log in ', inFolder(), '.') : null);
     }));
   }
 
@@ -28978,7 +28982,7 @@ var VsatBlastView = (function () {
         const failed = phase() === 'failed', canceled = phase() === 'canceled';
         const lead = canceled ? 'The run was canceled before results were produced.'
           : failed && diag.length ? 'The run stopped. What failed and what to do:'
-            : 'The run did not produce results. The details are in collection.log in the output folder.';
+            : ['The run did not produce results. The details are in collection.log in ', inFolder(), '.'];
         // Only the label and lead are announced; the steps are read at the user's pace.
         body.appendChild(h('div', { class: 'status-banner st-bad' },
           h('div', { role: failed ? 'alert' : 'status' }, h('p', { class: 'label' }, canceled ? 'CANCELED' : failed ? 'FAILED' : 'NO RESULT'), h('p', null, lead)),

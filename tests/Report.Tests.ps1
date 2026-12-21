@@ -62,7 +62,7 @@ Describe 'Diagnosis in the report' {
         ($rj + $aj) | Should -Not -Match 'innerHTML[^;]*(troubleshooting|diagnosis)'
     }
     It 'serves the run diagnosis and no longer tells the user to look at the terminal for a failed run' {
-        [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'src/90-Server.ps1')) | Should -Match 'diagnosis = \$State\.diagnosis'
+        [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'src/90-Server.ps1')) | Should -Match 'diagnosis = \$State\.diagnosis; outputDir = \$State\.outputDir'
         $aj = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'assets/ui/app.js'))
         $aj | Should -Not -Match 'See the log in the terminal window'
         $aj | Should -Not -Match 'Check the terminal window for details'
