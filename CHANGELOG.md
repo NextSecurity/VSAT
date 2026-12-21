@@ -38,7 +38,7 @@ When a run fails, VSAT now says what failed and what to run next, and the log ho
   - The signing key path reached `report.html` and the zip through the rerun commands. The report copy now shows `<path to your signing key>`.
   - When the output folder could not be created, the saved `collection.log` held only the environment block. It now holds the error and its detail block. A fatal error is logged as `[error]`, not `[debug]`.
   - A mistyped `-Replay` path now gets the package fix with a `Test-Path` command. An unknown problem in a replay or in the browser no longer starts with "Then, if it still fails".
-  - A certificate that lists the host but is not trusted no longer reads "It names 127.0.0.1, not 127.0.0.1". It gets the untrusted-certificate fix.
+  - A TLS cert that lists the host but is not trusted no longer reads "It names 127.0.0.1, not 127.0.0.1". It gets the untrusted-cert fix.
   - In the browser, fixes that are not on the page (the output folder, PowerCLI, the TLS helper, a PowerCLI proxy setting) tell you to stop VSAT with Ctrl+C and start it again with the command shown.
   - The refused-reads fix says that privileges.md lists rights by area, not by read name.
   - Wording: a receipt mismatch asks for the code again (`'<receipt code>'`) instead of reusing the wrong one; a parameter error shows the command to fix; the why line no longer starts with "VSAT stopped:" or quotes `Exception calling "WriteAllText"`; the DNS check says what an error means; a `-Doctor` run no longer repeats its command in the PowerCLI fix; the rerun command keeps `-OutputPath`.
