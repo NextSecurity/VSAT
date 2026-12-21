@@ -271,7 +271,7 @@ For details, see [docs/offline-package.md](docs/offline-package.md).
 
 When a run fails, VSAT ends with a block titled `WHAT FAILED AND WHAT TO RUN NEXT`, before the receipt line when there is one. Each problem gets one sentence on why and numbered fix steps, with the exact command to run next. On a support call, ask the customer to read you the title and the lines under `Fix:`.
 
-The same text goes to `troubleshooting.txt` next to `collection.log`. `collection.log` holds the full detail under the `VSAT-ERR-` code the block names: the call that failed, the calls just before it, the exception chain and an environment block, with secrets, entered account names and user folder paths replaced. If VSAT stops before it has an output folder, it saves both files in the output folder it would have used, or in the temp folder if it cannot write there, and prints the path. In the browser, the fix steps appear in the failed endpoint's row and under the FAILED banner.
+The same text goes to `troubleshooting.txt` next to `collection.log`. `collection.log` holds the full detail under the `VSAT-ERR-` code the block names: the call that failed, the calls just before it, the exception chain and an environment block, with secrets, entered account names and user folder paths replaced. If VSAT stops before it has an output folder, it saves both files in the output folder it would have used, or in the temp folder if it cannot write there, and prints the path. In the browser, the fix steps for a failed sign-in appear under the endpoint list, and those for a failed run under the FAILED banner.
 
 Errors that PowerShell shows before VSAT starts, such as a mistyped parameter or a script blocked by the execution policy, never reach VSAT. They are listed with their fixes in [quickstart Step 8](docs/quickstart.md#step-8-troubleshooting).
 
@@ -285,7 +285,7 @@ Send `collection.log` and `troubleshooting.txt` to your VSAT support contact, ne
 - **TLS trust** can be pinned per endpoint with `-TrustedThumbprint "host=SHA256"`. VSAT **never changes the global PowerCLI certificate policy**.
 - **Hostile inventory content** is treated as untrusted. Reports use a strict CSP with hashes and safe DOM rendering. CSV formulas are neutralized. ZIP imports have size limits and path validation, and a zip with duplicate entry names is refused.
 - **Imported files** are bounded (32 MiB and 200 000 rows per file; every limit is in [docs/limitations.md](docs/limitations.md)) and a file holding a secret is rejected whole. Import makes no network call.
-- **Evidence signing** runs your own `ssh-keygen` for `-SignEvidence`, `-VerifyEvidence` and signed attestations. VSAT holds no keys and no signing code, and never writes the key path to an output.
+- **Evidence signing** runs your own `ssh-keygen` for `-SignEvidence`, `-VerifyEvidence` and signed attestations. VSAT holds no keys and no signing code. It never writes the key path into the evidence package, `report.html` or `collection.log`; only the console and `troubleshooting.txt`, which stays outside the package, show it in rerun commands.
 
 The full threat model and residual risks are in [docs/threat-model.md](docs/threat-model.md). Recommended least privileges are in [docs/privileges.md](docs/privileges.md).
 

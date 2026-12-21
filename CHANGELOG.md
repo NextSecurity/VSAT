@@ -19,7 +19,7 @@ When a run fails, VSAT now says what failed and what to run next, and the log ho
 - Detail blocks in `collection.log`: each failure gets a `VSAT-ERR-` code with the phase, target, the call that failed (for example `POST /api/session/create`), the last calls to the same host, the exception chain with HResult, socket and HTTP codes, the PowerCLI version, the TLS facts and the script lines involved.
 - An environment block at the top of `collection.log`: VSAT, PowerShell, .NET and OS versions, culture, language mode, whether proxy variables are set, the parameters without credentials, which credentials were supplied and the pins in use.
 - One log line per refused or failed read (fact, asset, REST call or cmdlet, status, message), up to 200 lines, and at the end one block per endpoint such as "3 reads were refused". It names the reads, says the checks that need them show `UNKNOWN`, and points at [docs/privileges.md](https://github.com/NextSecurity/VSAT/blob/master/docs/privileges.md), where some reads need more than the documented role and leaving them out is allowed. Reads that failed for another reason (a service down or a tool missing on the host) get their own block: how many failed, up to five of their names, the first error, and a pointer to `read: Read` in `collection.log`. A replay of such a package shows the same block, worded for the auditor.
-- The browser shows the fix steps in a failed endpoint's row and under the FAILED banner of a failed run, instead of pointing at the terminal window. `report.html` lists them too.
+- The browser shows the fix steps for a failed sign-in under the endpoint list and those for a failed run under the FAILED banner, instead of pointing at the terminal window. `report.html` lists them too.
 - [Troubleshooting](https://github.com/NextSecurity/VSAT/blob/master/README.md#troubleshooting) section in the README. Quickstart Step 8 shows a real block and keeps the errors PowerShell raises before VSAT starts (parameter binding, execution policy, blocked downloads), which VSAT cannot catch.
 - The offline package now includes `docs/quickstart.md` and `SUPPORT.md`.
 
@@ -33,6 +33,15 @@ When a run fails, VSAT now says what failed and what to run next, and the log ho
 - `Cannot find an overload for "Probe"` when an older VSAT had run earlier in the same PowerShell window. The TLS helper is now compiled under a name taken from a hash of its source, so two versions no longer collide.
 - `-Doctor` printed `Cannot reach host:443:443` for an address that already had a port. It also names the addresses the TLS cert lists on a name mismatch.
 - An operator-approved NSX certificate pin is now written to `collection.log`.
+- Fixes found in testing before this release:
+  - `collection.log` in `evidence.json` and `results.json` was a list inside a list. It is a plain list of entries again, as in 3.0.
+  - The signing key path reached `report.html` and the zip through the rerun commands. The report copy now shows `<path to your signing key>`.
+  - When the output folder could not be created, the saved `collection.log` held only the environment block. It now holds the error and its detail block. A fatal error is logged as `[error]`, not `[debug]`.
+  - A mistyped `-Replay` path now gets the package fix with a `Test-Path` command. An unknown problem in a replay or in the browser no longer starts with "Then, if it still fails".
+  - A certificate that lists the host but is not trusted no longer reads "It names 127.0.0.1, not 127.0.0.1". It gets the untrusted-certificate fix.
+  - In the browser, fixes that are not on the page (the output folder, PowerCLI, the TLS helper, a PowerCLI proxy setting) tell you to stop VSAT with Ctrl+C and start it again with the command shown.
+  - The refused-reads fix says that privileges.md lists rights by area, not by read name.
+  - Wording: a receipt mismatch asks for the code again (`'<receipt code>'`) instead of reusing the wrong one; a parameter error shows the command to fix; the why line no longer starts with "VSAT stopped:" or quotes `Exception calling "WriteAllText"`; the DNS check says what an error means; a `-Doctor` run no longer repeats its command in the PowerCLI fix; the rerun command keeps `-OutputPath`.
 
 ### Security
 
