@@ -66,4 +66,16 @@ Describe 'Local UI server security' {
         $code | Should -BeIn @(400, 'reset')
         $script:State.queue.Count | Should -Be 0
     }
+    It 'answers a server fault with the collection.log pointer and queues only the fault text' {
+        # A null progress table makes the cancel handler throw inside the request loop.
+        $p = $script:State.progress; $script:State.progress = $null
+        try { $r = Invoke-Raw POST '/api/cancel' @{ 'X-VSAT-Token' = $script:State.token; 'Content-Type' = 'application/json' } '{}' }
+        finally { $script:State.progress = $p }
+        $r.code | Should -Be 500
+        $r.text | Should -Match 'The details are in collection\.log in the output folder\.'
+        $cmd = $null; $script:State.queue.TryDequeue([ref]$cmd) | Should -BeTrue
+        $cmd.type | Should -Be 'server-error'
+        $cmd.error | Should -BeOfType [string]
+        $cmd.path | Should -Be '/api/cancel'
+    }
 }

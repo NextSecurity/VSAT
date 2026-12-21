@@ -15,7 +15,7 @@
   })();
 
   // ---------------------------------------------------------------- safe DOM
-  const SAFE_ATTR = /^(?:class|id|role|tabindex|title|type|value|name|for|placeholder|checked|selected|disabled|hidden|autocomplete|spellcheck|required|maxlength|open|aria-[a-z]+|data-[a-z-]+)$/;
+  const SAFE_ATTR = /^(?:class|id|role|tabindex|title|type|value|name|for|placeholder|checked|selected|disabled|hidden|autocomplete|spellcheck|required|maxlength|open|aria-[a-z]+|data-[a-z-]+|translate)$/;
   function appendKids(el, kids) {
     kids.forEach(function (k) {
       if (k === null || k === undefined || k === false) return;
@@ -46,6 +46,34 @@
   function fmtTime(s) { const d = new Date(str(s)); return isNaN(d.getTime()) ? str(s) : d.toISOString().slice(11, 19); }
   function state(cls, text) { return h('span', { class: 'state state-' + cls }, text); }
 
+  // What failed and how to fix it (the same blocks as the console and troubleshooting.txt).
+  // In each step the first line is prose; later lines are commands, shown whole with a Copy button.
+  function commandLine(text) {
+    const code = h('code', { translate: 'no' }, text);
+    const copy = btn('Copy', async function () {
+      try { await navigator.clipboard.writeText(text); copy.textContent = 'Copied'; announce('Command copied.'); }
+      catch (e) {
+        const r = document.createRange(); r.selectNodeContents(code);
+        const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+        announce('The command is selected. Press Ctrl+C (Cmd+C on a Mac) to copy it.');
+      }
+    }, 'btn-sm', { 'aria-label': 'Copy command' });
+    return h('div', { class: 'fix-cmd' }, code, copy);
+  }
+  function fixList(blocks) {
+    return h('ol', { class: 'fix-list' }, arr(blocks).map(function (b) {
+      b = obj(b);
+      const codes = arr(b.markers).map(str).filter(Boolean);
+      return h('li', null, h('strong', null, str(b.title)),
+        b.why ? h('p', { class: 'small muted' }, (b.id === 'unknown' ? 'What happened: ' : 'Why: ') + str(b.why)) : null,
+        arr(b.steps).length ? h('ol', { class: 'fix-steps' }, arr(b.steps).map(function (s) {
+          const lines = str(s).split('\n');
+          return h('li', null, lines[0], lines.slice(1).filter(function (l) { return l.trim(); }).map(commandLine));
+        })) : null,
+        codes.length ? h('p', { class: 'small muted' }, 'Log code: ', h('span', { class: 'mono' }, codes.join(', ')), '. Search for it in collection.log in the output folder.') : null);
+    }));
+  }
+
   const alertEl = document.getElementById('alert');
   function showError(msg) { alertEl.textContent = msg; alertEl.hidden = false; }
   function clearError() { alertEl.hidden = true; alertEl.textContent = ''; }
@@ -55,7 +83,7 @@
   function plainError(status) {
     if (status === 401 || status === 403) return 'This browser session is not authorized. Open VSAT from the link printed in the terminal.';
     if (status === 404) return 'The VSAT service did not recognize this request.';
-    if (status >= 500) return 'VSAT reported an internal problem. Check the terminal window for details.';
+    if (status >= 500) return 'VSAT reported an internal problem. The details are in collection.log in the output folder.';
     return 'The request could not be completed.';
   }
   async function api(key, body) {
@@ -66,7 +94,7 @@
     };
     if (body !== undefined) init.body = JSON.stringify(body);
     let res;
-    try { res = await fetch(path, init); } catch (e) { throw new Error('VSAT is not reachable. It may have been stopped — check the terminal window.'); }
+    try { res = await fetch(path, init); } catch (e) { throw new Error('VSAT is not reachable. It may have been stopped. Check the terminal window.'); }
     let data = null;
     try { data = await res.json(); } catch (e) { data = null; }
     if (!res.ok || !data || data.ok === false) {
@@ -119,7 +147,19 @@
     render(false);
     schedulePoll();
   }
-  function schedulePoll() { clearTimeout(pollTimer); if (!stopped && isActive()) pollTimer = setTimeout(refresh, 1500); }
+  // Also poll while a sign-in is in progress, so a failed endpoint shows its fix without a reload.
+  // `awaiting` covers the gap before the service has added the new endpoint entry.
+  let awaiting = null;
+  function signingIn() {
+    const eps = arr(S && S.endpoints);
+    const done = awaiting && eps.filter(function (e) { return str(e.address) === awaiting.address && awaiting.ids.indexOf(str(e.id)) < 0 && e.status !== 'connecting'; })[0];
+    if (done) {
+      awaiting = null;
+      announce(done.authenticated ? 'Signed in to ' + str(done.address) + '.' : 'Could not sign in to ' + str(done.address) + '. What to do is listed under the table.');
+    }
+    return !!awaiting || eps.some(function (e) { return e.status === 'connecting'; });
+  }
+  function schedulePoll() { clearTimeout(pollTimer); if (!stopped && (isActive() || signingIn())) pollTimer = setTimeout(refresh, 1500); }
 
   async function action(key, body, busyBtn, okMsg) {
     clearError();
@@ -128,6 +168,8 @@
       const r = await api(key, body);
       if (okMsg) announce(okMsg);
       await refresh();
+      // The service applies queued commands a moment later; one more look picks up the result.
+      setTimeout(function () { if (!stopped) refresh(); }, 1000);
       return r;
     } catch (e) { showError(e.message); return null; } finally { if (busyBtn && document.contains(busyBtn)) busyBtn.disabled = false; }
   }
@@ -225,7 +267,9 @@
       const req = api('endpoints', { type: types.length > 1 ? typeSel.value : types[0][0], address: addr.value.trim(), username: user.value.trim(), password: pw.value, thumbprint: thumb.value.trim() });
       pw.value = '';
       try {
+        const known = arr(S && S.endpoints).map(function (x) { return str(x.id); });
         const r = await req;
+        awaiting = { address: addr.value.trim().toLowerCase(), ids: known };
         announce('Endpoint ' + str(obj(r.endpoint).address) + ' added.');
         addr.value = ''; thumb.value = '';
         await refresh();
@@ -245,6 +289,13 @@
           h('td', null, rm));
       }))));
   }
+  // Fix steps for failed sign-ins, under the table (not in it, so phones need no sideways scrolling).
+  // Each block title names the endpoint.
+  function endpointFixes(list) {
+    const blocks = [];
+    list.forEach(function (e) { if (!e.authenticated) arr(e.diagnosis).forEach(function (b) { blocks.push(b); }); });
+    return blocks.length ? h('div', { class: 'notice notice-bad' }, h('strong', null, 'Sign-in failed. What to do:'), fixList(blocks)) : null;
+  }
 
   // 2 Endpoints
   BUILDERS[2] = function (root) {
@@ -258,6 +309,7 @@
     root.appendChild(n.el);
     return function () {
       clear(tbl).appendChild(endpointTable(vsphereEndpoints()));
+      const vf = endpointFixes(vsphereEndpoints()); if (vf) tbl.appendChild(vf);
       const ok = vsphereEndpoints().some(function (e) { return e.authenticated; });
       n.next.disabled = !ok;
       msg.textContent = ok ? '' : 'Sign in to at least one vCenter or ESXi endpoint to continue.';
@@ -273,9 +325,9 @@
     const absentWarn = h('div');
     const formHolder = h('div');
     root.appendChild(disc);
-    root.appendChild(h('div', { class: 'card' }, h('h2', null, 'Option A — Assess NSX'), h('p', { class: 'muted small' }, 'Add the NSX Manager with an account that has at least the Auditor role.'), eps, formHolder));
-    root.appendChild(h('div', { class: 'card' }, h('h2', null, 'Option B — NSX is not deployed'),
-      h('label', { class: 'check-row', for: 'nsx-absent' }, absentBox, h('span', null, h('strong', null, 'NSX is not deployed in this scope'), h('span', { class: 'small muted' }, ' — this declaration is recorded in the report together with the discovery evidence.'))),
+    root.appendChild(h('div', { class: 'card' }, h('h2', null, 'Option A: Assess NSX'), h('p', { class: 'muted small' }, 'Add the NSX Manager with an account that has at least the Auditor role.'), eps, formHolder));
+    root.appendChild(h('div', { class: 'card' }, h('h2', null, 'Option B: NSX is not deployed'),
+      h('label', { class: 'check-row', for: 'nsx-absent' }, absentBox, h('span', null, h('strong', null, 'NSX is not deployed in this scope'), h('span', { class: 'small muted' }, '. This declaration is recorded in the report together with the discovery evidence.'))),
       absentWarn));
     on(absentBox, 'change', function () { action('nsx', { declaredAbsent: absentBox.checked }, null, absentBox.checked ? 'Recorded: NSX not deployed.' : 'Declaration removed.'); });
     const n = nav(2, 4);
@@ -298,6 +350,7 @@
       if (arr(d.managersDiscovered).length) disc.appendChild(h('p', { class: 'small' }, 'NSX Manager found: ', h('span', { class: 'mono' }, arr(d.managersDiscovered).map(str).join(', '))));
       if (nsx.coverageHint) disc.appendChild(h('div', { class: 'notice notice-info small' }, str(nsx.coverageHint)));
       clear(eps).appendChild(endpointTable(nsxEndpoints()));
+      const nf = endpointFixes(nsxEndpoints()); if (nf) eps.appendChild(nf);
       const suggested = str(arr(d.managersDiscovered)[0]);
       if (formBuiltFor !== suggested) { formBuiltFor = suggested; clear(formHolder).appendChild(endpointForm([['nsx', 'NSX Manager']], { address: suggested }, 'Add NSX Manager and sign in')); }
       absentBox.checked = !!nsx.declaredAbsent;
@@ -321,7 +374,7 @@
     if (S.profile === 'strict') prof.value = 'strict';
     root.appendChild(summary);
     root.appendChild(h('div', { class: 'card' }, h('div', { class: 'field' }, h('label', { for: 'profile' }, 'Profile'), prof),
-      h('details', null, h('summary', null, 'Advanced — about profiles'),
+      h('details', null, h('summary', null, 'Advanced: about profiles'),
         h('p', { class: 'small' }, h('strong', null, 'Standard'), ' applies controls that are broadly recommended for production vSphere and NSX environments and suitable for most organizations.'),
         h('p', { class: 'small' }, h('strong', null, 'Strict'), ' adds hardening controls intended for high-security environments. Expect more findings, some of which may conflict with operational tooling.'),
         h('p', { class: 'small muted' }, 'The profile changes which expectations are evaluated, not what is collected. VSAT never applies changes in either profile.'))));
@@ -384,7 +437,7 @@
     const collectOnly = !!(S && S.collectOnly);
     root.appendChild(collectOnly
       ? head('Receipt', 'Evidence was collected. No findings are shown in collect-only mode; your auditor evaluates the package.')
-      : head('Results', 'The assessment has finished. The report contains sensitive infrastructure data — store it securely.'));
+      : head('Results', 'The assessment has finished. The report contains sensitive infrastructure data. Store it securely.'));
     const body = h('div');
     root.appendChild(body);
     // Blast radius: the same view as the report (assets/report/blast-view.js), mounted once per result.
@@ -421,14 +474,23 @@
       clear(body);
       const r = S.result ? obj(S.result) : null;
       if (!r || !S.result) { blastHost.hidden = true; blastFor = null; }
+      const diag = arr(S.diagnosis);
       if (!r) {
-        body.appendChild(h('div', { class: 'status-banner st-bad' }, h('p', { class: 'label' }, phase() === 'canceled' ? 'CANCELED' : phase() === 'failed' ? 'FAILED' : 'NO RESULT'),
-          h('p', null, phase() === 'canceled' ? 'The run was canceled before results were produced.' : 'The run did not produce results. See the log in the terminal window for details.')));
+        const failed = phase() === 'failed', canceled = phase() === 'canceled';
+        const lead = canceled ? 'The run was canceled before results were produced.'
+          : failed && diag.length ? 'The run stopped. What failed and what to do:'
+            : 'The run did not produce results. The details are in collection.log in the output folder.';
+        // Only the label and lead are announced; the steps are read at the user's pace.
+        body.appendChild(h('div', { class: 'status-banner st-bad' },
+          h('div', { role: failed ? 'alert' : 'status' }, h('p', { class: 'label' }, canceled ? 'CANCELED' : failed ? 'FAILED' : 'NO RESULT'), h('p', null, lead)),
+          failed && diag.length ? fixList(diag) : null));
         return;
       }
+      const partial = diag.length ? h('div', { class: 'card' }, h('h2', null, 'Some parts did not complete. What to do:'), fixList(diag)) : null;
       if (r.receipt) body.appendChild(receiptCard(r.receipt));
       if (r.collectOnly) {
         // Collect-only: receipt and files only, never findings, blast radius or the report.
+        if (partial) body.appendChild(partial);
         body.appendChild(h('div', { class: 'card' }, h('h2', null, 'Output'),
           h('p', null, 'Send only assessment.vsat.zip to your auditor. It contains sensitive infrastructure data.'),
           h('dl', { class: 'kv' }, h('dt', null, 'Folder'), h('dd', { class: 'mono' }, str(r.outputDir) || '-'),
@@ -441,6 +503,7 @@
         h('p', { class: 'label' }, str(st.label) || (overall ? overall.toUpperCase() : 'UNKNOWN')),
         arr(st.reasons).length ? h('ul', null, arr(st.reasons).map(function (x) { return h('li', null, str(x)); })) : null,
         h('p', { class: 'small muted' }, 'Exit code ' + str(st.exitCode))));
+      if (partial) body.appendChild(partial);
       const sum = obj(r.summary), sev = obj(sum.severity), res = obj(sum.results);
       body.appendChild(h('div', { class: 'card' }, h('h2', null, 'Failing checks by severity'),
         h('div', { class: 'counts' }, ['critical', 'high', 'medium', 'low', 'info'].map(function (k) { return h('div', { class: 'count sev-' + k }, h('div', { class: 'v' }, String(num(sev[k]))), h('div', { class: 'l' }, k)); })),

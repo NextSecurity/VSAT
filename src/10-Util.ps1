@@ -72,10 +72,10 @@ function Write-VsatLog {
 }
 
 function Add-VsatLogEntry {
-    # Memory, progress feed (served to the browser, so no detail) and the live collection.log.
+    # Memory, progress feed (served to the browser, so no detail and no debug lines) and the live collection.log.
     param([Parameter(Mandatory)]$Entry)
     $script:VsatLog.Add($Entry)
-    if ($script:VsatProgress) {
+    if ($script:VsatProgress -and $Entry.level -ne 'debug') {
         $feed = $Entry
         if ($Entry.Contains('detail') -or $Entry.Contains('marker')) { $feed = [ordered]@{ t = $Entry.t; level = $Entry.level; source = $Entry.source; message = $Entry.message } }
         [void]$script:VsatProgress.log.Add($feed)

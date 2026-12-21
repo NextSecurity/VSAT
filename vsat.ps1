@@ -203,7 +203,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:VsatVersion = '3.0.1'
-$script:VsatBuildCommit = 'src-2cef1e534200bfbe'
+$script:VsatBuildCommit = 'src-07242276a2affda2'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -280,10 +280,10 @@ function Write-VsatLog {
 }
 
 function Add-VsatLogEntry {
-    # Memory, progress feed (served to the browser, so no detail) and the live collection.log.
+    # Memory, progress feed (served to the browser, so no detail and no debug lines) and the live collection.log.
     param([Parameter(Mandatory)]$Entry)
     $script:VsatLog.Add($Entry)
-    if ($script:VsatProgress) {
+    if ($script:VsatProgress -and $Entry.level -ne 'debug') {
         $feed = $Entry
         if ($Entry.Contains('detail') -or $Entry.Contains('marker')) { $feed = [ordered]@{ t = $Entry.t; level = $Entry.level; source = $Entry.source; message = $Entry.message } }
         [void]$script:VsatProgress.log.Add($feed)
@@ -9393,7 +9393,8 @@ function ConvertTo-VsatScriptJson {
 
 function Get-VsatReportData {
     # Compact PASS/NOT_APPLICABLE findings; full detail stays in results.json.
-    param([Parameter(Mandatory)]$Results)
+    # -Troubleshooting: the run's diagnosis, for the report only (never in results.json).
+    param([Parameter(Mandatory)]$Results, [object[]]$Troubleshooting)
     $data = [ordered]@{}
     foreach ($k in $Results.Keys) { $data[$k] = $Results[$k] }
     $data.findings = @(foreach ($f in $Results.findings) {
@@ -9404,6 +9405,7 @@ function Get-VsatReportData {
             }
             else { $f }
         })
+    if ($Troubleshooting) { $data.troubleshooting = @($Troubleshooting) }
     $data.scope = [ordered]@{ endpoints = @($Results.scope.endpoints | ForEach-Object { [ordered]@{ id = $_.id; type = $_.type; address = $_.address; status = $_.status; product = $_.product; version = $_.version; build = $_.build } }); nsxDeclaredAbsent = $Results.scope.nsxDeclaredAbsent }
     return $data
 }
@@ -9426,9 +9428,9 @@ function New-VsatHtmlDocument {
 }
 
 function New-VsatReportHtml {
-    param([Parameter(Mandatory)]$Results, [string]$Title)
+    param([Parameter(Mandatory)]$Results, [string]$Title, [object[]]$Troubleshooting)
     if (-not $Title) { $Title = "VSAT Report - $($Results.status.label)" }
-    $data = ConvertTo-VsatScriptJson (Get-VsatReportData $Results)
+    $data = ConvertTo-VsatScriptJson (Get-VsatReportData $Results -Troubleshooting $Troubleshooting)
     return (New-VsatHtmlDocument -Template (Get-VsatEmbeddedText 'assets/report/report.html') -Css (Get-VsatEmbeddedText 'assets/report/report.css') -Js (Get-VsatEmbeddedText 'assets/report/report.js') -DataJson $data -Title $Title)
 }
 
@@ -9458,7 +9460,14 @@ function Write-VsatOutputs {
     $files = [ordered]@{}
     $files['evidence.json'] = ConvertTo-VsatJson $Evidence
     $files['results.json'] = ConvertTo-VsatJson $Results
-    $files['report.html'] = New-VsatReportHtml -Results $Results
+    # report.html goes into the zip, so its copy of the diagnosis masks account names and user
+    # folders (rerun commands carry -ScopeFile paths). Console and troubleshooting.txt keep them.
+    $ts = $null
+    if ($script:VsatProblems -and $script:VsatProblems.Count) {
+        $ts = @(Get-VsatDiagnosis -Problems @($script:VsatProblems) -A $(if ($script:VsatArgs) { $script:VsatArgs } else { @{} }) | ForEach-Object {
+                [ordered]@{ id = $_.id; title = (Protect-VsatDetailText $_.title); why = (Protect-VsatDetailText $_.why); steps = @($_.steps | ForEach-Object { Protect-VsatDetailText $_ }); markers = @($_.markers) } })
+    }
+    $files['report.html'] = New-VsatReportHtml -Results $Results -Troubleshooting $ts
     # ATT&CK Navigator layer (format 4.5): open it in the Navigator, offline, with no VSAT knowledge.
     $files['attack-layer.json'] = ConvertTo-VsatJson (New-VsatAttackLayer -Results $Results)
     foreach ($name in $files.Keys) { Write-VsatFile -Path (Join-Path $OutputDir $name) -Content $files[$name] }
@@ -11800,7 +11809,7 @@ $script:VsatServerScript = {
             version = $State.version; mode = $State.mode; profile = $State.profile; phase = $State.phase; collectOnly = [bool]$State.collectOnly
             doctor = $State.doctor; endpoints = @($State.endpoints); nsx = $State.nsx
             progress = [ordered]@{ phase = $p.phase; message = $p.message; step = $p.step; totalSteps = $p.totalSteps; counts = $p.counts; log = @($p.log | Select-Object -Last 50) }
-            result = $State.result
+            result = $State.result; diagnosis = $State.diagnosis
         }
     }
 
@@ -11890,7 +11899,13 @@ $script:VsatServerScript = {
                 default { Send-Json $s 404 @{ ok = $false; error = 'Unknown API' } }
             }
         }
-        catch { try { Send-Json $client.GetStream() 500 @{ ok = $false; error = 'Internal error' } } catch { } }
+        catch {
+            # The catalog cannot run in this runspace and the text may quote the request, so the main
+            # loop logs only the type and message as a warning (no problem, no end-of-run block).
+            $fault = "$($_.Exception.GetType().Name): $($_.Exception.Message)"
+            try { $State.queue.Enqueue(@{ type = 'server-error'; error = $fault; path = $(if ($req) { [string](($req.target -split '\?')[0]) } else { '' }) }) } catch { }
+            try { Send-Json $client.GetStream() 500 @{ ok = $false; error = 'VSAT could not handle this request. The details are in collection.log in the output folder.' } } catch { }
+        }
         finally { if ($client) { try { $client.Close() } catch { } } }
     }
 }
@@ -12497,15 +12512,6 @@ function Show-VsatDiagnosis {
     }
 }
 
-function Get-VsatFixHint {
-    # One-line hint for a known error message (browser UI endpoint errors), or $null.
-    param([string]$Message)
-    if (-not $Message) { return $null }
-    $b = @(Get-VsatDiagnosis -Problems @(@{ phase = 'connect'; message = $Message; text = $Message }) -A @{})[0]
-    if (-not $b -or $b.id -eq 'unknown') { return $null }
-    return "$($b.title). Details: $Message"
-}
-
 #endregion Diagnosis
 
 # ---- src/99-Main.ps1 ----
@@ -13091,8 +13097,44 @@ function Invoke-VsatGuidedPins {
     return $null
 }
 
+function ConvertTo-VsatUiDiagnosis {
+    # Problems -> the blocks the browser shows: { id; title; why; steps; markers }, or $null for none.
+    param([object[]]$Problems = @(), [hashtable]$A = @{})
+    if (-not @($Problems | Where-Object { $_ }).Count) { return $null }
+    # Leading comma: one block must still serialize as a JSON array.
+    return , @(Get-VsatDiagnosis -Problems $Problems -A $A | ForEach-Object { [ordered]@{ id = $_.id; title = $_.title; why = $_.why; steps = @($_.steps); markers = @($_.markers) } })
+}
+
+function Invoke-VsatUiAddEndpoint {
+    # Browser add-endpoint command: sign in once and keep the target, or show why it failed and how to fix it.
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)]$Targets, [Parameter(Mandatory)][hashtable]$Cmd)
+    $addr = $Cmd.address
+    $existing = @($State.endpoints | Where-Object { $_.address -eq $addr -and $_.type -eq $Cmd.endpointType })
+    foreach ($x in $existing) { $State.endpoints.Remove($x) }
+    $entry = @{ id = ('ep-' + [guid]::NewGuid().ToString('N').Substring(0, 8)); type = $Cmd.endpointType; address = $addr; authenticated = $false; status = 'connecting'; error = $null; diagnosis = $null }
+    [void]$State.endpoints.Add($entry)
+    $target = @{ type = $Cmd.endpointType; address = $addr; credential = $Cmd.credential; thumbprint = $Cmd.thumbprint }
+    if ($State.mode -eq 'demo') {
+        $entry.authenticated = $true; $entry.status = 'demo (not contacted)'
+        $Targets[$entry.id] = $target
+        return
+    }
+    $n = $script:VsatProblems.Count
+    $ep = Connect-VsatTarget -Evidence (New-VsatEvidence -Mode live) -Target $target
+    if ($ep.status -eq 'failed') {
+        $entry.error = $ep.errors[0]
+        $entry.diagnosis = ConvertTo-VsatUiDiagnosis -Problems @($script:VsatProblems | Select-Object -Skip $n)
+        $entry.status = 'failed'
+    }
+    else {
+        $entry.authenticated = $true; $entry.status = 'authenticated'
+        $Targets[$entry.id] = $target
+    }
+}
+
 function Invoke-VsatUi {
     param([hashtable]$A, $Scope, [string]$OutputDir, [string]$ProfileName, $Baseline)
+    $script:VsatUiMode = $true
     $state = [hashtable]::Synchronized(@{})
     $state.version = $script:VsatVersion
     $state.mode = $(if ($A.Demo) { 'demo' } else { 'live' })
@@ -13106,6 +13148,7 @@ function Invoke-VsatUi {
     $state.endpoints = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
     $state.nsx = @{ discovery = @{ status = 'unknown'; evidence = @(); managersDiscovered = @() }; declaredAbsent = [bool](Get-VsatProp $Scope 'nsxDeclaredAbsent' $false); coverageHint = 'Add an NSX Manager or declare that NSX is not deployed.' }
     $state.result = $null
+    $state.diagnosis = $null
     $state.reportHtml = $null
     $state.progress = [hashtable]::Synchronized(@{})
     Initialize-VsatProgress -Shared $state.progress
@@ -13134,25 +13177,7 @@ function Invoke-VsatUi {
             $cmd = $null
             if (-not $state.queue.TryDequeue([ref]$cmd)) { Start-Sleep -Milliseconds 150; continue }
             switch ($cmd.type) {
-                'add-endpoint' {
-                    $addr = $cmd.address
-                    $existing = @($state.endpoints | Where-Object { $_.address -eq $addr -and $_.type -eq $cmd.endpointType })
-                    foreach ($x in $existing) { $state.endpoints.Remove($x) }
-                    $entry = @{ id = ('ep-' + [guid]::NewGuid().ToString('N').Substring(0, 8)); type = $cmd.endpointType; address = $addr; authenticated = $false; status = 'connecting'; error = $null }
-                    [void]$state.endpoints.Add($entry)
-                    if ($state.mode -eq 'demo') {
-                        $entry.authenticated = $true; $entry.status = 'demo (not contacted)'
-                        $targets[$entry.id] = @{ type = $cmd.endpointType; address = $addr; credential = $cmd.credential; thumbprint = $cmd.thumbprint }
-                        break
-                    }
-                    $probe = New-VsatEvidence -Mode live
-                    $ep = Connect-VsatTarget -Evidence $probe -Target @{ type = $cmd.endpointType; address = $addr; credential = $cmd.credential; thumbprint = $cmd.thumbprint }
-                    if ($ep.status -eq 'failed') { $entry.status = 'failed'; $entry.error = (Get-VsatFriendlyError $ep.errors[0]) }
-                    else {
-                        $entry.authenticated = $true; $entry.status = 'authenticated'
-                        $targets[$entry.id] = @{ type = $cmd.endpointType; address = $addr; credential = $cmd.credential; thumbprint = $cmd.thumbprint }
-                    }
-                }
+                'add-endpoint' { Invoke-VsatUiAddEndpoint -State $state -Targets $targets -Cmd $cmd }
                 'remove-endpoint' {
                     $x = @($state.endpoints | Where-Object { $_.id -eq $cmd.id })
                     foreach ($e in $x) { $state.endpoints.Remove($e); if ($targets.Contains($e.id)) { $targets.Remove($e.id) } }
@@ -13179,12 +13204,16 @@ function Invoke-VsatUi {
                             $state.nsx.discovery = Update-VsatNsxDiscovery -Evidence $dev
                         }
                     }
-                    catch { Write-VsatLog -Level warn -Source 'discovery' -Message "Discovery failed: $($_.Exception.Message)" }
+                    catch { Write-VsatLog -Level warn -Source 'discovery' -Message "Discovery failed: $($_.Exception.Message)" -ErrorRecord $_ -Phase discover }
                     $state.nsx.coverageHint = switch ($state.nsx.discovery.status) { 'detected' { 'NSX detected: add every NSX Manager, otherwise the report will be INCOMPLETE: NSX NOT ASSESSED.' } 'not-detected' { 'No NSX found in vCenter. You may declare NSX not deployed; the report records the evidence.' } default { 'NSX presence could not be determined; add an NSX Manager or the report will show NSX coverage UNKNOWN/REVIEW.' } }
                     $state.phase = 'ready'
                 }
                 'run' {
                     Clear-VsatRunTiming
+                    # Each run starts clean: endpoint failures already show on their rows. The marker
+                    # sequence carries on, so two runs never share a VSAT-ERR code in one collection.log.
+                    $seq = $script:VsatMarkerSeq; Reset-VsatProblems; $script:VsatMarkerSeq = $seq
+                    $script:VsatDiagnosisShown = $false; $state.diagnosis = $null
                     $state.phase = 'running'
                     $state.progress.cancel = $false
                     $state.profile = $cmd.profile
@@ -13209,43 +13238,44 @@ function Invoke-VsatUi {
                             $c = Write-VsatCollectOnly -Evidence $ev -OutputDir $OutputDir
                             $state.result = @{ collectOnly = $true; receipt = $c.receipt; outputDir = $OutputDir; runId = [string]$ev.run.id; files = @($c.files) }
                             $exit = Get-VsatCollectOnlyExitCode -Evidence $ev
-                            $state.phase = $(if ($ev.run.status -eq 'canceled') { 'canceled' } else { 'done' })
+                            $ph = $(if ($ev.run.status -eq 'canceled') { 'canceled' } else { 'done' })
+                            # The diagnosis is set before the phase: the page stops polling once the run is over.
+                            if ($ph -ne 'canceled') { $state.diagnosis = ConvertTo-VsatUiDiagnosis -Problems @($script:VsatProblems) -A $A }
+                            $state.phase = $ph
                             Write-VsatCollectSummary -Evidence $ev -OutputDir $OutputDir -Files $c.files -Receipt $c.receipt
                             break
                         }
                         $r = Complete-VsatRun -Evidence $ev -ProfileName $cmd.profile -OutputDir $OutputDir -BaselineEvidence $Baseline -Redact:$A.Redact -AuditPack:([bool]$A.AuditPack)
                         $state.reportHtml = [System.IO.File]::ReadAllText((Join-Path $OutputDir 'report.html'))
                         $state.result = @{ status = $r.results.status; summary = $r.results.summary; outputDir = $OutputDir; runId = [string]$r.results.run.id; reportUrl = '/report'; files = @($r.files); receipt = $r.receipt; blastRadius = $r.results.analysis.blastRadius; workPackageCatalog = @($r.results.analysis.workPackageCatalog); workPackages = @($r.results.analysis.workPackages | ForEach-Object { [ordered]@{ id = $_.id; title = $_.title } }); ransomware = (Get-VsatRansomwareSummary $r.results.analysis.ransomware) }
-                        $state.phase = $(if ($r.results.status.overall -eq 'canceled') { 'canceled' } else { 'done' })
+                        $ph = $(if ($r.results.status.overall -eq 'canceled') { 'canceled' } else { 'done' })
+                        if ($ph -ne 'canceled') { $state.diagnosis = ConvertTo-VsatUiDiagnosis -Problems @($script:VsatProblems) -A $A }
+                        $state.phase = $ph
                         $exit = $r.results.status.exitCode
                         Write-VsatSummary -Results $r.results -OutputDir $OutputDir -Files $r.files -Receipt $r.receipt
                     }
                     catch {
-                        Write-VsatLog -Level error -Message "Assessment failed: $($_.Exception.Message)"
+                        Write-VsatLog -Level error -Message "Assessment failed: $($_.Exception.Message)" -ErrorRecord $_ -Phase run
+                        $state.diagnosis = ConvertTo-VsatUiDiagnosis -Problems @($script:VsatProblems) -A $A
                         $state.phase = 'failed'; $exit = 3
+                        Show-VsatDiagnosis -A $A -ExitCode 3
                     }
                 }
+                'server-error' { Write-VsatLog -Level warn -Source 'ui' -Message (Protect-VsatDetailText "Request $($cmd.path) failed: $($cmd.error)") }
                 'shutdown' { $state.shutdown = $true }
             }
         }
     }
     finally {
+        # Each run's diagnosis was already shown on the page, the console and in troubleshooting.txt;
+        # the session end (Finish or Ctrl+C) must not print it again.
+        $script:VsatDiagnosisShown = $true
         $state.shutdown = $true
         Disconnect-VsatAll
         Stop-VsatServer $server
         foreach ($k in @($targets.Keys)) { $targets[$k].credential = $null }
     }
     return $exit
-}
-
-function Get-VsatFriendlyError {
-    param([string]$Message)
-    if ($Message -like 'NSX rejected the login*') { return $Message }
-    if ($Message -match '(?i)incorrect user name or password|Cannot complete login|401|invalid credentials') { return 'The user name or password was rejected.' }
-    if ($Message -match '(?i)certificate|SSL|TLS|trust') { return "The server certificate is not trusted by this machine. Import the issuing CA, or approve the exact fingerprint (see -Doctor output). Details: $Message" }
-    if ($Message -match '(?i)timed out|timeout|No such host|could not resolve|refused|unreachable') { return "The server could not be reached on port 443. Details: $Message" }
-    if ($Message -match '(?i)PowerCLI') { return $Message }
-    return $Message
 }
 
 #endregion Orchestration
@@ -22131,7 +22161,7 @@ $script:VsatEmbedded = [ordered]@{
 </html>
 '@
     'assets/report/report.css' = @'
-/* VSAT 2.0 report — no external resources; inlined by the engine under a hash-based CSP. */
+/* VSAT 2.0 report: no external resources; inlined by the engine under a hash-based CSP. */
 :root {
   --bg: #f4f6f9;
   --surface: #ffffff;
@@ -22445,6 +22475,12 @@ dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .fw-list li { padding: 6px 0; border-bottom: 1px dashed var(--border); }
 .unverified { color: var(--warn); font-weight: 700; font-size: .74rem; border: 1px dashed var(--warn-border); border-radius: 3px; padding: 0 5px; margin-left: 4px; text-transform: uppercase; letter-spacing: .03em; }
 .verified { color: var(--ok); font-weight: 700; font-size: .74rem; border: 1px solid var(--ok); border-radius: 3px; padding: 0 5px; margin-left: 4px; text-transform: uppercase; letter-spacing: .03em; }
+.fix-list { margin: 8px 0 0; padding-left: 1.4em; }
+.fix-list > li { margin-bottom: 12px; }
+.fix-list > li > strong { display: block; }
+.fix-steps { margin: 4px 0 6px; padding-left: 1.4em; }
+.fix-steps > li { margin-bottom: 4px; overflow-wrap: anywhere; }
+.fix-cmd { display: block; margin-top: 4px; font-size: .84rem; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 5px 9px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
 .mini-list { list-style: none; padding: 0; margin: 0; }
 .mini-list li { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); }
 .mini-list li:last-child { border-bottom: 0; }
@@ -24328,7 +24364,19 @@ var VsatBlastView = (function () {
           h('span', { class: 'grow' }, h('strong', null, str(c.name)), h('span', { class: 'muted small' }, ' · ' + str(c.endpoint)),
             c.error ? h('span', { class: 'sub small break' }, str(c.error)) : null,
             arr(c.affects).length ? h('span', { class: 'sub muted small' }, 'Affects: ' + arr(c.affects).map(str).join(', ')) : null));
-      })) : h('p', { class: 'muted' }, 'All collectors completed successfully.'));
+      })) : h('p', { class: 'muted' }, 'All collectors completed successfully.'),
+      // The run's diagnosis (masked copy): in each step the first line is prose, later lines are commands.
+      arr(D.troubleshooting).length ? [h('h3', null, 'How to fix'), h('ol', { class: 'fix-list' }, arr(D.troubleshooting).map(function (b) {
+        b = obj(b);
+        const codes = arr(b.markers).map(str).filter(Boolean);
+        return h('li', null, h('strong', null, str(b.title)),
+          b.why ? h('p', { class: 'small muted' }, (b.id === 'unknown' ? 'What happened: ' : 'Why: ') + str(b.why)) : null,
+          h('ol', { class: 'fix-steps' }, arr(b.steps).map(function (s) {
+            const lines = str(s).split('\n');
+            return h('li', null, lines[0], lines.slice(1).filter(function (l) { return l.trim(); }).map(function (c) { return h('code', { class: 'fix-cmd' }, c); }));
+          })),
+          codes.length ? h('p', { class: 'small muted' }, 'Log code: ', h('span', { class: 'mono' }, codes.join(', ')), '. Search for it in collection.log.') : null);
+      }))] : null);
     el.appendChild(h('div', { class: 'section' },
       h('div', { class: 'grid grid-2' },
         h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', null, 'Top 10 findings by priority'), btn('All findings →', function () { go('findings'); }, 'btn-sm')), topTable),
@@ -27460,7 +27508,7 @@ if (typeof window !== 'undefined' && window.VsatViews) window.VsatViews.register
 </html>
 '@
     'assets/ui/app.css' = @'
-/* VSAT 2.0 local guided UI — no external resources; inlined by the engine under a hash-based CSP. */
+/* VSAT 2.0 local guided UI: no external resources; inlined by the engine under a hash-based CSP. */
 :root {
   --bg: #f4f6f9; --surface: #ffffff; --surface-2: #f0f3f7; --surface-3: #e6ebf1; --border: #d5dce4; --border-strong: #b6c0cb;
   --text: #16202a; --text-2: #4a5663; --accent: #1d5bbf; --accent-contrast: #ffffff; --accent-soft: #e5eefb; --focus: #1d5bbf;
@@ -27585,9 +27633,19 @@ summary { cursor: pointer; font-weight: 650; }
 .st-ok { background: var(--ok-bg); border-color: var(--ok); } .st-ok .label { color: var(--ok); }
 .st-warn { background: var(--warn-bg); border-color: var(--warn-border); border-left-color: var(--warn); } .st-warn .label { color: var(--warn); }
 .st-bad { background: var(--bad-bg); border-color: var(--bad-border); border-left-color: var(--bad); } .st-bad .label { color: var(--bad); }
+.table-wrap + .notice { margin-top: 14px; }
+.fix-list { margin: 10px 0 0; padding-left: 1.4em; }
+.fix-list > li { margin-bottom: 14px; }
+.fix-list > li:last-child { margin-bottom: 0; }
+.fix-list > li > strong { display: block; margin-bottom: 2px; }
+.fix-steps { margin: 6px 0 8px; padding-left: 1.4em; }
+.fix-steps > li { margin-bottom: 6px; overflow-wrap: anywhere; }
+.fix-cmd { display: flex; align-items: flex-start; gap: 8px; margin-top: 4px; }
+.fix-cmd code { flex: 1; min-width: 0; font-family: var(--mono); font-size: .84rem; background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 6px 10px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+@media (pointer: coarse) { .fix-cmd .btn { min-height: 44px; } }
 .center-msg { max-width: 560px; margin: 60px auto; text-align: center; }
 @media (max-width: 860px) {
-  .layout { grid-template-columns: 1fr; padding: 16px; }
+  .layout { grid-template-columns: minmax(0, 1fr); padding: 16px; }
   .stepper ol { position: static; display: flex; overflow-x: auto; gap: 4px; }
   .stepper li { flex: none; }
   .stepper .lbl-text { display: none; }
@@ -28456,7 +28514,7 @@ var VsatBlastView = (function () {
   })();
 
   // ---------------------------------------------------------------- safe DOM
-  const SAFE_ATTR = /^(?:class|id|role|tabindex|title|type|value|name|for|placeholder|checked|selected|disabled|hidden|autocomplete|spellcheck|required|maxlength|open|aria-[a-z]+|data-[a-z-]+)$/;
+  const SAFE_ATTR = /^(?:class|id|role|tabindex|title|type|value|name|for|placeholder|checked|selected|disabled|hidden|autocomplete|spellcheck|required|maxlength|open|aria-[a-z]+|data-[a-z-]+|translate)$/;
   function appendKids(el, kids) {
     kids.forEach(function (k) {
       if (k === null || k === undefined || k === false) return;
@@ -28487,6 +28545,34 @@ var VsatBlastView = (function () {
   function fmtTime(s) { const d = new Date(str(s)); return isNaN(d.getTime()) ? str(s) : d.toISOString().slice(11, 19); }
   function state(cls, text) { return h('span', { class: 'state state-' + cls }, text); }
 
+  // What failed and how to fix it (the same blocks as the console and troubleshooting.txt).
+  // In each step the first line is prose; later lines are commands, shown whole with a Copy button.
+  function commandLine(text) {
+    const code = h('code', { translate: 'no' }, text);
+    const copy = btn('Copy', async function () {
+      try { await navigator.clipboard.writeText(text); copy.textContent = 'Copied'; announce('Command copied.'); }
+      catch (e) {
+        const r = document.createRange(); r.selectNodeContents(code);
+        const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+        announce('The command is selected. Press Ctrl+C (Cmd+C on a Mac) to copy it.');
+      }
+    }, 'btn-sm', { 'aria-label': 'Copy command' });
+    return h('div', { class: 'fix-cmd' }, code, copy);
+  }
+  function fixList(blocks) {
+    return h('ol', { class: 'fix-list' }, arr(blocks).map(function (b) {
+      b = obj(b);
+      const codes = arr(b.markers).map(str).filter(Boolean);
+      return h('li', null, h('strong', null, str(b.title)),
+        b.why ? h('p', { class: 'small muted' }, (b.id === 'unknown' ? 'What happened: ' : 'Why: ') + str(b.why)) : null,
+        arr(b.steps).length ? h('ol', { class: 'fix-steps' }, arr(b.steps).map(function (s) {
+          const lines = str(s).split('\n');
+          return h('li', null, lines[0], lines.slice(1).filter(function (l) { return l.trim(); }).map(commandLine));
+        })) : null,
+        codes.length ? h('p', { class: 'small muted' }, 'Log code: ', h('span', { class: 'mono' }, codes.join(', ')), '. Search for it in collection.log in the output folder.') : null);
+    }));
+  }
+
   const alertEl = document.getElementById('alert');
   function showError(msg) { alertEl.textContent = msg; alertEl.hidden = false; }
   function clearError() { alertEl.hidden = true; alertEl.textContent = ''; }
@@ -28496,7 +28582,7 @@ var VsatBlastView = (function () {
   function plainError(status) {
     if (status === 401 || status === 403) return 'This browser session is not authorized. Open VSAT from the link printed in the terminal.';
     if (status === 404) return 'The VSAT service did not recognize this request.';
-    if (status >= 500) return 'VSAT reported an internal problem. Check the terminal window for details.';
+    if (status >= 500) return 'VSAT reported an internal problem. The details are in collection.log in the output folder.';
     return 'The request could not be completed.';
   }
   async function api(key, body) {
@@ -28507,7 +28593,7 @@ var VsatBlastView = (function () {
     };
     if (body !== undefined) init.body = JSON.stringify(body);
     let res;
-    try { res = await fetch(path, init); } catch (e) { throw new Error('VSAT is not reachable. It may have been stopped — check the terminal window.'); }
+    try { res = await fetch(path, init); } catch (e) { throw new Error('VSAT is not reachable. It may have been stopped. Check the terminal window.'); }
     let data = null;
     try { data = await res.json(); } catch (e) { data = null; }
     if (!res.ok || !data || data.ok === false) {
@@ -28560,7 +28646,19 @@ var VsatBlastView = (function () {
     render(false);
     schedulePoll();
   }
-  function schedulePoll() { clearTimeout(pollTimer); if (!stopped && isActive()) pollTimer = setTimeout(refresh, 1500); }
+  // Also poll while a sign-in is in progress, so a failed endpoint shows its fix without a reload.
+  // `awaiting` covers the gap before the service has added the new endpoint entry.
+  let awaiting = null;
+  function signingIn() {
+    const eps = arr(S && S.endpoints);
+    const done = awaiting && eps.filter(function (e) { return str(e.address) === awaiting.address && awaiting.ids.indexOf(str(e.id)) < 0 && e.status !== 'connecting'; })[0];
+    if (done) {
+      awaiting = null;
+      announce(done.authenticated ? 'Signed in to ' + str(done.address) + '.' : 'Could not sign in to ' + str(done.address) + '. What to do is listed under the table.');
+    }
+    return !!awaiting || eps.some(function (e) { return e.status === 'connecting'; });
+  }
+  function schedulePoll() { clearTimeout(pollTimer); if (!stopped && (isActive() || signingIn())) pollTimer = setTimeout(refresh, 1500); }
 
   async function action(key, body, busyBtn, okMsg) {
     clearError();
@@ -28569,6 +28667,8 @@ var VsatBlastView = (function () {
       const r = await api(key, body);
       if (okMsg) announce(okMsg);
       await refresh();
+      // The service applies queued commands a moment later; one more look picks up the result.
+      setTimeout(function () { if (!stopped) refresh(); }, 1000);
       return r;
     } catch (e) { showError(e.message); return null; } finally { if (busyBtn && document.contains(busyBtn)) busyBtn.disabled = false; }
   }
@@ -28666,7 +28766,9 @@ var VsatBlastView = (function () {
       const req = api('endpoints', { type: types.length > 1 ? typeSel.value : types[0][0], address: addr.value.trim(), username: user.value.trim(), password: pw.value, thumbprint: thumb.value.trim() });
       pw.value = '';
       try {
+        const known = arr(S && S.endpoints).map(function (x) { return str(x.id); });
         const r = await req;
+        awaiting = { address: addr.value.trim().toLowerCase(), ids: known };
         announce('Endpoint ' + str(obj(r.endpoint).address) + ' added.');
         addr.value = ''; thumb.value = '';
         await refresh();
@@ -28686,6 +28788,13 @@ var VsatBlastView = (function () {
           h('td', null, rm));
       }))));
   }
+  // Fix steps for failed sign-ins, under the table (not in it, so phones need no sideways scrolling).
+  // Each block title names the endpoint.
+  function endpointFixes(list) {
+    const blocks = [];
+    list.forEach(function (e) { if (!e.authenticated) arr(e.diagnosis).forEach(function (b) { blocks.push(b); }); });
+    return blocks.length ? h('div', { class: 'notice notice-bad' }, h('strong', null, 'Sign-in failed. What to do:'), fixList(blocks)) : null;
+  }
 
   // 2 Endpoints
   BUILDERS[2] = function (root) {
@@ -28699,6 +28808,7 @@ var VsatBlastView = (function () {
     root.appendChild(n.el);
     return function () {
       clear(tbl).appendChild(endpointTable(vsphereEndpoints()));
+      const vf = endpointFixes(vsphereEndpoints()); if (vf) tbl.appendChild(vf);
       const ok = vsphereEndpoints().some(function (e) { return e.authenticated; });
       n.next.disabled = !ok;
       msg.textContent = ok ? '' : 'Sign in to at least one vCenter or ESXi endpoint to continue.';
@@ -28714,9 +28824,9 @@ var VsatBlastView = (function () {
     const absentWarn = h('div');
     const formHolder = h('div');
     root.appendChild(disc);
-    root.appendChild(h('div', { class: 'card' }, h('h2', null, 'Option A — Assess NSX'), h('p', { class: 'muted small' }, 'Add the NSX Manager with an account that has at least the Auditor role.'), eps, formHolder));
-    root.appendChild(h('div', { class: 'card' }, h('h2', null, 'Option B — NSX is not deployed'),
-      h('label', { class: 'check-row', for: 'nsx-absent' }, absentBox, h('span', null, h('strong', null, 'NSX is not deployed in this scope'), h('span', { class: 'small muted' }, ' — this declaration is recorded in the report together with the discovery evidence.'))),
+    root.appendChild(h('div', { class: 'card' }, h('h2', null, 'Option A: Assess NSX'), h('p', { class: 'muted small' }, 'Add the NSX Manager with an account that has at least the Auditor role.'), eps, formHolder));
+    root.appendChild(h('div', { class: 'card' }, h('h2', null, 'Option B: NSX is not deployed'),
+      h('label', { class: 'check-row', for: 'nsx-absent' }, absentBox, h('span', null, h('strong', null, 'NSX is not deployed in this scope'), h('span', { class: 'small muted' }, '. This declaration is recorded in the report together with the discovery evidence.'))),
       absentWarn));
     on(absentBox, 'change', function () { action('nsx', { declaredAbsent: absentBox.checked }, null, absentBox.checked ? 'Recorded: NSX not deployed.' : 'Declaration removed.'); });
     const n = nav(2, 4);
@@ -28739,6 +28849,7 @@ var VsatBlastView = (function () {
       if (arr(d.managersDiscovered).length) disc.appendChild(h('p', { class: 'small' }, 'NSX Manager found: ', h('span', { class: 'mono' }, arr(d.managersDiscovered).map(str).join(', '))));
       if (nsx.coverageHint) disc.appendChild(h('div', { class: 'notice notice-info small' }, str(nsx.coverageHint)));
       clear(eps).appendChild(endpointTable(nsxEndpoints()));
+      const nf = endpointFixes(nsxEndpoints()); if (nf) eps.appendChild(nf);
       const suggested = str(arr(d.managersDiscovered)[0]);
       if (formBuiltFor !== suggested) { formBuiltFor = suggested; clear(formHolder).appendChild(endpointForm([['nsx', 'NSX Manager']], { address: suggested }, 'Add NSX Manager and sign in')); }
       absentBox.checked = !!nsx.declaredAbsent;
@@ -28762,7 +28873,7 @@ var VsatBlastView = (function () {
     if (S.profile === 'strict') prof.value = 'strict';
     root.appendChild(summary);
     root.appendChild(h('div', { class: 'card' }, h('div', { class: 'field' }, h('label', { for: 'profile' }, 'Profile'), prof),
-      h('details', null, h('summary', null, 'Advanced — about profiles'),
+      h('details', null, h('summary', null, 'Advanced: about profiles'),
         h('p', { class: 'small' }, h('strong', null, 'Standard'), ' applies controls that are broadly recommended for production vSphere and NSX environments and suitable for most organizations.'),
         h('p', { class: 'small' }, h('strong', null, 'Strict'), ' adds hardening controls intended for high-security environments. Expect more findings, some of which may conflict with operational tooling.'),
         h('p', { class: 'small muted' }, 'The profile changes which expectations are evaluated, not what is collected. VSAT never applies changes in either profile.'))));
@@ -28825,7 +28936,7 @@ var VsatBlastView = (function () {
     const collectOnly = !!(S && S.collectOnly);
     root.appendChild(collectOnly
       ? head('Receipt', 'Evidence was collected. No findings are shown in collect-only mode; your auditor evaluates the package.')
-      : head('Results', 'The assessment has finished. The report contains sensitive infrastructure data — store it securely.'));
+      : head('Results', 'The assessment has finished. The report contains sensitive infrastructure data. Store it securely.'));
     const body = h('div');
     root.appendChild(body);
     // Blast radius: the same view as the report (assets/report/blast-view.js), mounted once per result.
@@ -28862,14 +28973,23 @@ var VsatBlastView = (function () {
       clear(body);
       const r = S.result ? obj(S.result) : null;
       if (!r || !S.result) { blastHost.hidden = true; blastFor = null; }
+      const diag = arr(S.diagnosis);
       if (!r) {
-        body.appendChild(h('div', { class: 'status-banner st-bad' }, h('p', { class: 'label' }, phase() === 'canceled' ? 'CANCELED' : phase() === 'failed' ? 'FAILED' : 'NO RESULT'),
-          h('p', null, phase() === 'canceled' ? 'The run was canceled before results were produced.' : 'The run did not produce results. See the log in the terminal window for details.')));
+        const failed = phase() === 'failed', canceled = phase() === 'canceled';
+        const lead = canceled ? 'The run was canceled before results were produced.'
+          : failed && diag.length ? 'The run stopped. What failed and what to do:'
+            : 'The run did not produce results. The details are in collection.log in the output folder.';
+        // Only the label and lead are announced; the steps are read at the user's pace.
+        body.appendChild(h('div', { class: 'status-banner st-bad' },
+          h('div', { role: failed ? 'alert' : 'status' }, h('p', { class: 'label' }, canceled ? 'CANCELED' : failed ? 'FAILED' : 'NO RESULT'), h('p', null, lead)),
+          failed && diag.length ? fixList(diag) : null));
         return;
       }
+      const partial = diag.length ? h('div', { class: 'card' }, h('h2', null, 'Some parts did not complete. What to do:'), fixList(diag)) : null;
       if (r.receipt) body.appendChild(receiptCard(r.receipt));
       if (r.collectOnly) {
         // Collect-only: receipt and files only, never findings, blast radius or the report.
+        if (partial) body.appendChild(partial);
         body.appendChild(h('div', { class: 'card' }, h('h2', null, 'Output'),
           h('p', null, 'Send only assessment.vsat.zip to your auditor. It contains sensitive infrastructure data.'),
           h('dl', { class: 'kv' }, h('dt', null, 'Folder'), h('dd', { class: 'mono' }, str(r.outputDir) || '-'),
@@ -28882,6 +29002,7 @@ var VsatBlastView = (function () {
         h('p', { class: 'label' }, str(st.label) || (overall ? overall.toUpperCase() : 'UNKNOWN')),
         arr(st.reasons).length ? h('ul', null, arr(st.reasons).map(function (x) { return h('li', null, str(x)); })) : null,
         h('p', { class: 'small muted' }, 'Exit code ' + str(st.exitCode))));
+      if (partial) body.appendChild(partial);
       const sum = obj(r.summary), sev = obj(sum.severity), res = obj(sum.results);
       body.appendChild(h('div', { class: 'card' }, h('h2', null, 'Failing checks by severity'),
         h('div', { class: 'counts' }, ['critical', 'high', 'medium', 'low', 'info'].map(function (k) { return h('div', { class: 'count sev-' + k }, h('div', { class: 'v' }, String(num(sev[k]))), h('div', { class: 'l' }, k)); })),

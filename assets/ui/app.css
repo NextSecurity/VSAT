@@ -1,4 +1,4 @@
-/* VSAT 2.0 local guided UI — no external resources; inlined by the engine under a hash-based CSP. */
+/* VSAT 2.0 local guided UI: no external resources; inlined by the engine under a hash-based CSP. */
 :root {
   --bg: #f4f6f9; --surface: #ffffff; --surface-2: #f0f3f7; --surface-3: #e6ebf1; --border: #d5dce4; --border-strong: #b6c0cb;
   --text: #16202a; --text-2: #4a5663; --accent: #1d5bbf; --accent-contrast: #ffffff; --accent-soft: #e5eefb; --focus: #1d5bbf;
@@ -123,9 +123,19 @@ summary { cursor: pointer; font-weight: 650; }
 .st-ok { background: var(--ok-bg); border-color: var(--ok); } .st-ok .label { color: var(--ok); }
 .st-warn { background: var(--warn-bg); border-color: var(--warn-border); border-left-color: var(--warn); } .st-warn .label { color: var(--warn); }
 .st-bad { background: var(--bad-bg); border-color: var(--bad-border); border-left-color: var(--bad); } .st-bad .label { color: var(--bad); }
+.table-wrap + .notice { margin-top: 14px; }
+.fix-list { margin: 10px 0 0; padding-left: 1.4em; }
+.fix-list > li { margin-bottom: 14px; }
+.fix-list > li:last-child { margin-bottom: 0; }
+.fix-list > li > strong { display: block; margin-bottom: 2px; }
+.fix-steps { margin: 6px 0 8px; padding-left: 1.4em; }
+.fix-steps > li { margin-bottom: 6px; overflow-wrap: anywhere; }
+.fix-cmd { display: flex; align-items: flex-start; gap: 8px; margin-top: 4px; }
+.fix-cmd code { flex: 1; min-width: 0; font-family: var(--mono); font-size: .84rem; background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 6px 10px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+@media (pointer: coarse) { .fix-cmd .btn { min-height: 44px; } }
 .center-msg { max-width: 560px; margin: 60px auto; text-align: center; }
 @media (max-width: 860px) {
-  .layout { grid-template-columns: 1fr; padding: 16px; }
+  .layout { grid-template-columns: minmax(0, 1fr); padding: 16px; }
   .stepper ol { position: static; display: flex; overflow-x: auto; gap: 4px; }
   .stepper li { flex: none; }
   .stepper .lbl-text { display: none; }

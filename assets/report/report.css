@@ -1,4 +1,4 @@
-/* VSAT 2.0 report — no external resources; inlined by the engine under a hash-based CSP. */
+/* VSAT 2.0 report: no external resources; inlined by the engine under a hash-based CSP. */
 :root {
   --bg: #f4f6f9;
   --surface: #ffffff;
@@ -312,6 +312,12 @@ dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .fw-list li { padding: 6px 0; border-bottom: 1px dashed var(--border); }
 .unverified { color: var(--warn); font-weight: 700; font-size: .74rem; border: 1px dashed var(--warn-border); border-radius: 3px; padding: 0 5px; margin-left: 4px; text-transform: uppercase; letter-spacing: .03em; }
 .verified { color: var(--ok); font-weight: 700; font-size: .74rem; border: 1px solid var(--ok); border-radius: 3px; padding: 0 5px; margin-left: 4px; text-transform: uppercase; letter-spacing: .03em; }
+.fix-list { margin: 8px 0 0; padding-left: 1.4em; }
+.fix-list > li { margin-bottom: 12px; }
+.fix-list > li > strong { display: block; }
+.fix-steps { margin: 4px 0 6px; padding-left: 1.4em; }
+.fix-steps > li { margin-bottom: 4px; overflow-wrap: anywhere; }
+.fix-cmd { display: block; margin-top: 4px; font-size: .84rem; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 5px 9px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
 .mini-list { list-style: none; padding: 0; margin: 0; }
 .mini-list li { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); }
 .mini-list li:last-child { border-bottom: 0; }

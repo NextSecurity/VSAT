@@ -144,8 +144,4 @@ Describe 'Catalog' {
         try { ((Format-VsatDiagnosis -Blocks (Get-VsatDiagnosis -Problems @(New-P 'No such host is known.') -A @{})) -join "`n") | Should -Match 'browser page' }
         finally { $script:VsatUiMode = $false }
     }
-    It 'gives a hint for a known message and nothing for an unknown one' {
-        Get-VsatFixHint -Message 'No such host is known.' | Should -Match 'cannot find'
-        Get-VsatFixHint -Message 'Something odd' | Should -BeNullOrEmpty
-    }
 }

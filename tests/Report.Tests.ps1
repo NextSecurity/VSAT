@@ -1,0 +1,143 @@
+BeforeAll {
+    . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
+    function Start-TestUi {
+        # Drives the real Invoke-VsatUi loop: the mocked server seeds the queue, then the loop runs it.
+        param([hashtable]$A, [object[]]$Commands)
+        $script:UiCommands = $Commands
+        Mock Start-VsatServer { $State.port = 1; foreach ($c in $script:UiCommands) { $State.queue.Enqueue($c) }; $State.queue.Enqueue(@{ type = 'shutdown' }); $script:UiState = $State; @{} }
+        Mock Stop-VsatServer { }
+        Mock Invoke-VsatDoctor { @() }
+        Mock Write-Host { }
+        $script:VsatDiagnosisShown = $false
+        try { $script:UiExit = Invoke-VsatUi -A $A -OutputDir (Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))) -ProfileName standard }
+        finally { $script:VsatUiMode = $false }
+        return $script:UiState
+    }
+    function New-TestEndpointCmd([string]$Address) {
+        @{ type = 'add-endpoint'; endpointType = 'nsx'; address = $Address; credential = [pscredential]::new('audit', (ConvertTo-SecureString 'x' -AsPlainText -Force)); thumbprint = $null }
+    }
+}
+
+Describe 'Diagnosis in the report' {
+    BeforeAll { $script:Ev = Get-TestEvidence; $script:R = Get-TestResults -Evidence $script:Ev }
+    BeforeEach { Reset-VsatProblems }
+    It 'adds troubleshooting only when passed, never to results' {
+        $r = $script:R
+        (Get-VsatReportData $r).Contains('troubleshooting') | Should -BeFalse
+        (Get-VsatReportData $r -Troubleshooting @([ordered]@{ title = 't'; why = 'w'; steps = @('s'); markers = @('VSAT-ERR-0001') })).troubleshooting[0].title | Should -Be 't'
+        $r.Contains('troubleshooting') | Should -BeFalse
+    }
+    It 'keeps the diagnosis out of the redacted report' {
+        # A full -Redact demo run takes many minutes, so this checks the two pieces it is made of:
+        # the redacted report is built without -Troubleshooting, and a report built that way has none.
+        $src = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'src/80-Results.ps1'))
+        $line = @($src -split '\r?\n' | Where-Object { $_ -match 'New-VsatReportHtml -Results \$red\.results' })
+        $line.Count | Should -Be 1
+        $line[0] | Should -Not -Match 'Troubleshooting'
+        New-VsatReportHtml -Results $script:R | Should -Not -Match '"troubleshooting"'
+    }
+    It 'masks user folders and account names in the report copy (R2)' {
+        Mock Write-Host { }
+        Register-VsatAccountName 'CORP\jdoe-adm'
+        try {
+            Add-VsatProblem -Phase connect -Message 'NSX rejected the login for jdoe-adm' -Target 'nsx01.test' -TargetType nsx
+            $script:VsatArgs = @{ NsxServer = @('nsx01.test'); ScopeFile = 'C:\Users\jdoe\scope.json'; Cli = $true }
+            # The unmasked diagnosis does carry the path, so the assert below tests the masking.
+            ((Get-VsatDiagnosis -Problems @($script:VsatProblems) -A $script:VsatArgs).steps -join ' ') | Should -Match 'jdoe'
+            $out = Join-Path $TestDrive 'r2'
+            [void](Write-VsatOutputs -Evidence $script:Ev -Results $script:R -OutputDir $out)
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $out 'assessment.vsat.zip'))
+            try { $sr = New-Object IO.StreamReader($zip.GetEntry('report.html').Open()); $html = $sr.ReadToEnd(); $sr.Dispose() } finally { $zip.Dispose() }
+            $html | Should -Match '"troubleshooting"'
+            $html | Should -Not -Match 'jdoe'
+        }
+        finally { $script:VsatArgs = $null; $script:VsatAccountNames.Clear() }
+    }
+    It 'report.js and app.js render the lists with h() only' {
+        $rj = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'assets/report/report.js'))
+        $aj = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'assets/ui/app.js'))
+        $rj | Should -Match "h\('h3', null, 'How to fix'\)"
+        $aj | Should -Match 'S\.diagnosis'
+        ($rj + $aj) | Should -Not -Match 'innerHTML[^;]*(troubleshooting|diagnosis)'
+    }
+    It 'serves the run diagnosis and no longer tells the user to look at the terminal for a failed run' {
+        [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'src/90-Server.ps1')) | Should -Match 'diagnosis = \$State\.diagnosis'
+        $aj = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'assets/ui/app.js'))
+        $aj | Should -Not -Match 'See the log in the terminal window'
+        $aj | Should -Not -Match 'Check the terminal window for details'
+        $aj | Should -Not -Match ([char]0x2014)
+    }
+}
+
+Describe 'Diagnosis in the browser' {
+    BeforeEach { Reset-VsatProblems; $script:VsatUiMode = $false }
+    It 'puts the fix steps on a failed endpoint and keeps the raw message' {
+        Mock Connect-VsatNsx { throw 'No such host is known.' }
+        Mock Get-VsatCertificateInfo { $null }
+        $state = @{ mode = 'live'; endpoints = [System.Collections.ArrayList]::new() }
+        $targets = [ordered]@{}
+        Invoke-VsatUiAddEndpoint -State $state -Targets $targets -Cmd (New-TestEndpointCmd 'nsx01.test')
+        $entry = $state.endpoints[0]
+        $entry.status | Should -Be 'failed'
+        $entry.error | Should -Be 'No such host is known.'
+        $entry.diagnosis[0].title | Should -Match 'cannot find that name'
+        @($entry.diagnosis[0].steps).Count | Should -BeGreaterThan 0
+        $entry.diagnosis[0].markers[0] | Should -Match '^VSAT-ERR-\d{4}$'
+        # The page reads it with arr(): a single block must still be a JSON array.
+        (ConvertTo-Json -InputObject $entry -Depth 8 -Compress) | Should -Match '"diagnosis":\[\{'
+        $targets.Count | Should -Be 0
+    }
+    It 'adds a demo endpoint without contacting it' {
+        Mock Connect-VsatTarget { throw 'must not connect' }
+        $state = @{ mode = 'demo'; endpoints = [System.Collections.ArrayList]::new() }
+        $targets = [ordered]@{}
+        Invoke-VsatUiAddEndpoint -State $state -Targets $targets -Cmd (New-TestEndpointCmd 'nsx01.test')
+        $state.endpoints[0].authenticated | Should -BeTrue
+        $targets.Count | Should -Be 1
+    }
+    It 'does not repeat a failed endpoint in the diagnosis of a later successful run, and the session end prints nothing again' {
+        Mock Connect-VsatNsx { throw 'No such host is known.' }
+        Mock Get-VsatCertificateInfo { $null }
+        Mock Invoke-VsatLiveCollection { }
+        $s = Start-TestUi -A @{ NoBrowser = $true; NsxDeclaredAbsent = $true } -Commands @((New-TestEndpointCmd 'nsx01.test'), @{ type = 'run'; profile = 'standard' })
+        @($s.endpoints)[0].diagnosis | Should -Not -BeNullOrEmpty
+        $s.phase | Should -Be 'done'
+        $s.diagnosis | Should -BeNullOrEmpty
+        $script:VsatDiagnosisShown | Should -BeTrue
+    }
+    It 'shows the fix steps for a failed run and keeps log codes unique across runs' {
+        Mock Invoke-VsatLiveCollection { throw 'Collector exploded' }
+        $s = Start-TestUi -A @{ NoBrowser = $true } -Commands @(@{ type = 'run'; profile = 'standard' }, @{ type = 'run'; profile = 'standard' })
+        $s.phase | Should -Be 'failed'
+        $script:UiExit | Should -Be 3
+        @($s.diagnosis).Count | Should -Be 1
+        $s.diagnosis[0].why | Should -Match 'Collector exploded'
+        # Second run: its marker must not reuse the first run's code in the same collection.log.
+        $s.diagnosis[0].markers[0] | Should -Be 'VSAT-ERR-0002'
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -like '*WHAT FAILED AND WHAT TO RUN NEXT*' }
+    }
+    It 'a canceled browser run sets no diagnosis' {
+        Mock Invoke-VsatLiveCollection { $Evidence.run.status = 'canceled'; Add-VsatProblem -Phase collector -Message 'Collector exploded' -Target 'vc01.test' -TargetType vcenter }
+        $s = Start-TestUi -A @{ NoBrowser = $true; NsxDeclaredAbsent = $true } -Commands @(@{ type = 'run'; profile = 'standard' })
+        $s.phase | Should -Be 'canceled'
+        $s.diagnosis | Should -BeNullOrEmpty
+        $script:VsatDiagnosisShown | Should -BeTrue
+    }
+    It 'logs a server fault as a warning and adds no problem' {
+        $s = Start-TestUi -A @{ NoBrowser = $true } -Commands @(@{ type = 'server-error'; error = 'RuntimeException: boom at C:\Users\jdoe\x'; path = '/api/cancel' })
+        $script:VsatProblems.Count | Should -Be 0
+        $line = @($script:VsatLog | Where-Object { $_.message -like 'Request /api/cancel failed*' })[-1]
+        $line.level | Should -Be 'warn'
+        $line.message | Should -Not -Match 'jdoe'
+        $s.diagnosis | Should -BeNullOrEmpty
+    }
+    It 'keeps debug lines out of the browser log feed' {
+        Initialize-VsatProgress
+        Write-VsatLog -Level debug -Source 'read' -Message 'debug-only-line'
+        Write-VsatLog -Source 'read' -Message 'info-line'
+        @($script:VsatProgress.log | ForEach-Object { $_.message }) | Should -Not -Contain 'debug-only-line'
+        @($script:VsatProgress.log | ForEach-Object { $_.message }) | Should -Contain 'info-line'
+        @($script:VsatLog | ForEach-Object { $_.message }) | Should -Contain 'debug-only-line'
+    }
+}
