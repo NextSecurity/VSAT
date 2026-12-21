@@ -203,7 +203,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:VsatVersion = '3.1.0'
-$script:VsatBuildCommit = 'src-538fe21eb5d79172'
+$script:VsatBuildCommit = 'src-eadc5a855e3269aa'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -9505,12 +9505,11 @@ function Write-VsatOutputs {
     $files['evidence.json'] = ConvertTo-VsatJson $Evidence
     $files['results.json'] = ConvertTo-VsatJson $Results
     # report.html goes into the zip, so its copy of the diagnosis masks account names and user
-    # folders (rerun commands carry -ScopeFile paths) and never names the signing key file.
-    # Console and troubleshooting.txt keep them.
+    # folders (rerun commands carry -ScopeFile paths). Console and troubleshooting.txt keep them.
+    # Get-VsatRerunCommand never names the signing key file anywhere.
     $ts = $null
     if ($script:VsatProblems -and $script:VsatProblems.Count) {
-        $ra = if ($script:VsatArgs) { $script:VsatArgs.Clone() } else { @{} }
-        if ($ra.SignEvidence) { $ra.SignEvidence = '<path to your signing key>' }
+        $ra = if ($script:VsatArgs) { $script:VsatArgs } else { @{} }
         $ts = @(Get-VsatDiagnosis -Problems @($script:VsatProblems) -A $ra | ForEach-Object {
                 [ordered]@{ id = $_.id; title = (Protect-VsatDetailText $_.title); why = (Protect-VsatDetailText $_.why); steps = @($_.steps | ForEach-Object { Protect-VsatDetailText $_ }); markers = @($_.markers) } })
     }
@@ -12121,6 +12120,8 @@ function Get-VsatRerunCommand {
         $items = @(@($val) | ForEach-Object { "$_" } | Where-Object { $_ -ne '' })
         if (-not $items.Count) { continue }
         if ($k -eq 'Profile' -and $items[0] -eq 'standard') { continue }
+        # Rerun commands reach the console, troubleshooting.txt and report.html: never the signing key path.
+        if ($k -eq 'SignEvidence') { $items = @('<path to your signing key>') }
         # VSAT.cmd passes everything through pwsh -File, which hands over "a,b" as one string.
         $text = if ($viaCmd) { & $quote ($items -join ',') } else { @($items | ForEach-Object { & $quote $_ }) -join ',' }
         $parts.Add("-$k $text")
@@ -12460,11 +12461,10 @@ $script:VsatDiagnosisCatalog = @(
         title = { param($c) 'VSAT could not sign the evidence package' }
         why = { param($c) $c.first }
         steps = { param($c)
-            $key = ([string]$c.A.SignEvidence) -replace "'", "''"
             $s = @()
             if ($c.text -match 'was not found on PATH') { $s += 'Install the OpenSSH client (version 8.1 or later). On Windows it is the optional feature OpenSSH Client. Your administrator can add it from local Features on Demand media, without internet.' }
             elseif ($c.text -match 'is not accepted') { $s += "Create an Ed25519 key for signing:`nssh-keygen -t ed25519 -f vsat-signing" }
-            else { $s += "Check that the key file exists and that you can read it:`nTest-Path -LiteralPath '$key'" }
+            else { $s += "Check that the key file exists and that you can read it:`nTest-Path -LiteralPath '<path to your signing key>'" }
             $dir = if ($script:VsatLogFile) { Split-Path -Parent $script:VsatLogFile } else { $null }
             if ($c.p.phase -eq 'sign' -and $dir) {
                 # The package was written before signing failed: sign it again without collecting.
@@ -13012,7 +13012,8 @@ function Test-VsatV3Arguments {
     if (($A.Scenario -or $A.Plan) -and $A.CollectOnly) { return '-Scenario and -Plan need findings and cannot be combined with -CollectOnly.' }
     foreach ($p in $bound) {
         $type = if ($p -eq 'ImportEvidence') { 'Container' } else { 'Leaf' }
-        if (-not (Test-Path -LiteralPath ([string]$A[$p]) -PathType $type)) { return "-$p path not found: $($A[$p])" }
+        # The message reaches the console and collection.log: never the signing key path.
+        if (-not (Test-Path -LiteralPath ([string]$A[$p]) -PathType $type)) { return "-$p path not found: $(if ($p -eq 'SignEvidence') { '<path to your signing key>' } else { $A[$p] })" }
     }
     foreach ($p in @($script:VsatV3Params | Where-Object { $A[$_] })) {
         $h = $script:VsatModeHandlers[$p]

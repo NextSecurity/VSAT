@@ -272,7 +272,8 @@ function Test-VsatV3Arguments {
     if (($A.Scenario -or $A.Plan) -and $A.CollectOnly) { return '-Scenario and -Plan need findings and cannot be combined with -CollectOnly.' }
     foreach ($p in $bound) {
         $type = if ($p -eq 'ImportEvidence') { 'Container' } else { 'Leaf' }
-        if (-not (Test-Path -LiteralPath ([string]$A[$p]) -PathType $type)) { return "-$p path not found: $($A[$p])" }
+        # The message reaches the console and collection.log: never the signing key path.
+        if (-not (Test-Path -LiteralPath ([string]$A[$p]) -PathType $type)) { return "-$p path not found: $(if ($p -eq 'SignEvidence') { '<path to your signing key>' } else { $A[$p] })" }
     }
     foreach ($p in @($script:VsatV3Params | Where-Object { $A[$_] })) {
         $h = $script:VsatModeHandlers[$p]

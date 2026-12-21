@@ -42,6 +42,8 @@ function Get-VsatRerunCommand {
         $items = @(@($val) | ForEach-Object { "$_" } | Where-Object { $_ -ne '' })
         if (-not $items.Count) { continue }
         if ($k -eq 'Profile' -and $items[0] -eq 'standard') { continue }
+        # Rerun commands reach the console, troubleshooting.txt and report.html: never the signing key path.
+        if ($k -eq 'SignEvidence') { $items = @('<path to your signing key>') }
         # VSAT.cmd passes everything through pwsh -File, which hands over "a,b" as one string.
         $text = if ($viaCmd) { & $quote ($items -join ',') } else { @($items | ForEach-Object { & $quote $_ }) -join ',' }
         $parts.Add("-$k $text")
@@ -381,11 +383,10 @@ $script:VsatDiagnosisCatalog = @(
         title = { param($c) 'VSAT could not sign the evidence package' }
         why = { param($c) $c.first }
         steps = { param($c)
-            $key = ([string]$c.A.SignEvidence) -replace "'", "''"
             $s = @()
             if ($c.text -match 'was not found on PATH') { $s += 'Install the OpenSSH client (version 8.1 or later). On Windows it is the optional feature OpenSSH Client. Your administrator can add it from local Features on Demand media, without internet.' }
             elseif ($c.text -match 'is not accepted') { $s += "Create an Ed25519 key for signing:`nssh-keygen -t ed25519 -f vsat-signing" }
-            else { $s += "Check that the key file exists and that you can read it:`nTest-Path -LiteralPath '$key'" }
+            else { $s += "Check that the key file exists and that you can read it:`nTest-Path -LiteralPath '<path to your signing key>'" }
             $dir = if ($script:VsatLogFile) { Split-Path -Parent $script:VsatLogFile } else { $null }
             if ($c.p.phase -eq 'sign' -and $dir) {
                 # The package was written before signing failed: sign it again without collecting.

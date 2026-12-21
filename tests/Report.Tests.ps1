@@ -61,8 +61,8 @@ Describe 'Diagnosis in the report' {
             Add-VsatProblem -Phase connect -Message 'NSX rejected the login' -Target 'nsx01.test' -TargetType nsx
             Add-VsatProblem -Phase run -Message 'the signing key could not be read'
             $script:VsatArgs = @{ NsxServer = @('nsx01.test'); SignEvidence = $key; Cli = $true }
-            # The console copy keeps the path, so the asserts below test the packaged copies.
-            ((Get-VsatDiagnosis -Problems @($script:VsatProblems) -A $script:VsatArgs).steps -join ' ') | Should -Match 'signer-7731'
+            # The console and troubleshooting.txt copy never names the key either.
+            ((Get-VsatDiagnosis -Problems @($script:VsatProblems) -A $script:VsatArgs).steps -join ' ') | Should -Not -Match 'signer-7731'
             $out = Join-Path $TestDrive 'key'
             [void](Write-VsatOutputs -Evidence $script:Ev -Results $script:R -OutputDir $out)
             Add-Type -AssemblyName System.IO.Compression.FileSystem

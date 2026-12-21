@@ -131,6 +131,16 @@ Describe 'Startup failures' {
         ($script:Lines -join "`n") | Should -Match 'VSAT could not sign the evidence package'
     }
 
+    It 'never shows the signing key path in the not-found message or a rerun command' {
+        $key = Join-Path $TestDrive 'signer-4417'
+        $o = Join-Path $TestDrive 'nokey'
+        Invoke-VsatMain -A @{ Demo = $true; Cli = $true; NoBrowser = $true; SignEvidence = $key; OutputPath = $o } | Should -Be 3
+        ($script:Lines -join "`n") | Should -Match '-SignEvidence path not found: <path to your signing key>'
+        foreach ($f in 'collection.log', 'troubleshooting.txt') { [IO.File]::ReadAllText((Join-Path $o $f)) | Should -Not -Match 'signer-4417' -Because $f }
+        ($script:Lines -join "`n") | Should -Not -Match 'signer-4417'
+        Get-VsatRerunCommand -A @{ Replay = 'a.vsat.zip'; Cli = $true; SignEvidence = $key } | Should -Not -Match 'signer-4417'
+    }
+
     It 'logs a fatal error at the error level' {
         Mock Invoke-VsatMainBody { throw 'boom from the body' }
         { Invoke-VsatMain -A @{ Demo = $true; Cli = $true; NoBrowser = $true; OutputPath = (Join-Path $TestDrive 'fatal') } } | Should -Throw
