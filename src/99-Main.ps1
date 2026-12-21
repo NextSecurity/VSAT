@@ -459,7 +459,7 @@ function Invoke-VsatMainBody {
         if ($A.Receipt) {
             # Verified before the package is opened: a mismatch never produces a report.
             try { $receiptCheck = Test-VsatReplayReceipt -Path $A.Replay -Code $A.Receipt }
-            catch { Write-VsatLog -Level error -Source 'receipt' -Message $_.Exception.Message; Add-VsatProblem -Phase receipt -Id package -Message $_.Exception.Message; Write-Host (" RECEIPT NOT VERIFIED: {0}" -f (Protect-VsatText $_.Exception.Message)) -ForegroundColor Red; return 3 }
+            catch { Write-VsatLog -Level error -Source 'receipt' -Message $_.Exception.Message; Add-VsatProblem -Phase receipt -Id $(if ($_.Exception.Message -match 'format is invalid') { 'arguments' } else { 'package' }) -Message $_.Exception.Message; Write-Host (" RECEIPT NOT VERIFIED: {0}" -f (Protect-VsatText $_.Exception.Message)) -ForegroundColor Red; return 3 }
             if (-not $receiptCheck.verified) {
                 Write-VsatLog -Level error -Source 'receipt' -Message "Receipt mismatch: $($A.Replay) has receipt $($receiptCheck.actual), expected $($receiptCheck.code). This is not the package from that session, or it was changed."
                 Add-VsatProblem -Phase receipt -Id receipt -Message "This package has receipt $($receiptCheck.actual), expected $($receiptCheck.code)."

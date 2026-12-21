@@ -173,6 +173,10 @@ $script:VsatDiagnosisCatalog = @(
             if ($c.text -match '-Guided needs an interactive console') {
                 @('Run the same command in a PowerShell window.', "Or run without -Guided. This shows each TLS certificate and the -TrustedThumbprint value to add:`n$($c.doctor)")
             }
+            elseif ($c.text -match 'Receipt code format is invalid') {
+                @('Ask the customer to read the receipt code again, one character at a time. After VSAT- it has 16 letters and digits in four groups.',
+                    "Then check and replay the package with that code:`n$(Get-VsatRerunCommand -A $c.A -Set @{ Receipt = '<receipt code>' })")
+            }
             elseif ($c.text -match '-Guided supports vCenter and NSX') { @((New-VsatRunStep $c 'Run it with -Cli instead:' @{ Cli = $true } @('Guided'))) }
             else { @('Fix the parameter named above, then run the command again.') } } }
     @{ id = 'scope-file'; match = { param($c) $c.p.phase -eq 'scope' }
@@ -478,7 +482,8 @@ function Get-VsatDiagnosis {
         }
         if (-not $entry) { $entry = $script:VsatDiagnosisUnknown }
         $why = [string](& $entry.why $c)
-        if ($why) { $why = $why.Substring(0, 1).ToUpperInvariant() + $why.Substring(1) }
+        # Sentence case for prose only: a why that starts with a host name or a command keeps its case.
+        if ($why -cmatch '^[a-z]+[ ,]') { $why = $why.Substring(0, 1).ToUpperInvariant() + $why.Substring(1) }
         $steps = @(& $entry.steps $c | Where-Object { $_ })
         $key = "$($entry.id)|$why|$($steps -join '|')"
         if (-not $groups.Contains($key)) { $groups[$key] = @{ entry = $entry; c = $c; why = $why; steps = $steps; markers = [System.Collections.Generic.List[string]]::new(); targets = [System.Collections.Generic.List[string]]::new() } }

@@ -101,6 +101,11 @@ Describe 'Startup failures' {
         $j = Join-Path $TestDrive 'evidence.json'; Set-Content $j '{}'
         Invoke-VsatMain -A @{ Replay = $j; Receipt = 'VSAT-AAAA-BBBB-CCCC-DDDD'; Cli = $true; NoBrowser = $true; OutputPath = (Join-Path $TestDrive 'r2') } | Should -Be 3
         ($script:Lines -join "`n") | Should -Match 'not evidence\.json'
+
+        $script:Lines.Clear()
+        Invoke-VsatMain -A @{ Replay = (Join-Path $TestDrive 'pkg.vsat.zip'); Receipt = 'VSAT-AAAA-BBBB'; Cli = $true; NoBrowser = $true; OutputPath = (Join-Path $TestDrive 'r3') } | Should -Be 3
+        ($script:Lines -join "`n") | Should -Match 'read the receipt code again'
+        ($script:Lines -join "`n") | Should -Not -Match 'send the package again'
     }
 
     It 'a signing failure after the package was written gives a diagnosis and the sign-only command' {
@@ -204,7 +209,9 @@ Describe 'Catalog entries added in 3.1 (R5-R8, R16, R18)' {
         ($ep.steps -join "`n") | Should -Match 'the browser page shows the steps'
         ($run.steps -join "`n") | Should -Match 'press Start over, then Start assessment'
         (($ep.steps + $run.steps) -join "`n") | Should -Not -Match 'Run again'
-        $ep.why | Should -MatchExactly '^[A-Z]'
+        $ep.why | Should -MatchExactly '^nsx01\.test does not resolve'
+        $role = (Get-VsatDiagnosis -Problems @(@{ phase = 'collector'; target = 'vc01.test'; targetType = 'vcenter'; status = 'denied'; message = 'HTTP 403' }) -A @{ Cli = $true })[0]
+        $role.why | Should -MatchExactly '^The account'
     }
     It 'scope file with credentials says what to remove' {
         $b = Get-VsatDiagnosis -Problems @(@{ phase = 'scope'; message = 'Scope files must not contain credentials. Remove password/secret/token fields.' }) -A @{ ScopeFile = 's.json'; Cli = $true }
