@@ -134,7 +134,8 @@ if (-not $LibraryMode) {
     }
     try { $vsatExit = Invoke-VsatMain -A $vsatArgs }
     catch {
-        Write-Host ("VSAT fatal error: {0}" -f (Protect-VsatText $_.Exception.Message)) -ForegroundColor Red
+        # Invoke-VsatMain already printed the line and the diagnosis, unless it failed before that.
+        if (-not $_.Exception.Data['vsat.reported']) { Write-Host ("VSAT fatal error: {0}" -f (Protect-VsatText $_.Exception.Message)) -ForegroundColor Red }
         $vsatExit = 3
     }
     exit $vsatExit

@@ -401,7 +401,7 @@ $script:VsatModeHandlers['SignEvidence'] = @{
             if ($name -ne 'assessment.vsat.zip' -and -not ($A.Redact -and (Test-Path -LiteralPath $zip))) { continue }
             try { $st = Add-VsatEvidenceSignature -ZipPath $zip -KeyRef ([string]$A.SignEvidence) }
             catch {
-                Write-VsatLog -Level error -Source 'signature' -Message "Signing $name failed: $($_.Exception.Message)"
+                Write-VsatLog -Level error -Source 'signature' -Message "Signing $name failed: $($_.Exception.Message)" -ErrorRecord $_ -Phase sign -ProblemId signing
                 Write-Host (" SIGNING FAILED for {0}: {1}" -f $name, (Protect-VsatText $_.Exception.Message)) -ForegroundColor Red
                 return @{ exitCode = 3 }
             }
@@ -421,6 +421,7 @@ $script:VsatModeHandlers['VerifyEvidence'] = @{
         Write-VsatLog -Level $(if ($v.exitCode -eq 3) { 'error' } else { 'info' }) -Source 'verify' -Message "Verified $($v.package): $($v.outcome), signature $($v.signature.state), integrity $($v.integrity.state)"
         if ($v.exitCode -eq 3) {
             Stop-VsatProgressRenderer
+            Add-VsatProblem -Phase verify -Id package -Message "Verification failed: $($v.outcome), signature $($v.signature.state), integrity $($v.integrity.state)"
             Write-VsatFile -Path (Join-Path $OutputDir 'verify.json') -Content (ConvertTo-VsatJson $v)
             Write-VsatVerifyLines $v
             return @{ exitCode = 3 }

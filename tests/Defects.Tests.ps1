@@ -223,6 +223,6 @@ Describe 'Doctor endpoint message keeps the given port' {
     It 'names the SANs the certificate carries on a name mismatch' {
         Mock Get-VsatCertificateInfo { [ordered]@{ sha256 = ('ab' * 32); subject = 'CN=other'; issuer = 'CN=ca'; notAfter = 'x'; policyErrors = 'RemoteCertificateNameMismatch'; trusted = $false; sansRaw = 'DNS Name=other.test' } }
         $c = @(Invoke-VsatDoctor -Endpoints @('nsx01.test')) | Where-Object { $_.name -eq 'Endpoint nsx01.test' }
-        $c.detail | Should -Match 'It names: DNS Name=other\.test\.$'
+        $c.detail | Should -Match 'It names: DNS:other\.test\.$'
     }
 }

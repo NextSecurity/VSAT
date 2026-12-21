@@ -36,7 +36,14 @@ function Protect-VsatDetailText {
     param([AllowNull()][string]$Text)
     if ($null -eq $Text) { return $null }
     $out = Protect-VsatText $Text
-    foreach ($n in @($script:VsatAccountNames | Sort-Object Length -Descending)) { $out = $out -replace [regex]::Escape($n), '<account>' }
+    # Whole tokens only: an account 'vsat' must not turn 'vsat.ps1' into '<account>.ps1', and 'root' must not
+    # hit the asset id 'ep-1:root'. A sentence's closing period still ends the token. -replace ignores case, as account names do.
+    foreach ($n in @($script:VsatAccountNames | Sort-Object Length -Descending)) { $out = $out -replace ('(?<![\w.:-])' + [regex]::Escape($n) + '(?![\w-]|\.\w)'), '<account>' }
+    # This machine and its domain (R11): only when set, so an empty domain never becomes a bare '\\' pattern.
+    $dom = [string]$env:USERDOMAIN
+    if ($dom.Trim()) { $out = $out -replace ('(?i)\b' + [regex]::Escape($dom.Trim()) + '\\'), '<domain>\' }
+    $me = [string][Environment]::MachineName
+    if ($me.Trim() -and $me -ne 'localhost') { $out = $out -replace ('(?i)(?<![\w.-])' + [regex]::Escape($me.Trim()) + '(?![\w-])'), '<this-machine>' }
     $out = [regex]::Replace($out, '(?i)([a-z]:\\(?:users|documents and settings)\\|/users/|/home/)[^\\/\s"'']+', '$1<user>')
     return $out
 }
@@ -111,7 +118,7 @@ function Get-VsatErrorDetail {
     if ($fqid -eq [string]$ErrorRecord.Exception.Message) { $fqid = $ErrorRecord.Exception.GetType().FullName }
     $lines.Add(('command: {0}   errorId: {1}' -f $(if ($cmd) { $cmd } else { '-' }), $fqid))
 
-    $codes = @(); $msgs = @()
+    $codes = @(); $msgs = @(); $types = @()
     for ($i = 0; $i -lt $chain.Count; $i++) {
         $e = $chain[$i]
         $msgs += [string]$e.Message
@@ -119,6 +126,9 @@ function Get-VsatErrorDetail {
         $lines.Add(('{0}{1}: {2} (HResult 0x{3:X8})' -f $label, $e.GetType().FullName, $e.Message, $e.HResult))
         if ($e -is [System.Net.Sockets.SocketException]) { $codes += "socket=$($e.SocketErrorCode)" }
         if ($e -is [System.Net.WebException]) { $codes += "webStatus=$($e.Status)" }
+        # Type and HResult match on any UI language (disk full, access denied); messages are localized.
+        $types += $e.GetType().Name
+        if ($e -is [System.IO.IOException]) { $types += ('0x{0:X8}' -f $e.HResult) }
         $sc = $e.PSObject.Properties['StatusCode']
         if ($sc -and $null -ne $sc.Value) { $codes += "httpStatus=$([int]$sc.Value) $($sc.Value)" }
     }
@@ -154,7 +164,7 @@ function Get-VsatErrorDetail {
     }
 
     $text = @($msgs | Where-Object { $_ }) -join ' | '
-    $extra = @($codes) + @($fqid) + @($f['policyErrors']) | Where-Object { $_ }
+    $extra = @($codes) + @($fqid) + @($f['policyErrors']) + @($types | Select-Object -Unique) | Where-Object { $_ }
     if ($extra) { $text = $text + ' | ' + (@($extra) -join ' | ') }
     return @{ detail = ($lines -join "`n"); text = $text; facts = $f }
 }
@@ -193,6 +203,8 @@ function Write-VsatEnvironmentHeader {
         $v = $A[$n]
         if ($v -is [System.Management.Automation.SwitchParameter] -or $v -is [bool]) { if ([bool]$v) { $params += "-$n" }; continue }
         $s = (@($v) | Where-Object { $null -ne $_ -and "$_" -ne '' }) -join ','
+        # collection.log goes into the zip: never the location or name of a signing key.
+        if ($s -and $n -eq 'SignEvidence') { $params += '-SignEvidence <key file>'; continue }
         if ($s) { $params += "-$n $(if ($s -match '\s') { '"' + $s + '"' } else { $s })" }
     }
     $lines += "parameters: $(if ($params) { $params -join ' ' } else { 'none' })"
@@ -202,6 +214,34 @@ function Write-VsatEnvironmentHeader {
     $lines += "pins: $(if ($pins.Count) { "$($pins.Count) supplied" } else { 'none' })"
     $entry = [ordered]@{ t = (Get-VsatUtcNow); level = 'debug'; source = 'env'; message = 'Environment'; detail = (Protect-VsatDetailText ($lines -join "`n")) }
     Add-VsatLogEntry $entry
+}
+
+function Save-VsatEarlyLog {
+    # A run that stops before its output folder exists (bad parameter, scope file, Doctor FAIL, fatal
+    # error) still leaves collection.log, so troubleshooting.txt can go beside it. The default output
+    # folder first, the temp folder when that cannot be created. Returns the folder or $null; never throws.
+    param([hashtable]$A = @{})
+    try {
+        if ($script:VsatLogFile -or -not $script:VsatProblems.Count) { return $null }
+        $dirs = @()
+        if (-not @($script:VsatProblems | Where-Object { $_.phase -eq 'output' -or $_.id -eq 'output-folder' }).Count) {
+            try { $dirs += Resolve-VsatOutputDir $A.OutputPath } catch { }
+        }
+        $dirs += Join-Path ([IO.Path]::GetTempPath()) ('vsat-' + [DateTime]::Now.ToString('yyyyMMdd-HHmmss'))
+        foreach ($d in $dirs) {
+            try {
+                [void](New-Item -ItemType Directory -Path $d -Force -ErrorAction Stop)
+                [void](Protect-VsatDirectory -Path $d)
+                Write-VsatEnvironmentHeader -A $A
+                Write-VsatFile -Path (Join-Path $d 'collection.log') -Content ((Get-VsatLogText) + [Environment]::NewLine)
+                $script:VsatLogFile = Join-Path $d 'collection.log'
+                return $d
+            }
+            catch { }
+        }
+    }
+    catch { }
+    return $null
 }
 
 #endregion Error detail

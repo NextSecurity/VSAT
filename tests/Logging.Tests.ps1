@@ -134,9 +134,11 @@ Describe 'Environment header' {
         $saved = $script:VsatSafeParams
         $script:VsatSafeParams = @($saved) + 'OutputPath'
         Register-VsatAccountName 'CORP\opsadmin'
-        try { $script:VsatLog.Clear(); Write-VsatEnvironmentHeader -A @{ OutputPath = 'C:\Users\jdoe\out'; Server = @('opsadmin-vc.test'); Cli = [switch]$true }; $t = Format-VsatLogEntry $script:VsatLog[-1] }
+        # Whole tokens only: a host name that contains the user part (opsadmin-vc.test) is a target and stays.
+        try { $script:VsatLog.Clear(); Write-VsatEnvironmentHeader -A @{ OutputPath = 'C:\Users\jdoe\out'; ScopeFile = '\\fs01\audit\CORP\opsadmin\scope.json'; Server = @('opsadmin-vc.test'); Cli = [switch]$true }; $t = Format-VsatLogEntry $script:VsatLog[-1] }
         finally { $script:VsatSafeParams = $saved }
-        $t | Should -Not -Match 'jdoe|opsadmin'
+        $t | Should -Not -Match 'jdoe|CORP\\opsadmin'
+        $t | Should -Match '-Server opsadmin-vc\.test'
         $t | Should -Match '-OutputPath C:\\Users\\<user>\\out'
         $t | Should -Match ' -Cli'
     }
