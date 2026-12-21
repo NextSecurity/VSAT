@@ -40,16 +40,22 @@ function Connect-VsatVSphere {
     if (-not (Import-VsatPowerCli)) { throw 'PowerCLI is required for vCenter/ESXi collection. Run .\vsat.ps1 -Doctor.' }
     Register-VsatSecret $Credential.GetNetworkCredential().Password
     $pin = $script:VsatPins[$Address.ToLowerInvariant()]
-    $restore = $null
+    $restore = $null; $changed = $false
     try {
+        $restore = (Get-PowerCLIConfiguration -Scope Session).InvalidCertificateAction
         if ($pin) {
             # Explicit per-endpoint approval: verify the presented certificate matches the pin,
             # then relax PowerCLI validation for this session scope only and restore it after.
             $cert = Get-VsatCertificateInfo -HostName $Address
             if (-not $cert -or $cert.sha256 -ne $pin) { throw "Certificate presented by $Address does not match the approved fingerprint; refusing to connect." }
-            $restore = (Get-PowerCLIConfiguration -Scope Session).InvalidCertificateAction
             Set-PowerCLIConfiguration -Scope Session -InvalidCertificateAction Ignore -Confirm:$false -ErrorAction Stop | Out-Null
+            $changed = $true
             Write-VsatLog -Source 'tls' -Message "Using operator-approved certificate pin for $Address (session scope only)."
+        }
+        else {
+            # No pin: a User or AllUsers Warn/Ignore left by another tool (or VSAT 1.x) must not accept an untrusted certificate.
+            Set-PowerCLIConfiguration -Scope Session -InvalidCertificateAction Fail -Confirm:$false -ErrorAction Stop | Out-Null
+            $changed = $true
         }
         $hp = Split-VsatAddress $Address
         try {
@@ -63,7 +69,7 @@ function Connect-VsatVSphere {
         }
     }
     finally {
-        if ($pin) { Set-PowerCLIConfiguration -Scope Session -InvalidCertificateAction $(if ($restore) { $restore } else { 'Unset' }) -Confirm:$false -ErrorAction SilentlyContinue | Out-Null }
+        if ($changed) { Set-PowerCLIConfiguration -Scope Session -InvalidCertificateAction $(if ($restore) { $restore } else { 'Unset' }) -Confirm:$false -ErrorAction SilentlyContinue | Out-Null }
     }
     return $conn
 }

@@ -275,6 +275,19 @@ The same text goes to `troubleshooting.txt` next to `collection.log`. `collectio
 
 Errors that PowerShell shows before VSAT starts, such as a mistyped parameter or a script blocked by the execution policy, never reach VSAT. They are listed with their fixes in [quickstart Step 8](docs/quickstart.md#step-8-troubleshooting).
 
+### Self-signed TLS cert
+
+VSAT does not connect to a vCenter or NSX Manager whose TLS cert this machine does not trust until you approve that exact cert. It never turns cert checks off. Two ways to approve it:
+
+- Run `.\vsat.ps1 -Guided`. It shows each fingerprint and asks you to type `YES`.
+- Or run with `-Cli`. When the TLS certs are not trusted, the run ends with one command that approves all of them, with the real fingerprints filled in:
+
+  ```powershell
+  .\vsat.ps1 -Server vc01.corp.example.com -NsxServer nsx01.corp.example.com -Cli -TrustedThumbprint 'vc01.corp.example.com=<64 hex>','nsx01.corp.example.com=<64 hex>'
+  ```
+
+  Before you run it, compare each fingerprint with what your browser shows for `https://<host>`. Details in [quickstart Step 6](docs/quickstart.md#self-signed-tls-cert).
+
 Send `collection.log` and `troubleshooting.txt` to your VSAT support contact, never to a public issue: they contain host names. See [SUPPORT.md](SUPPORT.md).
 
 ## Security model

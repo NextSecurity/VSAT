@@ -158,6 +158,26 @@ Describe 'Verifier findings before 3.1.0' {
         $p.facts.policyErrors = 'RemoteCertificateNameMismatch'
         (Get-VsatDiagnosis -Problems @(New-P 'x' -facts $p.facts) -A @{ Cli = $true })[0].id | Should -Be 'tls-untrusted'
     }
+    It 'gives one rerun command that pins every untrusted host: <Case>' -TestCases @(
+        @{ Case = 'self-signed vCenter and NSX'; VcIssuer = 'CN=vc01.test' }
+        @{ Case = 'VMCA-issued vCenter, self-signed NSX'; VcIssuer = 'CN=CA, OU=VMware Engineering' }
+    ) {
+        $vc = New-P 'Invalid server certificate. Use Set-PowerCLIConfiguration to set the value for the InvalidCertificateAction option to Prompt' -target 'vc01.test' -type vcenter -facts @{ sha256 = ('CD' * 32); policyErrors = 'RemoteCertificateChainErrors'; issuer = $VcIssuer; subject = 'CN=vc01.test'; expired = $false }
+        $nsx = New-P 'RemoteCertificateChainErrors' -facts @{ sha256 = ('ab' * 32); policyErrors = 'RemoteCertificateChainErrors'; issuer = 'CN=nsx01.test'; subject = 'CN=nsx01.test'; expired = $false }
+        $lines = @((Get-T @($vc, $nsx) @{ Server = @('vc01.test'); NsxServer = @('nsx01.test'); Cli = $true }) -split "`n")
+        $pinLines = @($lines | Where-Object { $_.Trim().StartsWith($script:Pre) -and $_ -match '-TrustedThumbprint' })
+        $pinLines.Count | Should -Be 1
+        $pinLines[0].Trim() | Should -BeExactly "$script:Pre -Server vc01.test -NsxServer nsx01.test -Cli -TrustedThumbprint 'vc01.test=$('cd' * 32)','nsx01.test=$('ab' * 32)'"
+        @($lines | Where-Object { $_ -match '-Guided$' }).Count | Should -Be 1
+        foreach ($h in 'vc01.test', 'nsx01.test') { ($lines -join ' ') | Should -Match "Compare this fingerprint with what your browser shows for\s+https://$([regex]::Escape($h)):" }
+    }
+    It 'never adds a mismatched pin to the combined command' {
+        $vc = New-P 'Certificate presented by vc01.test does not match the approved fingerprint; refusing to connect.' -target 'vc01.test' -type vcenter -facts @{ sha256 = ('cd' * 32); policyErrors = 'RemoteCertificateChainErrors' }
+        $nsx = New-P 'RemoteCertificateChainErrors' -facts @{ sha256 = ('ab' * 32); policyErrors = 'RemoteCertificateChainErrors' }
+        $t = Get-T @($vc, $nsx) @{ Server = @('vc01.test'); NsxServer = @('nsx01.test'); Cli = $true }
+        $t | Should -Not -Match ('cd' * 32)
+        $t | Should -Match ([regex]::Escape("-TrustedThumbprint 'nsx01.test=$('ab' * 32)'"))
+    }
     It 'gives a mistyped -Replay path the package fix with Test-Path' {
         $p = New-P "Cannot find path '/data/missing.vsat.zip' because it does not exist." -phase run -target $null -type $null
         $b = @(Get-VsatDiagnosis -Problems @($p) -A @{ Replay = '/data/missing.vsat.zip'; Cli = $true })

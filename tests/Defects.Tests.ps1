@@ -105,6 +105,43 @@ Describe '1.x defect: persistent PowerCLI certificate-policy change' {
     }
 }
 
+Describe 'vCenter without a pin: inherited PowerCLI certificate policy' {
+    BeforeAll {
+        # PowerCLI is not installed on the test runners: stubs, so the cmdlets can be mocked.
+        function Get-PowerCLIConfiguration { param($Scope) }
+        function Set-PowerCLIConfiguration { [CmdletBinding(SupportsShouldProcess)] param($Scope, $InvalidCertificateAction) }
+        function Connect-VIServer { [CmdletBinding()] param($Server, $Port, $Credential, $Protocol, [switch]$NotDefault) }
+        $script:Cred = [pscredential]::new('u', (ConvertTo-SecureString 'p' -AsPlainText -Force))
+    }
+    BeforeEach {
+        $script:VsatPins = @{}
+        $script:Order = [System.Collections.Generic.List[string]]::new()
+        Mock Import-VsatPowerCli { $true }
+        Mock Initialize-VsatTls { $true }
+        # A User-scope Warn left by VSAT 1.x shows through as the session value.
+        Mock Get-PowerCLIConfiguration { [pscustomobject]@{ InvalidCertificateAction = 'Warn' } }
+        Mock Set-PowerCLIConfiguration { $script:Order.Add("$Scope=$InvalidCertificateAction") }
+        Mock Connect-VIServer { $script:Order.Add('connect'); 'conn' }
+    }
+    It 'sets Fail at Session scope before connecting, then restores the old session value' {
+        Connect-VsatVSphere -Address 'vc01.test' -Credential $script:Cred | Should -Be 'conn'
+        @($script:Order) | Should -Be @('Session=Fail', 'connect', 'Session=Warn')
+    }
+    It 'restores the old value when the connect fails, and the failure gets the untrusted-certificate fix' {
+        $m = 'Invalid server certificate. Use Set-PowerCLIConfiguration to set the value for the InvalidCertificateAction option to Prompt if you''d like to connect once.'
+        Mock Connect-VIServer { throw $m }
+        { Connect-VsatVSphere -Address 'vc01.test' -Credential $script:Cred } | Should -Throw '*Invalid server certificate*'
+        @($script:Order) | Should -Be @('Session=Fail', 'Session=Warn')
+        $p = [ordered]@{ marker = 'VSAT-ERR-0001'; phase = 'connect'; target = 'vc01.test'; targetType = 'vcenter'; message = $m; text = $m; facts = @{} }
+        (Get-VsatDiagnosis -Problems @($p) -A @{ Server = @('vc01.test'); Cli = $true })[0].id | Should -Be 'tls-untrusted'
+    }
+    It 'does not connect when it cannot set Fail' {
+        Mock Set-PowerCLIConfiguration { throw 'denied' } -ParameterFilter { $InvalidCertificateAction -eq 'Fail' }
+        { Connect-VsatVSphere -Address 'vc01.test' -Credential $script:Cred } | Should -Throw '*denied*'
+        Should -Invoke Connect-VIServer -Exactly 0
+    }
+}
+
 Describe 'CLI collection abort' {
     It 'names the supplied endpoints and the cause instead of "No endpoints were supplied"' {
         $out = Join-Path ([IO.Path]::GetTempPath()) ('vsat-abort-' + [guid]::NewGuid())

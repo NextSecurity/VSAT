@@ -27,6 +27,7 @@ When a run fails, VSAT now says what failed and what to run next, and the log ho
 
 - Doctor failures feed the same fix list as run failures, so `-Doctor` ends with numbered steps after its table.
 - A Ctrl+C or a canceled run prints no block and writes no `troubleshooting.txt`, in the terminal and in the browser.
+- When several hosts have TLS certs this machine does not trust, for example a self-signed vCenter and NSX Manager, the fix steps give one rerun command with a `-TrustedThumbprint` value for each host. Before it, one line per host says to compare that fingerprint with what your browser shows for `https://<host>`. README and quickstart have a Self-signed TLS cert section, and the hint under the browser's thumbprint field says the same.
 
 ### Fixed
 
@@ -48,6 +49,8 @@ When a run fails, VSAT now says what failed and what to run next, and the log ho
 - More secret shapes are masked in logs: `JSESSIONID` cookies, API keys, bare bearer tokens and `user:password@` in URLs.
 - In detail blocks, the environment block and `report.html`, VSAT replaces the account names you entered, user folder paths, this machine's name and its Windows domain. Target host names stay.
 - Detail blocks are only in `collection.log`. `evidence.json`, `results.json` and the redacted package keep the 3.0 log shape without them.
+- vCenter without a pin: VSAT sets PowerCLI's `InvalidCertificateAction` to `Fail` for its own session while it connects, then puts the old session value back. Before, a `Warn` or `Ignore` setting at User or AllUsers scope (VSAT 1.x left `Warn`) let PowerCLI accept an untrusted TLS cert without a word. The run now stops with the untrusted TLS cert fix.
+- If the signing key file disappears during a run, the error shows `<path to your signing key>` instead of PowerShell's `Cannot find path` message with the real path.
 
 ## [3.0.1] - 2026-12-20
 

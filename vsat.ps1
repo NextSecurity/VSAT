@@ -203,7 +203,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:VsatVersion = '3.1.0'
-$script:VsatBuildCommit = 'src-eadc5a855e3269aa'
+$script:VsatBuildCommit = 'src-744bd9ee645cca97'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -1755,16 +1755,22 @@ function Connect-VsatVSphere {
     if (-not (Import-VsatPowerCli)) { throw 'PowerCLI is required for vCenter/ESXi collection. Run .\vsat.ps1 -Doctor.' }
     Register-VsatSecret $Credential.GetNetworkCredential().Password
     $pin = $script:VsatPins[$Address.ToLowerInvariant()]
-    $restore = $null
+    $restore = $null; $changed = $false
     try {
+        $restore = (Get-PowerCLIConfiguration -Scope Session).InvalidCertificateAction
         if ($pin) {
             # Explicit per-endpoint approval: verify the presented certificate matches the pin,
             # then relax PowerCLI validation for this session scope only and restore it after.
             $cert = Get-VsatCertificateInfo -HostName $Address
             if (-not $cert -or $cert.sha256 -ne $pin) { throw "Certificate presented by $Address does not match the approved fingerprint; refusing to connect." }
-            $restore = (Get-PowerCLIConfiguration -Scope Session).InvalidCertificateAction
             Set-PowerCLIConfiguration -Scope Session -InvalidCertificateAction Ignore -Confirm:$false -ErrorAction Stop | Out-Null
+            $changed = $true
             Write-VsatLog -Source 'tls' -Message "Using operator-approved certificate pin for $Address (session scope only)."
+        }
+        else {
+            # No pin: a User or AllUsers Warn/Ignore left by another tool (or VSAT 1.x) must not accept an untrusted certificate.
+            Set-PowerCLIConfiguration -Scope Session -InvalidCertificateAction Fail -Confirm:$false -ErrorAction Stop | Out-Null
+            $changed = $true
         }
         $hp = Split-VsatAddress $Address
         try {
@@ -1778,7 +1784,7 @@ function Connect-VsatVSphere {
         }
     }
     finally {
-        if ($pin) { Set-PowerCLIConfiguration -Scope Session -InvalidCertificateAction $(if ($restore) { $restore } else { 'Unset' }) -Confirm:$false -ErrorAction SilentlyContinue | Out-Null }
+        if ($changed) { Set-PowerCLIConfiguration -Scope Session -InvalidCertificateAction $(if ($restore) { $restore } else { 'Unset' }) -Confirm:$false -ErrorAction SilentlyContinue | Out-Null }
     }
     return $conn
 }
@@ -11409,12 +11415,19 @@ function Invoke-VsatSshKeygen {
     finally { $p.Dispose() }
 }
 
+function Resolve-VsatKeyPath {
+    # Resolve-Path's own "Cannot find path '...'" would carry the key path to the console and the log.
+    param([Parameter(Mandatory)][string]$KeyRef)
+    try { return (Resolve-Path -LiteralPath $KeyRef -ErrorAction Stop).ProviderPath }
+    catch { throw 'the signing key file was not found: <path to your signing key>.' }
+}
+
 function Get-VsatSshKeyInfo {
     # Fingerprint and type of the signing key. -l reads the public part, so no passphrase prompt.
     # D2: Ed25519, or ECDSA P-256. The key path never goes into a message or an output.
     param([Parameter(Mandatory)][string]$KeyRef)
     # Resolved here: the child process knows neither PowerShell's current folder nor '~'.
-    $r = Invoke-VsatSshKeygen -Arguments @('-l', '-f', (Resolve-Path -LiteralPath $KeyRef).ProviderPath)
+    $r = Invoke-VsatSshKeygen -Arguments @('-l', '-f', (Resolve-VsatKeyPath $KeyRef))
     $line = @(([string]$r.stdout) -split "`r?`n" | Where-Object { $_.Trim() })[0]
     if ($r.exit -ne 0 -or [string]$line -notmatch '^(\d+) (SHA256:[A-Za-z0-9+/=]+) .*\(([A-Z0-9-]+)\)\s*$') { throw 'the signing key could not be read (give a private key file, or its .pub file when the key is in ssh-agent or on a hardware token).' }
     $type = switch ($Matches[3]) { 'ED25519' { 'ED25519' } 'ECDSA' { if ($Matches[1] -eq '256') { 'ECDSA-P256' } } }
@@ -11447,7 +11460,7 @@ function Add-VsatEvidenceSignature {
     # to the signer on stdin; the signature goes to <zip>.sig. Returns the statement.
     param([Parameter(Mandatory)][string]$ZipPath, [Parameter(Mandatory)][string]$KeyRef)
     $key = Get-VsatSshKeyInfo -KeyRef $KeyRef
-    $keyPath = (Resolve-Path -LiteralPath $KeyRef).ProviderPath
+    $keyPath = Resolve-VsatKeyPath $KeyRef
     $entries = Read-VsatPackageEntries -Path $ZipPath
     if (-not $entries.Contains('evidence-manifest.json')) { throw 'the package has no evidence-manifest.json to sign.' }
     $st = [ordered]@{
@@ -12159,16 +12172,34 @@ function Get-VsatSwapSet {
     return $null
 }
 
+function Get-VsatPinSteps {
+    # CLI, fingerprint known. One command pins every untrusted TLS certificate of the run ($C.pins,
+    # from Get-VsatDiagnosis). It is printed under the first of them; the others point there.
+    param($C, [string]$Lead = '', [switch]$Guided)
+    $pins = @($C.pins | Where-Object { $_ })
+    if (-not $pins.Count) { $pins = @(@{ target = $C.t.target; url = $C.t.url; who = $C.who; sha = ([string]$C.f.sha256).ToLowerInvariant() }) }
+    if ($pins[0].target -ne $C.t.target) {
+        return @("$($Lead)The -TrustedThumbprint command under $($pins[0].who) approves this TLS certificate too. Check its fingerprint there first.")
+    }
+    $s = @($pins | ForEach-Object { "Compare this fingerprint with what your browser shows for $($_.url):`n$($_.sha.ToUpperInvariant() -replace '(..)(?!$)', '$1:')" })
+    $s[0] = $Lead + $s[0]
+    $when = if ($pins.Count -gt 1) { 'If they all match' } else { 'If it matches' }
+    $s += New-VsatRunStep $C "$when, run this command. VSAT asks for the passwords again:" @{ TrustedThumbprint = @($pins | ForEach-Object { "$($_.target)=$($_.sha)" }) }
+    if ($Guided) { $s += "To check it step by step on screen instead, run:`n$(Get-VsatRerunCommand -A $C.A -Set @{ Guided = $true } -Remove 'Cli')" }
+    return $s
+}
+
 function Get-VsatTlsSteps {
     param($C, [switch]$NameMismatch, [switch]$Chain)
     $t = $C.t; $s = [System.Collections.Generic.List[string]]::new()
     if ($C.f.sha256) {
         $sha = ([string]$C.f.sha256).ToLowerInvariant()
-        $s.Add("On a machine with a browser, open $($t.url), view the TLS certificate and check that its SHA-256 fingerprint is:`n$($sha.ToUpperInvariant() -replace '(..)(?!$)', '$1:')")
-        if ($C.ui) { $s.Add("If it matches, paste this value into the Certificate thumbprint field for $($t.target) on the browser page, then $($c.again):`n$sha") }
+        if ($C.ui) {
+            $s.Add("Compare this fingerprint with what your browser shows for $($t.url):`n$($sha.ToUpperInvariant() -replace '(..)(?!$)', '$1:')")
+            $s.Add("If it matches, paste this value into the Certificate thumbprint field for $($t.target) on the browser page, then $($c.again):`n$sha")
+        }
         else {
-            $s.Add((New-VsatRunStep $C 'If it matches, run this command. VSAT asks for the passwords again:' @{ TrustedThumbprint = "$($t.target)=$sha" }))
-            $s.Add("To check it step by step on screen instead, run:`n$(Get-VsatRerunCommand -A $C.A -Set @{ Guided = $true } -Remove 'Cli')")
+            $s.AddRange([string[]](Get-VsatPinSteps $C -Guided))
         }
     }
     else {
@@ -12330,11 +12361,11 @@ $script:VsatDiagnosisCatalog = @(
         steps = { param($c)
             $t = $c.t
             $s = @("Ask the $($t.label) administrator to renew the TLS certificate on $($t.host).")
-            if ($c.f.sha256) {
+            if ($c.f.sha256 -and -not $c.ui) { $s += Get-VsatPinSteps $c 'Until then you can pin it. ' }
+            elseif ($c.f.sha256) {
                 $sha = ([string]$c.f.sha256).ToLowerInvariant()
-                $s += "Until then you can pin it. First, on a machine with a browser, open $($t.url), view the TLS certificate and check that its SHA-256 fingerprint is:`n$($sha.ToUpperInvariant() -replace '(..)(?!$)', '$1:')"
-                if ($c.ui) { $s += "If it matches, paste this value into the Certificate thumbprint field for $($t.target) on the browser page, then $($c.again):`n$sha" }
-                else { $s += New-VsatRunStep $c 'If it matches, run this command. VSAT asks for the passwords again:' @{ TrustedThumbprint = "$($t.target)=$sha" } }
+                $s += "Until then you can pin it. Compare this fingerprint with what your browser shows for $($t.url):`n$($sha.ToUpperInvariant() -replace '(..)(?!$)', '$1:')"
+                $s += "If it matches, paste this value into the Certificate thumbprint field for $($t.target) on the browser page, then $($c.again):`n$sha"
             }
             else { $s += "Until then you can pin it. Show its fingerprint, then check it in a browser on $($t.url):`n$($c.doctor)" }
             $s } }
@@ -12546,6 +12577,7 @@ function Get-VsatDiagnosis {
     # cause and the same fix collapse into one block that lists every target and marker.
     param([object[]]$Problems = @(), [hashtable]$A = @{})
     $groups = [ordered]@{}
+    $items = [System.Collections.Generic.List[object]]::new()
     foreach ($p in @($Problems | Where-Object { $_ })) {
         $type = [string]$p.targetType
         $target = [string]$p.target
@@ -12582,6 +12614,20 @@ function Get-VsatDiagnosis {
             }
         }
         if (-not $entry) { $entry = $script:VsatDiagnosisUnknown }
+        $items.Add(@{ p = $p; c = $c; entry = $entry; bare = $bare })
+    }
+    # Every TLS certificate a pin would fix goes into one rerun command (Get-VsatPinSteps), so a run
+    # with a self-signed vCenter and NSX needs one command, not one per host. Never a pin mismatch.
+    $pins = [ordered]@{}
+    foreach ($i in $items) {
+        $sha = [string]$i.c.f.sha256
+        if (-not $i.c.ui -and $sha -and $i.bare -and $i.entry.id -in 'tls-name', 'tls-untrusted', 'tls-expired' -and -not $pins.Contains($i.bare.ToLowerInvariant())) {
+            $pins[$i.bare.ToLowerInvariant()] = @{ target = $i.bare; url = $i.c.t.url; who = $i.c.who; sha = $sha.ToLowerInvariant() }
+        }
+    }
+    foreach ($i in $items) {
+        $p = $i.p; $c = $i.c; $entry = $i.entry; $bare = $i.bare
+        $c.pins = @($pins.Values)
         $why = [string](& $entry.why $c)
         # Sentence case for prose only: a why that starts with a host name or a command keeps its case.
         if ($why -cmatch '^[a-z]+[ ,]') { $why = $why.Substring(0, 1).ToUpperInvariant() + $why.Substring(1) }
@@ -29039,7 +29085,7 @@ var VsatBlastView = (function () {
         h('div', { class: 'field' + (types.length > 1 ? '' : ' full') }, h('label', { for: id + '-addr' }, 'Address'), addr, h('span', { class: 'hint' }, 'Host name or IP address.')),
         h('div', { class: 'field' }, h('label', { for: id + '-user' }, 'User name'), user, h('span', { class: 'hint' }, types[0][0] === 'nsx' ? 'Auditor role. Directory users: user@domain (the domain of an NSX identity source), or a local NSX user.' : 'Read-only role. Also accepted: DOMAIN\\user, audit@vsphere.local.')),
         h('div', { class: 'field' }, h('label', { for: id + '-pw' }, 'Password'), pw, h('span', { class: 'hint' }, 'Sent once to the local VSAT process; not stored by this page.')),
-        h('div', { class: 'field full' }, h('label', { for: id + '-thumb' }, 'Certificate thumbprint (SHA-256)'), thumb, h('span', { class: 'hint' }, 'Only needed when the server certificate is not trusted by this computer.'))),
+        h('div', { class: 'field full' }, h('label', { for: id + '-thumb' }, 'Certificate thumbprint (SHA-256)'), thumb, h('span', { class: 'hint' }, 'Leave empty at first. If the certificate is self-signed or not trusted by this computer, the sign-in fails and VSAT shows its fingerprint. Compare it with what your browser shows for https://<address>, then paste it here.'))),
       h('div', { class: 'actions' }, submit));
     on(form, 'submit', async function (e) {
       e.preventDefault();

@@ -258,7 +258,7 @@
         h('div', { class: 'field' + (types.length > 1 ? '' : ' full') }, h('label', { for: id + '-addr' }, 'Address'), addr, h('span', { class: 'hint' }, 'Host name or IP address.')),
         h('div', { class: 'field' }, h('label', { for: id + '-user' }, 'User name'), user, h('span', { class: 'hint' }, types[0][0] === 'nsx' ? 'Auditor role. Directory users: user@domain (the domain of an NSX identity source), or a local NSX user.' : 'Read-only role. Also accepted: DOMAIN\\user, audit@vsphere.local.')),
         h('div', { class: 'field' }, h('label', { for: id + '-pw' }, 'Password'), pw, h('span', { class: 'hint' }, 'Sent once to the local VSAT process; not stored by this page.')),
-        h('div', { class: 'field full' }, h('label', { for: id + '-thumb' }, 'Certificate thumbprint (SHA-256)'), thumb, h('span', { class: 'hint' }, 'Only needed when the server certificate is not trusted by this computer.'))),
+        h('div', { class: 'field full' }, h('label', { for: id + '-thumb' }, 'Certificate thumbprint (SHA-256)'), thumb, h('span', { class: 'hint' }, 'Leave empty at first. If the certificate is self-signed or not trusted by this computer, the sign-in fails and VSAT shows its fingerprint. Compare it with what your browser shows for https://<address>, then paste it here.'))),
       h('div', { class: 'actions' }, submit));
     on(form, 'submit', async function (e) {
       e.preventDefault();

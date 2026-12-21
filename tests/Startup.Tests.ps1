@@ -141,6 +141,15 @@ Describe 'Startup failures' {
         Get-VsatRerunCommand -A @{ Replay = 'a.vsat.zip'; Cli = $true; SignEvidence = $key } | Should -Not -Match 'signer-4417'
     }
 
+    It 'never shows the signing key path when the key file disappears during the run' {
+        $key = Join-Path $TestDrive 'signer-5521'
+        foreach ($call in { Get-VsatSshKeyInfo -KeyRef $key }, { Add-VsatEvidenceSignature -ZipPath (Join-Path $TestDrive 'a.zip') -KeyRef $key }) {
+            $out = try { & $call 2>&1 | Out-String } catch { $_.Exception.Message }
+            $out | Should -Match 'signing key file was not found: <path to your signing key>'
+            $out | Should -Not -Match 'signer-5521'
+        }
+    }
+
     It 'logs a fatal error at the error level' {
         Mock Invoke-VsatMainBody { throw 'boom from the body' }
         { Invoke-VsatMain -A @{ Demo = $true; Cli = $true; NoBrowser = $true; OutputPath = (Join-Path $TestDrive 'fatal') } } | Should -Throw

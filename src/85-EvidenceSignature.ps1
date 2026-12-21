@@ -153,12 +153,19 @@ function Invoke-VsatSshKeygen {
     finally { $p.Dispose() }
 }
 
+function Resolve-VsatKeyPath {
+    # Resolve-Path's own "Cannot find path '...'" would carry the key path to the console and the log.
+    param([Parameter(Mandatory)][string]$KeyRef)
+    try { return (Resolve-Path -LiteralPath $KeyRef -ErrorAction Stop).ProviderPath }
+    catch { throw 'the signing key file was not found: <path to your signing key>.' }
+}
+
 function Get-VsatSshKeyInfo {
     # Fingerprint and type of the signing key. -l reads the public part, so no passphrase prompt.
     # D2: Ed25519, or ECDSA P-256. The key path never goes into a message or an output.
     param([Parameter(Mandatory)][string]$KeyRef)
     # Resolved here: the child process knows neither PowerShell's current folder nor '~'.
-    $r = Invoke-VsatSshKeygen -Arguments @('-l', '-f', (Resolve-Path -LiteralPath $KeyRef).ProviderPath)
+    $r = Invoke-VsatSshKeygen -Arguments @('-l', '-f', (Resolve-VsatKeyPath $KeyRef))
     $line = @(([string]$r.stdout) -split "`r?`n" | Where-Object { $_.Trim() })[0]
     if ($r.exit -ne 0 -or [string]$line -notmatch '^(\d+) (SHA256:[A-Za-z0-9+/=]+) .*\(([A-Z0-9-]+)\)\s*$') { throw 'the signing key could not be read (give a private key file, or its .pub file when the key is in ssh-agent or on a hardware token).' }
     $type = switch ($Matches[3]) { 'ED25519' { 'ED25519' } 'ECDSA' { if ($Matches[1] -eq '256') { 'ECDSA-P256' } } }
@@ -191,7 +198,7 @@ function Add-VsatEvidenceSignature {
     # to the signer on stdin; the signature goes to <zip>.sig. Returns the statement.
     param([Parameter(Mandatory)][string]$ZipPath, [Parameter(Mandatory)][string]$KeyRef)
     $key = Get-VsatSshKeyInfo -KeyRef $KeyRef
-    $keyPath = (Resolve-Path -LiteralPath $KeyRef).ProviderPath
+    $keyPath = Resolve-VsatKeyPath $KeyRef
     $entries = Read-VsatPackageEntries -Path $ZipPath
     if (-not $entries.Contains('evidence-manifest.json')) { throw 'the package has no evidence-manifest.json to sign.' }
     $st = [ordered]@{

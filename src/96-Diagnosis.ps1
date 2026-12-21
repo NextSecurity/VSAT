@@ -81,16 +81,34 @@ function Get-VsatSwapSet {
     return $null
 }
 
+function Get-VsatPinSteps {
+    # CLI, fingerprint known. One command pins every untrusted TLS certificate of the run ($C.pins,
+    # from Get-VsatDiagnosis). It is printed under the first of them; the others point there.
+    param($C, [string]$Lead = '', [switch]$Guided)
+    $pins = @($C.pins | Where-Object { $_ })
+    if (-not $pins.Count) { $pins = @(@{ target = $C.t.target; url = $C.t.url; who = $C.who; sha = ([string]$C.f.sha256).ToLowerInvariant() }) }
+    if ($pins[0].target -ne $C.t.target) {
+        return @("$($Lead)The -TrustedThumbprint command under $($pins[0].who) approves this TLS certificate too. Check its fingerprint there first.")
+    }
+    $s = @($pins | ForEach-Object { "Compare this fingerprint with what your browser shows for $($_.url):`n$($_.sha.ToUpperInvariant() -replace '(..)(?!$)', '$1:')" })
+    $s[0] = $Lead + $s[0]
+    $when = if ($pins.Count -gt 1) { 'If they all match' } else { 'If it matches' }
+    $s += New-VsatRunStep $C "$when, run this command. VSAT asks for the passwords again:" @{ TrustedThumbprint = @($pins | ForEach-Object { "$($_.target)=$($_.sha)" }) }
+    if ($Guided) { $s += "To check it step by step on screen instead, run:`n$(Get-VsatRerunCommand -A $C.A -Set @{ Guided = $true } -Remove 'Cli')" }
+    return $s
+}
+
 function Get-VsatTlsSteps {
     param($C, [switch]$NameMismatch, [switch]$Chain)
     $t = $C.t; $s = [System.Collections.Generic.List[string]]::new()
     if ($C.f.sha256) {
         $sha = ([string]$C.f.sha256).ToLowerInvariant()
-        $s.Add("On a machine with a browser, open $($t.url), view the TLS certificate and check that its SHA-256 fingerprint is:`n$($sha.ToUpperInvariant() -replace '(..)(?!$)', '$1:')")
-        if ($C.ui) { $s.Add("If it matches, paste this value into the Certificate thumbprint field for $($t.target) on the browser page, then $($c.again):`n$sha") }
+        if ($C.ui) {
+            $s.Add("Compare this fingerprint with what your browser shows for $($t.url):`n$($sha.ToUpperInvariant() -replace '(..)(?!$)', '$1:')")
+            $s.Add("If it matches, paste this value into the Certificate thumbprint field for $($t.target) on the browser page, then $($c.again):`n$sha")
+        }
         else {
-            $s.Add((New-VsatRunStep $C 'If it matches, run this command. VSAT asks for the passwords again:' @{ TrustedThumbprint = "$($t.target)=$sha" }))
-            $s.Add("To check it step by step on screen instead, run:`n$(Get-VsatRerunCommand -A $C.A -Set @{ Guided = $true } -Remove 'Cli')")
+            $s.AddRange([string[]](Get-VsatPinSteps $C -Guided))
         }
     }
     else {
@@ -252,11 +270,11 @@ $script:VsatDiagnosisCatalog = @(
         steps = { param($c)
             $t = $c.t
             $s = @("Ask the $($t.label) administrator to renew the TLS certificate on $($t.host).")
-            if ($c.f.sha256) {
+            if ($c.f.sha256 -and -not $c.ui) { $s += Get-VsatPinSteps $c 'Until then you can pin it. ' }
+            elseif ($c.f.sha256) {
                 $sha = ([string]$c.f.sha256).ToLowerInvariant()
-                $s += "Until then you can pin it. First, on a machine with a browser, open $($t.url), view the TLS certificate and check that its SHA-256 fingerprint is:`n$($sha.ToUpperInvariant() -replace '(..)(?!$)', '$1:')"
-                if ($c.ui) { $s += "If it matches, paste this value into the Certificate thumbprint field for $($t.target) on the browser page, then $($c.again):`n$sha" }
-                else { $s += New-VsatRunStep $c 'If it matches, run this command. VSAT asks for the passwords again:' @{ TrustedThumbprint = "$($t.target)=$sha" } }
+                $s += "Until then you can pin it. Compare this fingerprint with what your browser shows for $($t.url):`n$($sha.ToUpperInvariant() -replace '(..)(?!$)', '$1:')"
+                $s += "If it matches, paste this value into the Certificate thumbprint field for $($t.target) on the browser page, then $($c.again):`n$sha"
             }
             else { $s += "Until then you can pin it. Show its fingerprint, then check it in a browser on $($t.url):`n$($c.doctor)" }
             $s } }
@@ -468,6 +486,7 @@ function Get-VsatDiagnosis {
     # cause and the same fix collapse into one block that lists every target and marker.
     param([object[]]$Problems = @(), [hashtable]$A = @{})
     $groups = [ordered]@{}
+    $items = [System.Collections.Generic.List[object]]::new()
     foreach ($p in @($Problems | Where-Object { $_ })) {
         $type = [string]$p.targetType
         $target = [string]$p.target
@@ -504,6 +523,20 @@ function Get-VsatDiagnosis {
             }
         }
         if (-not $entry) { $entry = $script:VsatDiagnosisUnknown }
+        $items.Add(@{ p = $p; c = $c; entry = $entry; bare = $bare })
+    }
+    # Every TLS certificate a pin would fix goes into one rerun command (Get-VsatPinSteps), so a run
+    # with a self-signed vCenter and NSX needs one command, not one per host. Never a pin mismatch.
+    $pins = [ordered]@{}
+    foreach ($i in $items) {
+        $sha = [string]$i.c.f.sha256
+        if (-not $i.c.ui -and $sha -and $i.bare -and $i.entry.id -in 'tls-name', 'tls-untrusted', 'tls-expired' -and -not $pins.Contains($i.bare.ToLowerInvariant())) {
+            $pins[$i.bare.ToLowerInvariant()] = @{ target = $i.bare; url = $i.c.t.url; who = $i.c.who; sha = $sha.ToLowerInvariant() }
+        }
+    }
+    foreach ($i in $items) {
+        $p = $i.p; $c = $i.c; $entry = $i.entry; $bare = $i.bare
+        $c.pins = @($pins.Values)
         $why = [string](& $entry.why $c)
         # Sentence case for prose only: a why that starts with a host name or a command keeps its case.
         if ($why -cmatch '^[a-z]+[ ,]') { $why = $why.Substring(0, 1).ToUpperInvariant() + $why.Substring(1) }
