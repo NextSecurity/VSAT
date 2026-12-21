@@ -60,7 +60,7 @@ function New-VsatRunStep {
     # A step that ends with a rerun command; in the browser UI the endpoints live on the page.
     # -Cli: the fix is not on the page (a folder, this machine's setup), so the command stays.
     param($C, [string]$Lead, [hashtable]$Set = @{}, [string[]]$Remove = @(), [hashtable]$A, [switch]$Cli)
-    if ($C.ui -and -not $Cli) { return "Fix this on the browser page, then $($C.again)." }
+    if ($C.ui -and -not $Cli) { return "On the browser page, $($C.again)." }
     if (-not $A) { $A = $C.A }
     return "$Lead`n$(Get-VsatRerunCommand -A $A -Set $Set -Remove $Remove)"
 }
@@ -273,7 +273,8 @@ $script:VsatDiagnosisCatalog = @(
             if ($names) { "it names $names, not $($c.t.host)$tail" } else { "it does not list $($c.t.host)$tail" } }
         steps = { param($c) Get-VsatTlsSteps $c -NameMismatch -Chain:$c.chain } }
     @{ id = 'tls-untrusted'; types = $script:VsatTlsTypes
-        match = { param($c) $c.pe -match 'ChainErrors' -or $c.text -match $script:VsatChainPattern }
+        # NameMismatch here: tls-name passed it on because the certificate lists the host.
+        match = { param($c) $c.pe -match 'ChainErrors|NameMismatch' -or $c.text -match $script:VsatChainPattern }
         title = { param($c) "$($c.who): this machine does not trust the TLS certificate" }
         why = { param($c)
             if ($c.f.issuer -and $c.f.issuer -eq $c.f.subject) { 'it is self-signed, so no CA trusted by this machine vouches for it.' }
@@ -400,6 +401,7 @@ $script:VsatDiagnosisCatalog = @(
         steps = { param($c)
             $s = @('In collection.log, search for "read: Read" to see each failed read and its error.')
             if ($c.replay) { $s += 'If the error points at the host (a service that is down, a tool that is missing), ask the customer to fix it there and collect again, if they want these checks assessed.' }
+            elseif ($c.ui) { $s += "If the error points at the host (a service that is down, a tool that is missing), fix it there. Then, on the browser page, $($c.again)." }
             else { $s += New-VsatRunStep $c 'If the error points at the host (a service that is down, a tool that is missing), fix it there and run the same command again:' }
             $s += 'If the error does not explain itself, send collection.log and troubleshooting.txt to your VSAT support contact.'
             $s } }

@@ -80,6 +80,8 @@ Describe 'Startup failures' {
         $d | Should -Not -Exist
 
         $o = Join-Path $TestDrive 'demo'
+        # A rerun into the folder of a failed run: its old troubleshooting.txt goes.
+        New-Item -ItemType Directory -Path $o | Out-Null; Set-Content (Join-Path $o 'troubleshooting.txt') 'old'
         @(Invoke-VsatMain -A @{ Demo = $true; Cli = $true; NoBrowser = $true; CollectOnly = $true; OutputPath = $o })[-1] | Should -Be 0
         $script:VsatLogFile | Should -Be (Join-Path $o 'collection.log')
         Join-Path $o 'troubleshooting.txt' | Should -Not -Exist

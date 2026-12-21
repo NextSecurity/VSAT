@@ -448,6 +448,8 @@ function Invoke-VsatMainBody {
         # On Linux and macOS, New-Item -Force reports no error when a file sits where a parent folder should be.
         if (-not (Test-Path -LiteralPath $outDir -PathType Container)) { throw "Cannot create the output folder $outDir. A file may have the name of one of its folders." }
         [void](Protect-VsatDirectory -Path $outDir)
+        # A rerun into the same folder: an old troubleshooting.txt must not sit next to a clean run.
+        Remove-Item -LiteralPath (Join-Path $outDir 'troubleshooting.txt') -Force -ErrorAction SilentlyContinue
     }
     catch {
         # The full detail block goes to the log, which Save-VsatEarlyLog then writes to the temp folder.

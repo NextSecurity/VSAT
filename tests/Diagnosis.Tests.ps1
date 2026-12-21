@@ -155,6 +155,8 @@ Describe 'Verifier findings before 3.1.0' {
         (Get-T $p @{ NsxServer = @('127.0.0.1:18443'); Cli = $true }) | Should -Not -Match 'not 127\.0\.0\.1'
         $p.facts.sansRaw = 'DNS:NSX01.test'
         (Get-VsatDiagnosis -Problems @(New-P 'x' -facts $p.facts) -A @{ Cli = $true })[0].id | Should -Be 'tls-untrusted'
+        $p.facts.policyErrors = 'RemoteCertificateNameMismatch'
+        (Get-VsatDiagnosis -Problems @(New-P 'x' -facts $p.facts) -A @{ Cli = $true })[0].id | Should -Be 'tls-untrusted'
     }
     It 'gives a mistyped -Replay path the package fix with Test-Path' {
         $p = New-P "Cannot find path '/data/missing.vsat.zip' because it does not exist." -phase run -target $null -type $null
@@ -195,6 +197,13 @@ Describe 'Verifier findings before 3.1.0' {
         (Get-VsatDiagnosis -Problems @(New-P 'VSAT stopped: Package is not a readable zip file (x)' -phase run -target $null -type $null) -A @{ Replay = 'a.vsat.zip' })[0].why | Should -MatchExactly '^Package is not a readable zip file'
         $m = 'Exception calling "WriteAllText" with "3" argument(s): "Access to the path ''/o/report.html'' is denied."'
         (Get-VsatDiagnosis -Problems @(New-P $m -phase output -target $null -type $null) -A @{})[0].why | Should -BeExactly "Access to the path '/o/report.html' is denied."
+    }
+    It 'keeps the host fix for a failed read in the browser, and never says the page fixes a network problem' {
+        $script:VsatUiMode = $true
+        $r = (Get-VsatDiagnosis -Problems @(New-P '1 read failed. The first error: sh: virsh: not found' -target 'kvm01.test' -type kvm -phase collector -status error -facts @{ count = 1; names = @('libvirt') }) -A @{})[0]
+        $r.id | Should -Be 'reads'
+        ($r.steps -join "`n") | Should -Match 'fix it there\. Then, on the browser page, press Start over'
+        ((Get-VsatDiagnosis -Problems @(New-P 'TCP connect timeout') -A @{})[0].steps -join "`n") | Should -Not -Match 'Fix this on the browser page'
     }
     It 'says what a DNS check error means' {
         (Get-VsatDiagnosis -Problems @(New-P 'No such host is known.') -A @{ NsxServer = @('nsx01.test'); Cli = $true })[0].steps[0] | Should -Match 'If this shows an error, the name is wrong or the DNS server does not know it\.'
