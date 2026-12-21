@@ -203,7 +203,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:VsatVersion = '3.0.1'
-$script:VsatBuildCommit = 'src-54f7754680a6e8da'
+$script:VsatBuildCommit = 'src-83cd5d94eb1e4593'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -647,8 +647,9 @@ function Format-VsatLogEntry {
 }
 
 function Get-VsatLogCopy {
-    # evidence.json and results.json keep the 3.0 log entry shape: no marker, no detail.
-    return ,@($script:VsatLog | ForEach-Object { [ordered]@{ t = $_.t; level = $_.level; source = $_.source; message = $_.message } })
+    # evidence.json and results.json keep the 3.0 log entry shape: no marker, no detail. Entries go
+    # out one by one (no leading comma): callers wrap the call in @(), and a list must not nest.
+    return @($script:VsatLog | ForEach-Object { [ordered]@{ t = $_.t; level = $_.level; source = $_.source; message = $_.message } })
 }
 
 function Write-VsatEnvironmentHeader {
@@ -9504,10 +9505,13 @@ function Write-VsatOutputs {
     $files['evidence.json'] = ConvertTo-VsatJson $Evidence
     $files['results.json'] = ConvertTo-VsatJson $Results
     # report.html goes into the zip, so its copy of the diagnosis masks account names and user
-    # folders (rerun commands carry -ScopeFile paths). Console and troubleshooting.txt keep them.
+    # folders (rerun commands carry -ScopeFile paths) and never names the signing key file.
+    # Console and troubleshooting.txt keep them.
     $ts = $null
     if ($script:VsatProblems -and $script:VsatProblems.Count) {
-        $ts = @(Get-VsatDiagnosis -Problems @($script:VsatProblems) -A $(if ($script:VsatArgs) { $script:VsatArgs } else { @{} }) | ForEach-Object {
+        $ra = if ($script:VsatArgs) { $script:VsatArgs.Clone() } else { @{} }
+        if ($ra.SignEvidence) { $ra.SignEvidence = '<path to your signing key>' }
+        $ts = @(Get-VsatDiagnosis -Problems @($script:VsatProblems) -A $ra | ForEach-Object {
                 [ordered]@{ id = $_.id; title = (Protect-VsatDetailText $_.title); why = (Protect-VsatDetailText $_.why); steps = @($_.steps | ForEach-Object { Protect-VsatDetailText $_ }); markers = @($_.markers) } })
     }
     $files['report.html'] = New-VsatReportHtml -Results $Results -Troubleshooting $ts
@@ -12090,8 +12094,7 @@ function Get-VsatRerunCommand {
     $viaCmd = [bool]$env:VSAT_HOME
     $hostOf = { param($pin) ("$pin" -split '=', 2)[0].Trim().ToLowerInvariant() }
     $v = @{}
-    # The old OutputPath is dropped: the next run gets a fresh folder unless -Set names one.
-    foreach ($k in $script:VsatSafeParams) { if ($A.ContainsKey($k) -and $k -ne 'OutputPath') { $v[$k] = $A[$k] } }
+    foreach ($k in $script:VsatSafeParams) { if ($A.ContainsKey($k)) { $v[$k] = $A[$k] } }
     foreach ($k in $Set.Keys) {
         if ($k -ne 'TrustedThumbprint') { $v[$k] = $Set[$k]; continue }
         $new = @(@($Set[$k]) | ForEach-Object { "$_" -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -12134,8 +12137,9 @@ function Join-VsatWords {
 
 function New-VsatRunStep {
     # A step that ends with a rerun command; in the browser UI the endpoints live on the page.
-    param($C, [string]$Lead, [hashtable]$Set = @{}, [string[]]$Remove = @(), [hashtable]$A)
-    if ($C.ui) { return "Fix this on the browser page, then $($C.again)." }
+    # -Cli: the fix is not on the page (a folder, this machine's setup), so the command stays.
+    param($C, [string]$Lead, [hashtable]$Set = @{}, [string[]]$Remove = @(), [hashtable]$A, [switch]$Cli)
+    if ($C.ui -and -not $Cli) { return "Fix this on the browser page, then $($C.again)." }
     if (-not $A) { $A = $C.A }
     return "$Lead`n$(Get-VsatRerunCommand -A $A -Set $Set -Remove $Remove)"
 }
@@ -12240,7 +12244,7 @@ $script:VsatDiagnosisCatalog = @(
     @{ id = 'receipt'; match = { param($c) $false }
         title = { param($c) 'the package does not match the receipt code' }
         why = { param($c) 'this is not the package from that session, or it was changed after collection.' }
-        steps = { param($c) @('Ask the customer for the original assessment.vsat.zip and its receipt code.', (New-VsatRunStep $c 'Then replay it again:')) } }
+        steps = { param($c) @('Ask the customer for the original assessment.vsat.zip and its receipt code.', "Then replay it again with the code they read you:`n$(Get-VsatRerunCommand -A $c.A -Set @{ Receipt = '<receipt code>' })") } }
     @{ id = 'arguments'; match = { param($c) $c.p.phase -eq 'arguments' }
         title = { param($c) 'a parameter needs fixing' }
         why = { param($c) $c.first }
@@ -12253,7 +12257,7 @@ $script:VsatDiagnosisCatalog = @(
                     "Then check and replay the package with that code:`n$(Get-VsatRerunCommand -A $c.A -Set @{ Receipt = '<receipt code>' })")
             }
             elseif ($c.text -match '-Guided supports vCenter and NSX') { @((New-VsatRunStep $c 'Run it with -Cli instead:' @{ Cli = $true } @('Guided'))) }
-            else { @('Fix the parameter named above, then run the command again.') } } }
+            else { @((New-VsatRunStep $c 'Fix the parameter named above in this command, then run it:')) } } }
     @{ id = 'scope-file'; match = { param($c) $c.p.phase -eq 'scope' }
         title = { param($c) 'VSAT cannot use the scope file' }
         why = { param($c)
@@ -12277,8 +12281,11 @@ $script:VsatDiagnosisCatalog = @(
         title = { param($c) 'VSAT cannot write to the output folder' }
         why = { param($c) $c.first }
         steps = { param($c)
-            if ($c.text -match 'not enough space|No space left|disk full|0x80070070|0x80070027') { return @((New-VsatRunStep $c 'Free space on the drive, or run again with a folder on another drive:' @{ OutputPath = '<folder on another drive>' })) }
-            @((New-VsatRunStep $c 'Run again with a folder you can write to:' @{ OutputPath = [IO.Path]::Combine($HOME, 'vsat-output') })) } }
+            # The folder is a command-line setting, not a field on the browser page: VSAT has to start again.
+            $again = if ($c.ui) { 'stop VSAT with Ctrl+C in its PowerShell window and start it again' } else { 'run again' }
+            if ($c.text -match 'not enough space|No space left|disk full|0x80070070|0x80070027') { return @((New-VsatRunStep $c "Free space on the drive, or $again with a folder on another drive:" @{ OutputPath = '<folder on another drive>' } -Cli)) }
+            $lead = if ($c.ui) { 'Stop VSAT with Ctrl+C in its PowerShell window, then start it again with a folder you can write to:' } else { 'Run again with a folder you can write to:' }
+            @((New-VsatRunStep $c $lead @{ OutputPath = [IO.Path]::Combine($HOME, 'vsat-output') } -Cli)) } }
     @{ id = 'evaluator'; match = { param($c) $c.p.phase -eq 'evaluate' }
         title = { param($c) 'some checks could not be evaluated' }
         why = { param($c) 'VSAT hit an internal error in these checks. They show ERROR in the report. The collected evidence and the other results are fine.' }
@@ -12289,7 +12296,7 @@ $script:VsatDiagnosisCatalog = @(
     @{ id = 'stale-session'; match = { param($c) $c.text -match 'Cannot find an overload for' }
         title = { param($c) if ($c.t.target) { "VSAT stopped while checking $($c.t.target)" } else { 'VSAT stopped' } }
         why = { param($c) 'code from another VSAT version is still loaded in this PowerShell window, and the two versions do not fit together.' }
-        steps = { param($c) @('Close this PowerShell window and open a new PowerShell window.', "Go to the VSAT folder. On Windows, also run:`nSet-ExecutionPolicy -Scope Process Bypass", (New-VsatRunStep $c 'Run the same command again:')) } }
+        steps = { param($c) @('Close this PowerShell window and open a new PowerShell window.', "Go to the VSAT folder. On Windows, also run:`nSet-ExecutionPolicy -Scope Process Bypass", (New-VsatRunStep $c 'Run the same command again:' -Cli)) } }
     @{ id = 'tls-helper'; types = $script:VsatTlsTypes; match = { param($c) $c.text -match 'TLS helper (is )?unavailable|Cannot check certificate fingerprints' }
         title = { param($c) 'VSAT cannot check TLS certificates on this machine' }
         why = { param($c)
@@ -12298,7 +12305,7 @@ $script:VsatDiagnosisCatalog = @(
         steps = { param($c)
             $first = if ("$script:VsatTlsError $($c.text)" -match '4\.7\.1') { 'Install .NET Framework 4.8 from local media, or use PowerShell 7 from the VSAT offline package.' }
             else { 'Ask your administrator to allow the signed VSAT package. VSAT does not bypass application control.' }
-            @($first, "Check the result:`n$($c.doctor)", (New-VsatRunStep $c 'Then run the same command again:')) } }
+            @($first, "Check the result:`n$($c.doctor)", (New-VsatRunStep $c $c.restart -Cli)) } }
     @{ id = 'pin-mismatch'; match = { param($c) $c.text -match 'does not match the approved fingerprint' }
         title = { param($c) if ($c.t.type -eq 'kvm') { "$($c.who): the SSH host key is not the one you pinned" } else { "$($c.who): the TLS certificate is not the one you pinned" } }
         why = { param($c)
@@ -12331,7 +12338,12 @@ $script:VsatDiagnosisCatalog = @(
             else { $s += "Until then you can pin it. Show its fingerprint, then check it in a browser on $($t.url):`n$($c.doctor)" }
             $s } }
     @{ id = 'tls-name'; types = $script:VsatTlsTypes
-        match = { param($c) if ($c.pe) { $c.pe -match 'NameMismatch' } else { $c.text -match 'RemoteCertificateNameMismatch' } }
+        # Some platforms report NameMismatch next to ChainErrors although the certificate lists the host:
+        # then the trust is the problem (tls-untrusted), not the name.
+        match = { param($c)
+            $named = if ($c.pe) { $c.pe -match 'NameMismatch' } else { $c.text -match 'RemoteCertificateNameMismatch' }
+            $san = if ($named -and $c.f.sansRaw) { ConvertTo-VsatSanList -Raw ([string]$c.f.sansRaw) } else { $null }
+            $named -and -not ($san -and $san.parsed -and $c.t.host -and @(($san.text -split ',\s*') -replace '^(DNS|IP):', '') -contains $c.t.host) }
         title = { param($c) "$($c.who): the TLS certificate does not name the address you used" }
         why = { param($c)
             $san = if ($c.f.sansRaw) { ConvertTo-VsatSanList -Raw ([string]$c.f.sansRaw) } else { $null }
@@ -12352,7 +12364,7 @@ $script:VsatDiagnosisCatalog = @(
         why = { param($c) "$($c.t.host) does not resolve to an address from this machine." }
         steps = { param($c)
             $t = $c.t
-            $s = @("Check the name from this machine:`n[System.Net.Dns]::GetHostAddresses('$($t.host)')")
+            $s = @("Check the name from this machine. If this shows an error, the name is wrong or the DNS server does not know it.`n[System.Net.Dns]::GetHostAddresses('$($t.host)')")
             $swap = Get-VsatSwapSet $c '<IP address>'
             if ($c.ui) { $s += "If the name is right but this machine has no DNS for it, enter the IP address on the browser page, then $($c.again)." }
             elseif ($swap) { $s += "If the name is right but this machine has no DNS for it, use the IP address. Replace <IP address> in this command:`n$(Get-VsatRerunCommand -A $c.A -Set $swap)" }
@@ -12410,7 +12422,8 @@ $script:VsatDiagnosisCatalog = @(
         why = { param($c) "a proxy between this machine and $($c.t.host) answered with HTTP 407. VSAT does not log in to proxies." }
         steps = { param($c)
             if ($c.t.type -in 'vcenter', 'esxi') {
-                @("PowerCLI may be set to use a proxy. Turn that off for this window only:`nSet-PowerCLIConfiguration -Scope Session -ProxyPolicy NoProxy -Confirm:`$false", (New-VsatRunStep $c 'Run the same command again in the same window:'))
+                $stop = if ($c.ui) { ' Stop VSAT with Ctrl+C in its PowerShell window, then turn that off for that window only:' } else { ' Turn that off for this window only:' }
+                @("PowerCLI may be set to use a proxy.$stop`nSet-PowerCLIConfiguration -Scope Session -ProxyPolicy NoProxy -Confirm:`$false", (New-VsatRunStep $c 'Run the same command again in the same window:' -Cli))
             }
             else { @("Ask the network team to let this machine reach $($c.t.host) on TCP $($c.t.port) without a proxy.", (New-VsatRunStep $c 'Then run the same command again:')) } } }
     @{ id = 'login'; match = { param($c) $c.text -match 'NSX rejected the login|incorrect user name or password|Cannot complete login|HTTP 401' }
@@ -12420,7 +12433,11 @@ $script:VsatDiagnosisCatalog = @(
             @('Check the user name and password. Directory accounts need the user@domain form.',
                 'After several failed tries the account may be locked for a while. If so, wait or ask an administrator to unlock it before you try again.',
                 (New-VsatRunStep $c 'Run the command again. VSAT asks for the user name and password:')) } }
-    @{ id = 'package'; match = { param($c) $c.text -match '\bPackage (is not|has|does not|entry|exceeds)|Evidence package integrity|evidence file is not valid JSON|Unsupported evidence schema|verifies an evidence package' }
+    @{ id = 'package'
+        match = { param($c)
+            $pkg = [string]$(if ($c.A.VerifyEvidence) { $c.A.VerifyEvidence } elseif ($c.A.Replay) { $c.A.Replay } else { $c.A.Baseline })
+            $c.text -match '\bPackage (is not|has|does not|entry|exceeds)|Evidence package integrity|evidence file is not valid JSON|Unsupported evidence schema|verifies an evidence package' -or
+            ($pkg -and $c.text -match 'Cannot find path|does not exist' -and $c.text.Contains((Get-VsatLeafName $pkg))) }
         title = { param($c)
             $path = if ($c.A.VerifyEvidence) { $c.A.VerifyEvidence } elseif ($c.A.Replay) { $c.A.Replay } else { $c.A.Baseline }
             if ($path) { "VSAT cannot use the package $(Get-VsatLeafName $path)" } else { 'VSAT cannot use the package' } }
@@ -12476,8 +12493,8 @@ $script:VsatDiagnosisCatalog = @(
             if ($c.reads) {
                 $section = @{ nsx = 'NSX'; vcenter = 'vCenter'; esxi = 'ESXi (standalone hosts)'; hyperv = 'Hyper-V'; kvm = 'KVM/libvirt' }[$c.t.type]
                 $base = @{ nsx = 'the Auditor role'; vcenter = 'the Read-only role'; esxi = 'the Read-only role' }[$c.t.type]
-                $look = "Open docs/privileges.md in the VSAT folder, section $section, and look up the names above. It says which right each read needs."
-                if ($base) { $look += " Some need more than $base, and leaving those out is allowed: the checks then stay UNKNOWN." }
+                $look = "Open docs/privileges.md in the VSAT folder, section $section. It lists the rights by area (for example host configuration or appliance settings), not by the read names above, so find the area each name belongs to."
+                if ($base) { $look += " Some areas need more than $base, and leaving those out is allowed: the checks then stay UNKNOWN." }
                 if ($c.replay) { return @($look, 'Ask the customer to give the account those rights and collect again, if they want these checks assessed.') }
                 $ask = switch ($c.t.type) {
                     'nsx' { 'If the account does not have the Auditor role yet, ask the NSX administrator to add it.' }
@@ -12502,7 +12519,8 @@ $script:VsatDiagnosisCatalog = @(
             @("If this machine can reach the PowerShell Gallery, run:`n$(Get-VsatPowerCliFixCommand)",
                 'If it cannot, build the VSAT offline package on a connected machine and copy it here. It includes PowerCLI. The steps are in docs/offline-package.md.',
                 "Check the result:`n$(Get-VsatRerunCommand -A @{}) -Doctor",
-                (New-VsatRunStep $c 'Then run the same command again:')) } }
+                # A -Doctor run: the check above already is the same command.
+                $(if (-not $c.A.Doctor) { New-VsatRunStep $c $c.restart -Cli })) } }
 )
 $script:VsatDiagnosisUnknown = @{ id = 'unknown'
     title = { param($c)
@@ -12516,7 +12534,9 @@ $script:VsatDiagnosisUnknown = @{ id = 'unknown'
         if ($c.retry) { $s += New-VsatRunStep $c 'Run the same command once more. Some failures are temporary:' }
         # R18: something to try before calling support. Not in replay: this machine's setup is not the cause there.
         if (-not $c.replay -and -not $c.ui) { $s += Get-VsatDoctorStep $c "Check this machine's setup. Fix anything marked FAIL:" }
-        if ($c.retry) { $s += "If it still fails, $send" } else { $s += "Then, if it still fails, $send" }
+        if ($c.retry) { $s += "If it still fails, $send" }
+        elseif ($s.Count) { $s += "Then, if it still fails, $send" }
+        else { $s += 'S' + $send.Substring(1) }
         $s } }
 
 function Get-VsatDiagnosis {
@@ -12535,7 +12555,9 @@ function Get-VsatDiagnosis {
             url = $(if ($sp.port -ne 443) { "https://$($sp.host):$($sp.port)" } else { "https://$($sp.host)" }) }
         $f = if ($p.facts) { $p.facts } else { @{} }
         $text = if ($p.text) { [string]$p.text } else { [string]$p.message }
-        $first = (([string]$p.message) -split '\r?\n')[0]
+        $first = (([string]$p.message) -split '\r?\n')[0] -replace '^VSAT stopped: ', ''
+        # .NET method wrapper (MethodInvocationException): the quoted inner message is the plain one.
+        if ($first -match '^Exception calling "[^"]+" with "\d+" argument\(s\): "(.+)"$') { $first = $Matches[1] }
         if ($first.Length -gt 200) { $first = $first.Substring(0, 200) }
         $pe = [string]$f.policyErrors
         $docKey = $script:VsatTypeParam[$type]
@@ -12546,7 +12568,9 @@ function Get-VsatDiagnosis {
             who = $(if ($label -and $bare) { "$label $bare" } else { $bare })
             reads = ($f -is [System.Collections.IDictionary] -and $f.Contains('count')); replay = [bool]($A.Replay -or $A.VerifyEvidence)
             # Browser labels: an endpoint is fixed in its sign-in form, a failed run starts over.
-            again = $(if ($p.phase -eq 'connect') { 'sign in again' } else { 'press Start over, then Start assessment' }) }
+            again = $(if ($p.phase -eq 'connect') { 'sign in again' } else { 'press Start over, then Start assessment' })
+            # Fixes to this machine need a new VSAT process; in the browser UI the old one is still running.
+            restart = $(if ($script:VsatUiMode) { 'Then stop VSAT with Ctrl+C in its PowerShell window and run the same command again:' } else { 'Then run the same command again:' }) }
         $entry = $null
         if ($p.id) { $entry = @($script:VsatDiagnosisCatalog | Where-Object { $_.id -eq $p.id })[0] }
         if (-not $entry) {
@@ -13059,6 +13083,15 @@ function Get-VsatCliTargets {
     return @{ targets = @($targets); declaredAbsent = $declared }
 }
 
+function Write-VsatFatalLog {
+    # An error-level entry with its detail block, kept off the console: the caller prints the one fatal line.
+    param([Parameter(Mandatory)][System.Management.Automation.ErrorRecord]$ErrorRecord, [string]$Phase, [string]$ProblemId, [string]$Target)
+    $quiet = $script:VsatQuiet
+    $script:VsatQuiet = $true
+    try { Write-VsatLog -Level error -Message "VSAT stopped: $($ErrorRecord.Exception.Message)" -ErrorRecord $ErrorRecord -Phase $Phase -ProblemId $ProblemId -Target $Target }
+    finally { $script:VsatQuiet = $quiet }
+}
+
 function Invoke-VsatMain {
     # The finally also runs on a fatal error or Ctrl+C, so the live line never outlives the run.
     # A fatal error prints one line, then the diagnosis; a run that stopped before its output folder
@@ -13071,7 +13104,7 @@ function Invoke-VsatMain {
         $fatal = $true
         $e = $_.Exception
         $phase = if ($e.Data['vsat.phase']) { [string]$e.Data['vsat.phase'] } elseif ($script:VsatStage) { $script:VsatStage } else { 'fatal' }
-        if (-not $e.Data['vsat.logged']) { Write-VsatLog -Level debug -Message "VSAT stopped: $($e.Message)" -ErrorRecord $_ -Phase $phase }
+        if (-not $e.Data['vsat.logged']) { Write-VsatFatalLog -ErrorRecord $_ -Phase $phase }
         Write-Host ("VSAT fatal error: {0}" -f (Protect-VsatText $e.Message)) -ForegroundColor Red
         $e.Data['vsat.reported'] = $true
         throw
@@ -13155,8 +13188,8 @@ function Invoke-VsatMainBody {
         [void](Protect-VsatDirectory -Path $outDir)
     }
     catch {
-        Add-VsatProblem -Phase output -Id output-folder -Message $_.Exception.Message -Target $(if ($outDir) { $outDir } else { [string]$A.OutputPath })
-        $_.Exception.Data['vsat.logged'] = $true
+        # The full detail block goes to the log, which Save-VsatEarlyLog then writes to the temp folder.
+        Write-VsatFatalLog -ErrorRecord $_ -Phase output -ProblemId output-folder -Target $(if ($outDir) { $outDir } else { [string]$A.OutputPath })
         throw
     }
     $script:VsatLogFile = Join-Path $outDir 'collection.log'

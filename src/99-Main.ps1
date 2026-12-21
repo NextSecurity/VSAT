@@ -345,6 +345,15 @@ function Get-VsatCliTargets {
     return @{ targets = @($targets); declaredAbsent = $declared }
 }
 
+function Write-VsatFatalLog {
+    # An error-level entry with its detail block, kept off the console: the caller prints the one fatal line.
+    param([Parameter(Mandatory)][System.Management.Automation.ErrorRecord]$ErrorRecord, [string]$Phase, [string]$ProblemId, [string]$Target)
+    $quiet = $script:VsatQuiet
+    $script:VsatQuiet = $true
+    try { Write-VsatLog -Level error -Message "VSAT stopped: $($ErrorRecord.Exception.Message)" -ErrorRecord $ErrorRecord -Phase $Phase -ProblemId $ProblemId -Target $Target }
+    finally { $script:VsatQuiet = $quiet }
+}
+
 function Invoke-VsatMain {
     # The finally also runs on a fatal error or Ctrl+C, so the live line never outlives the run.
     # A fatal error prints one line, then the diagnosis; a run that stopped before its output folder
@@ -357,7 +366,7 @@ function Invoke-VsatMain {
         $fatal = $true
         $e = $_.Exception
         $phase = if ($e.Data['vsat.phase']) { [string]$e.Data['vsat.phase'] } elseif ($script:VsatStage) { $script:VsatStage } else { 'fatal' }
-        if (-not $e.Data['vsat.logged']) { Write-VsatLog -Level debug -Message "VSAT stopped: $($e.Message)" -ErrorRecord $_ -Phase $phase }
+        if (-not $e.Data['vsat.logged']) { Write-VsatFatalLog -ErrorRecord $_ -Phase $phase }
         Write-Host ("VSAT fatal error: {0}" -f (Protect-VsatText $e.Message)) -ForegroundColor Red
         $e.Data['vsat.reported'] = $true
         throw
@@ -441,8 +450,8 @@ function Invoke-VsatMainBody {
         [void](Protect-VsatDirectory -Path $outDir)
     }
     catch {
-        Add-VsatProblem -Phase output -Id output-folder -Message $_.Exception.Message -Target $(if ($outDir) { $outDir } else { [string]$A.OutputPath })
-        $_.Exception.Data['vsat.logged'] = $true
+        # The full detail block goes to the log, which Save-VsatEarlyLog then writes to the temp folder.
+        Write-VsatFatalLog -ErrorRecord $_ -Phase output -ProblemId output-folder -Target $(if ($outDir) { $outDir } else { [string]$A.OutputPath })
         throw
     }
     $script:VsatLogFile = Join-Path $outDir 'collection.log'

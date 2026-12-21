@@ -180,8 +180,9 @@ function Format-VsatLogEntry {
 }
 
 function Get-VsatLogCopy {
-    # evidence.json and results.json keep the 3.0 log entry shape: no marker, no detail.
-    return ,@($script:VsatLog | ForEach-Object { [ordered]@{ t = $_.t; level = $_.level; source = $_.source; message = $_.message } })
+    # evidence.json and results.json keep the 3.0 log entry shape: no marker, no detail. Entries go
+    # out one by one (no leading comma): callers wrap the call in @(), and a list must not nest.
+    return @($script:VsatLog | ForEach-Object { [ordered]@{ t = $_.t; level = $_.level; source = $_.source; message = $_.message } })
 }
 
 function Write-VsatEnvironmentHeader {

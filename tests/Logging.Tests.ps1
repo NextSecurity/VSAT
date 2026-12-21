@@ -80,7 +80,11 @@ Describe 'Failure detail in the log' {
     }
     It 'keeps detail out of evidence and results log copies and the progress feed' {
         try { throw 'boom' } catch { Write-VsatLog -Level error -Message 'x' -ErrorRecord $_ }
-        @((Get-VsatLogCopy)[-1].Keys | Sort-Object) | Should -Be @('level', 'message', 'source', 't')
+        @(@(Get-VsatLogCopy)[-1].Keys | Sort-Object) | Should -Be @('level', 'message', 'source', 't')
+        # Callers wrap it in @(): each item must be one entry, not the whole list (evidence.json collection.log).
+        $copy = @(Get-VsatLogCopy)
+        $copy.Count | Should -Be $script:VsatLog.Count
+        $copy[0] -is [System.Collections.IDictionary] | Should -BeTrue
         @($script:VsatProgress.log[-1].Keys) | Should -Not -Contain 'detail'
     }
     It 'renders detail into collection.log text' {

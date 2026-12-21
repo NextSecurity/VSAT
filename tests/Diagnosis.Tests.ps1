@@ -30,9 +30,9 @@ Describe 'Rerun command' {
     It 'keeps replay parameters' {
         Get-VsatRerunCommand -A @{ Replay = 'a.vsat.zip'; Receipt = 'VSAT-AAAA-BBBB-CCCC-DDDD'; Cli = $true } | Should -Match '-Replay a\.vsat\.zip -Receipt VSAT-AAAA-BBBB-CCCC-DDDD -Cli'
     }
-    It 'drops the old OutputPath and removes named parameters' {
+    It 'keeps OutputPath and removes named parameters' {
         Get-VsatRerunCommand -A @{ Server = @('vc01.test'); Guided = $true; OutputPath = 'C:\old' } -Set @{ Cli = $true } -Remove 'Guided' |
-            Should -BeExactly "$script:Pre -Server vc01.test -Cli"
+            Should -BeExactly "$script:Pre -Server vc01.test -OutputPath C:\old -Cli"
     }
 }
 Describe 'Catalog' {
@@ -143,5 +143,65 @@ Describe 'Catalog' {
         $script:VsatUiMode = $true
         try { ((Format-VsatDiagnosis -Blocks (Get-VsatDiagnosis -Problems @(New-P 'No such host is known.') -A @{})) -join "`n") | Should -Match 'browser page' }
         finally { $script:VsatUiMode = $false }
+    }
+}
+Describe 'Verifier findings before 3.1.0' {
+    BeforeAll { function Get-T { param($Problems, $A) (Format-VsatDiagnosis -Blocks (Get-VsatDiagnosis -Problems @($Problems) -A $A)) -join "`n" } }
+    AfterEach { $script:VsatUiMode = $false }
+    It 'routes a name mismatch to tls-untrusted when the certificate already lists the host' {
+        $p = New-P 'x' -target '127.0.0.1:18443' -facts @{ sha256 = ('ab' * 32); sansRaw = 'DNS Name=localhost, IP Address=127.0.0.1'; policyErrors = 'RemoteCertificateNameMismatch, RemoteCertificateChainErrors'; expired = $false }
+        $b = @(Get-VsatDiagnosis -Problems @($p) -A @{ NsxServer = @('127.0.0.1:18443'); Cli = $true })
+        $b[0].id | Should -Be 'tls-untrusted'
+        (Get-T $p @{ NsxServer = @('127.0.0.1:18443'); Cli = $true }) | Should -Not -Match 'not 127\.0\.0\.1'
+        $p.facts.sansRaw = 'DNS:NSX01.test'
+        (Get-VsatDiagnosis -Problems @(New-P 'x' -facts $p.facts) -A @{ Cli = $true })[0].id | Should -Be 'tls-untrusted'
+    }
+    It 'gives a mistyped -Replay path the package fix with Test-Path' {
+        $p = New-P "Cannot find path '/data/missing.vsat.zip' because it does not exist." -phase run -target $null -type $null
+        $b = @(Get-VsatDiagnosis -Problems @($p) -A @{ Replay = '/data/missing.vsat.zip'; Cli = $true })
+        $b[0].id | Should -Be 'package'
+        ($b[0].steps -join "`n") | Should -Match "Test-Path -LiteralPath '/data/missing\.vsat\.zip'"
+    }
+    It 'an unknown problem in a replay or the browser starts its steps without a dangling "Then"' {
+        foreach ($case in @(@{ ui = $false; A = @{ Replay = 'a.zip'; Cli = $true } }, @{ ui = $true; A = @{} })) {
+            $script:VsatUiMode = $case.ui
+            $b = @(Get-VsatDiagnosis -Problems @(New-P 'Something odd' -phase fatal) -A $case.A)
+            $b[0].steps[0] | Should -Match '^Send collection\.log and troubleshooting\.txt'
+        }
+    }
+    It 'tells a browser user to restart VSAT with -OutputPath for an output folder problem' {
+        $script:VsatUiMode = $true
+        $t = Get-T (New-P 'Access denied' -phase output -target 'C:\nope' -type $null) @{ OutputPath = 'C:\nope' }
+        $t | Should -Not -Match 'browser page'
+        $t | Should -Match 'Ctrl\+C'
+        $t | Should -Match '-OutputPath'
+    }
+    It 'says privileges.md lists rights by area, not by read name' {
+        $p = New-P '1 read was refused' -phase collector -status denied -facts @{ count = 1; names = @('idsClusters') }
+        $t = Get-T $p @{ NsxServer = @('nsx01.test'); Cli = $true }
+        $t | Should -Not -Match 'which right each read needs|look up the names'
+        $t | Should -Match 'area'
+    }
+    It 'asks for the receipt code again instead of reusing the wrong one' {
+        $t = Get-T (New-P 'Receipt mismatch' -phase receipt -id receipt -target $null -type $null) @{ Replay = 'a.vsat.zip'; Receipt = 'VSAT-AAAA-BBBB-CCCC-DDDD'; Cli = $true }
+        $t | Should -Match ([regex]::Escape("-Receipt '<receipt code>'"))
+        $t | Should -Not -Match 'VSAT-AAAA'
+    }
+    It 'gives a rerun command for a generic parameter error' {
+        $t = Get-T (New-P "Invalid -TrustedThumbprint 'x'." -phase arguments -target $null -type $null) @{ Server = @('vc01.test'); Cli = $true }
+        $t | Should -Match ([regex]::Escape("$script:Pre -Server vc01.test -Cli"))
+    }
+    It 'shows the plain message, not the VSAT stopped prefix or the .NET method wrapper' {
+        (Get-VsatDiagnosis -Problems @(New-P 'VSAT stopped: Package is not a readable zip file (x)' -phase run -target $null -type $null) -A @{ Replay = 'a.vsat.zip' })[0].why | Should -MatchExactly '^Package is not a readable zip file'
+        $m = 'Exception calling "WriteAllText" with "3" argument(s): "Access to the path ''/o/report.html'' is denied."'
+        (Get-VsatDiagnosis -Problems @(New-P $m -phase output -target $null -type $null) -A @{})[0].why | Should -BeExactly "Access to the path '/o/report.html' is denied."
+    }
+    It 'says what a DNS check error means' {
+        (Get-VsatDiagnosis -Problems @(New-P 'No such host is known.') -A @{ NsxServer = @('nsx01.test'); Cli = $true })[0].steps[0] | Should -Match 'If this shows an error, the name is wrong or the DNS server does not know it\.'
+    }
+    It 'does not repeat the Doctor command in the PowerCLI block of a -Doctor run' {
+        $b = @(Get-VsatDiagnosis -Problems @(New-P 'VMware.VimAutomation.Core not found' -phase doctor -type vcenter -target $null) -A @{ Doctor = $true })
+        $cmds = @($b[0].steps | ForEach-Object { @("$_" -split "`n" | Select-Object -Skip 1) })
+        @($cmds | Select-Object -Unique).Count | Should -Be $cmds.Count
     }
 }

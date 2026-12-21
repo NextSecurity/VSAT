@@ -54,6 +54,41 @@ Describe 'Diagnosis in the report' {
         }
         finally { $script:VsatArgs = $null; $script:VsatAccountNames.Clear() }
     }
+    It 'never writes the signing key path into the report, the zip or the files beside it' {
+        Mock Write-Host { }
+        $key = '/opt/vsat-keys/signer-7731'
+        try {
+            Add-VsatProblem -Phase connect -Message 'NSX rejected the login' -Target 'nsx01.test' -TargetType nsx
+            Add-VsatProblem -Phase run -Message 'the signing key could not be read'
+            $script:VsatArgs = @{ NsxServer = @('nsx01.test'); SignEvidence = $key; Cli = $true }
+            # The console copy keeps the path, so the asserts below test the packaged copies.
+            ((Get-VsatDiagnosis -Problems @($script:VsatProblems) -A $script:VsatArgs).steps -join ' ') | Should -Match 'signer-7731'
+            $out = Join-Path $TestDrive 'key'
+            [void](Write-VsatOutputs -Evidence $script:Ev -Results $script:R -OutputDir $out)
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $out 'assessment.vsat.zip'))
+            try {
+                foreach ($e in $zip.Entries) { $sr = New-Object IO.StreamReader($e.Open()); $txt = $sr.ReadToEnd(); $sr.Dispose(); $txt | Should -Not -Match 'signer-7731' -Because $e.FullName }
+            }
+            finally { $zip.Dispose() }
+            foreach ($f in Get-ChildItem -LiteralPath $out -File) { [IO.File]::ReadAllText($f.FullName) | Should -Not -Match 'signer-7731' -Because $f.Name }
+            $html = [IO.File]::ReadAllText((Join-Path $out 'report.html'))
+            $html | Should -Match '"troubleshooting"'
+            $html | Should -Match ([regex]::Escape('<path to your signing key>').Replace('<', '(<|\\u003c)').Replace('>', '(>|\\u003e)'))
+        }
+        finally { $script:VsatArgs = $null }
+    }
+    It 'keeps each collection.log entry an object in evidence.json and results.json' {
+        Write-VsatLog -Message 'one entry at least'
+        $out = Join-Path $TestDrive 'logshape'
+        [void](Write-VsatOutputs -Evidence $script:Ev -Results $script:R -OutputDir $out)
+        foreach ($name in 'evidence.json', 'results.json') {
+            $j = [IO.File]::ReadAllText((Join-Path $out $name)) | ConvertFrom-Json
+            $first = @($j.collection.log)[0]
+            $first -is [array] | Should -BeFalse -Because $name
+            [string]$first.level | Should -Not -BeNullOrEmpty -Because $name
+        }
+    }
     It 'report.js and app.js render the lists with h() only' {
         $rj = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'assets/report/report.js'))
         $aj = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'assets/ui/app.js'))

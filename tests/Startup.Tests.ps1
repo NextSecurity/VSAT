@@ -32,6 +32,10 @@ Describe 'Startup failures' {
             Join-Path (Split-Path -Parent $script:VsatLogFile) 'troubleshooting.txt' | Should -Exist
             ($script:Lines -join "`n") | Should -Match ([regex]::Escape($tmp))
             ($script:Lines -join "`n") | Should -Match 'VSAT cannot write to the output folder'
+            # The saved log holds the error and its detail block, not only the environment header.
+            $log = Get-Content -Raw $script:VsatLogFile
+            $log | Should -Match '(?m)^\S+ \[error\] .+\[VSAT-ERR-0001\]'
+            $log | Should -Match 'phase: output'
         }
         finally { if ($script:VsatLogFile) { Remove-Item -Recurse -Force (Split-Path -Parent $script:VsatLogFile) -ErrorAction SilentlyContinue } }
     }
@@ -124,6 +128,13 @@ Describe 'Startup failures' {
         Join-Path $o 'troubleshooting.txt' | Should -Exist
         ($script:Lines -join "`n") | Should -Match 'VSAT could not sign the evidence package'
     }
+
+    It 'logs a fatal error at the error level' {
+        Mock Invoke-VsatMainBody { throw 'boom from the body' }
+        { Invoke-VsatMain -A @{ Demo = $true; Cli = $true; NoBrowser = $true; OutputPath = (Join-Path $TestDrive 'fatal') } } | Should -Throw
+        @($script:VsatLog | Where-Object { $_.message -match 'boom from the body' })[0].level | Should -Be 'error'
+        ($script:Lines -join "`n") | Should -Not -Match '\[vsat\] VSAT stopped'
+    }
 }
 
 Describe 'Redaction of this machine and accounts' {
@@ -209,8 +220,10 @@ Describe 'Catalog entries added in 3.1 (R5-R8, R16, R18)' {
         finally { $script:VsatUiMode = $false }
         ($ep.steps -join "`n") | Should -Match 'sign in again'
         ($ep.steps -join "`n") | Should -Match 'the browser page shows the steps'
-        ($run.steps -join "`n") | Should -Match 'press Start over, then Start assessment'
-        (($ep.steps + $run.steps) -join "`n") | Should -Not -Match 'Run again'
+        # The output folder is set on the command line, not on the page: stop VSAT and start it again.
+        ($run.steps -join "`n") | Should -Match 'Ctrl\+C'
+        ($run.steps -join "`n") | Should -Match '-OutputPath'
+        ($ep.steps -join "`n") | Should -Not -Match 'Run again'
         $ep.why | Should -MatchExactly '^nsx01\.test does not resolve'
         $role = (Get-VsatDiagnosis -Problems @(@{ phase = 'collector'; target = 'vc01.test'; targetType = 'vcenter'; status = 'denied'; message = 'HTTP 403' }) -A @{ Cli = $true })[0]
         $role.why | Should -MatchExactly '^The account'

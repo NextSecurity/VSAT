@@ -224,10 +224,13 @@ function Write-VsatOutputs {
     $files['evidence.json'] = ConvertTo-VsatJson $Evidence
     $files['results.json'] = ConvertTo-VsatJson $Results
     # report.html goes into the zip, so its copy of the diagnosis masks account names and user
-    # folders (rerun commands carry -ScopeFile paths). Console and troubleshooting.txt keep them.
+    # folders (rerun commands carry -ScopeFile paths) and never names the signing key file.
+    # Console and troubleshooting.txt keep them.
     $ts = $null
     if ($script:VsatProblems -and $script:VsatProblems.Count) {
-        $ts = @(Get-VsatDiagnosis -Problems @($script:VsatProblems) -A $(if ($script:VsatArgs) { $script:VsatArgs } else { @{} }) | ForEach-Object {
+        $ra = if ($script:VsatArgs) { $script:VsatArgs.Clone() } else { @{} }
+        if ($ra.SignEvidence) { $ra.SignEvidence = '<path to your signing key>' }
+        $ts = @(Get-VsatDiagnosis -Problems @($script:VsatProblems) -A $ra | ForEach-Object {
                 [ordered]@{ id = $_.id; title = (Protect-VsatDetailText $_.title); why = (Protect-VsatDetailText $_.why); steps = @($_.steps | ForEach-Object { Protect-VsatDetailText $_ }); markers = @($_.markers) } })
     }
     $files['report.html'] = New-VsatReportHtml -Results $Results -Troubleshooting $ts
