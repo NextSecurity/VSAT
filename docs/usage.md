@@ -157,7 +157,7 @@ Often the customer runs VSAT with their own rights and the auditor sees the outp
    .\vsat.ps1 -CollectOnly -EngagementStart 2026-09-01
    ```
 
-   Collect-only writes exactly three files: `assessment.vsat.zip`, `collection.log` and `manifest.json`. It shows no findings and no report, so there is nothing to read, fix and re-run.
+   Collect-only writes three files: `assessment.vsat.zip`, `collection.log` and `manifest.json`, plus `troubleshooting.txt` only when something failed or a read was refused (outside the package, not covered by the receipt). It shows no findings and no report, so there is nothing to read, fix and re-run.
 3. **Read the receipt aloud.** The last line (and, in the browser, the final step in large type) is a code like `VSAT-7Q2M-XK4D-9HNB-3TRE`. The customer reads it to the auditor.
 4. **Write it down.** The auditor records the receipt in the engagement notes.
 5. **Transfer the package.** The customer sends only `assessment.vsat.zip`.
@@ -201,7 +201,7 @@ Sources, all read-only: vCenter and ESXi events (`Get-VIEvent`, window start, at
 | `-NoBrowser` | Do not open a browser automatically |
 | `-Version` | Print tool, rule pack, advisory snapshot and schema versions |
 | `-EngagementStart <yyyy-MM-dd>` | Start of the change window for the engagement timeline. Default: 30 days before the run. At most 180 days back. Stored in the evidence, so a replay shows the same window. |
-| `-CollectOnly` | Write only `assessment.vsat.zip`, `collection.log` and `manifest.json`, then show the receipt code. No findings, no report. Exit `0` on success, `3` when nothing could be collected. |
+| `-CollectOnly` | Write only `assessment.vsat.zip`, `collection.log` and `manifest.json`, plus `troubleshooting.txt` only when something failed or a read was refused (outside the package, not covered by the receipt), then show the receipt code. No findings, no report. Exit `0` on success, `3` when nothing could be collected. |
 | `-Receipt <code>` | With `-Replay`: verify the package against the receipt code read out when it was collected. Match: report banner "Receipt verified". Mismatch: message and exit `3`. |
 | `-AuditPack` | Also write `audit-pack/`: the control matrix as CSV and offline HTML, the sign-off and exception registers, a copy of `assessment.vsat.zip` and a manifest with hashes and the receipt code. Works on live runs, `-Demo` and `-Replay`. See [Audit pack](#audit-pack). |
 | `-ImportEvidence <folder>` | Read the inventory exports listed in the folder's `import.json`, offline. Works with `-Cli`, `-Demo` and `-CollectOnly`, not with `-Replay`. See [Importing inventory](#importing-inventory). |
@@ -263,6 +263,8 @@ VSAT records exclusions and reports their effect on completeness. Excepted findi
 
 Installed from the PowerShell Gallery, run `vsat` inside PowerShell and read `$LASTEXITCODE`. From another shell use `pwsh -c 'vsat ...; exit $LASTEXITCODE'`: without the `exit`, `pwsh -c` returns 1 for every failure. If the execution policy stops the module from loading, `vsat` never runs, `$LASTEXITCODE` stays empty and that command exits 0, so check its error output too.
 
+When something failed or a read was refused, the lines before the receipt say what failed and what to run next, and `troubleshooting.txt` holds the same text (see [Troubleshooting](quickstart.md#step-8-troubleshooting)). A canceled run (`4`) prints none.
+
 An incomplete or fatal status takes precedence over a clean finding count. A "complete" run means every applicable planned check reached a known result. It is not a certification.
 
 An invalid `-Scenario` or `-Plan` file exits `3` before any output; scenario results and plan closure never change the exit code. With `-ImportEvidence`, an invalid `import.json` exits `3` before any output, and a rejected data file makes the run exit `2` (see [Importing inventory](#importing-inventory)). `-VerifyEvidence` has its own codes and never exits `1` (see [Signing and verifying evidence](#signing-and-verifying-evidence)).
@@ -282,7 +284,8 @@ An invalid `-Scenario` or `-Plan` file exits `3` before any output; scenario res
 | `attack-coverage.json` | Per-technique ATT&CK state for Enterprise and ICS (applicability, assessability, control evidence, telemetry, gaps) and four summary measures, each as numerator and denominator. Detection validation is always `not-assessed`. See [ATT&CK coverage](#attck-coverage). |
 | `twin.json` | Dependency twin: collected and imported assets, typed dependency edges (`runs-on`, `depends-on`, `feeds-power`, `cools`, `managed-by`, `authorized-for`, `routes`, `enforces`, `backed-up-by`, `observed-flow`), sites, redundancy groups, services, gaps and conflicts |
 | `verify.json` | Result of `-VerifyEvidence` (the only file written when the check fails). Other evaluated runs write a stub with `"status": "not-requested"`. |
-| `collection.log` | Collection log, secrets redacted |
+| `collection.log` | Collection log, secrets redacted. A failure gets a detail block under a `VSAT-ERR-` code (see [Troubleshooting](quickstart.md#step-8-troubleshooting)). |
+| `troubleshooting.txt` | Written only when something failed or a read was refused: what failed and the steps to fix it. Outside the package, not covered by the receipt. |
 | `manifest.json` | Versions, timestamps and SHA-256 of every output, plus the package hash and receipt code |
 | `evidence-manifest.json` | Canonical evidence manifest (`vsat-evidence-manifest/1`), inside the zip and beside it: digests of raw evidence, normalized facts, results, ATT&CK catalog and rules, every zipped file with its SHA-256, collection failures and sign-offs. Written once, before the zip. Not written by `-CollectOnly`. |
 | `assessment.vsat.zip` | Evidence package for `-Replay` and `-Baseline` |

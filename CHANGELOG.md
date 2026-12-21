@@ -6,6 +6,40 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-21
+
+When a run fails, VSAT now says what failed and what to run next, and the log holds the detail of that exact failure.
+
+### Added
+
+- A failed run ends with a block titled `WHAT FAILED AND WHAT TO RUN NEXT`, before the receipt line when there is one. Each problem gets a title, one sentence on why, numbered fix steps with the exact command to run next, and the `VSAT-ERR-` code to search for in `collection.log`. The rerun command repeats only the parameters you passed, never a credential. Identical problems on several hosts are shown once.
+- `troubleshooting.txt`: the same text, written next to `collection.log` only when something failed or a read was refused. It is not inside `assessment.vsat.zip` and the receipt code does not cover it.
+- The block also covers startup. A bad scope file, a rejected parameter combination, a failed `-Doctor` check or a fatal error prints the error line, then the fix. If VSAT stops before it has an output folder, it saves `collection.log` and `troubleshooting.txt` in the output folder it would have used, or in a `vsat-<date-time>` folder in the temp folder, and prints the path.
+- Fix steps for bad replay and verify packages, signing failures, KVM over SSH (with the `-ExportCollector kvm` and `-KvmEvidence` path when SSH from the runner is not allowed), Hyper-V over WinRM (with the `-ExportCollector hyperv` and `-HyperVEvidence` path), a full disk or an unwritable output folder, application control (language mode) and checks that could not be evaluated.
+- Detail blocks in `collection.log`: each failure gets a `VSAT-ERR-` code with the phase, target, the call that failed (for example `POST /api/session/create`), the last calls to the same host, the exception chain with HResult, socket and HTTP codes, the PowerCLI version, the TLS facts and the script lines involved.
+- An environment block at the top of `collection.log`: VSAT, PowerShell, .NET and OS versions, culture, language mode, whether proxy variables are set, the parameters without credentials, which credentials were supplied and the pins in use.
+- One log line per refused or failed read (fact, asset, REST call or cmdlet, status, message), up to 200 lines, and at the end one block per endpoint such as "3 reads were refused". It names the reads, says the checks that need them show `UNKNOWN`, and points at [docs/privileges.md](https://github.com/NextSecurity/VSAT/blob/master/docs/privileges.md), where some reads need more than the documented role and leaving them out is allowed. A replay of such a package shows the same block, worded for the auditor.
+- The browser shows the fix steps in a failed endpoint's row and under the FAILED banner of a failed run, instead of pointing at the terminal window. `report.html` lists them too.
+- [Troubleshooting](https://github.com/NextSecurity/VSAT/blob/master/README.md#troubleshooting) section in the README. Quickstart Step 8 shows a real block and keeps the errors PowerShell raises before VSAT starts (parameter binding, execution policy, blocked downloads), which VSAT cannot catch.
+- The offline package now includes `docs/quickstart.md` and `SUPPORT.md`.
+
+### Changed
+
+- Doctor failures feed the same fix list as run failures, so `-Doctor` ends with numbered steps after its table.
+- A Ctrl+C or a canceled run prints no block and writes no `troubleshooting.txt`, in the terminal and in the browser.
+
+### Fixed
+
+- `Cannot find an overload for "Probe"` when an older VSAT had run earlier in the same PowerShell window. The TLS helper is now compiled under a name taken from a hash of its source, so two versions no longer collide.
+- `-Doctor` printed `Cannot reach host:443:443` for an address that already had a port. It also names the addresses the TLS cert lists on a name mismatch.
+- An operator-approved NSX certificate pin is now written to `collection.log`.
+
+### Security
+
+- More secret shapes are masked in logs: `JSESSIONID` cookies, API keys, bare bearer tokens and `user:password@` in URLs.
+- In detail blocks, the environment block and `report.html`, VSAT replaces the account names you entered, user folder paths, this machine's name and its Windows domain. Target host names stay.
+- Detail blocks are only in `collection.log`. `evidence.json`, `results.json` and the redacted package keep the 3.0 log shape without them.
+
 ## [3.0.1] - 2026-12-20
 
 Evidence signatures now verify across PowerShell editions.
@@ -315,7 +349,8 @@ These 1.x defects are covered by regression fixtures:
 - First release: the VMware vSphere security audit script `vsat.ps1`. It had PowerCLI-based `Ensure-*` checks derived from CIS VMware ESXi benchmark controls, console output and `vsat.log`.
 - The static ESXi patch list `vmware/patches.json`.
 
-[Unreleased]: https://github.com/NextSecurity/VSAT/compare/v3.0.1...HEAD
+[Unreleased]: https://github.com/NextSecurity/VSAT/compare/v3.1.0...HEAD
+[3.1.0]: https://github.com/NextSecurity/VSAT/compare/v3.0.1...v3.1.0
 [3.0.1]: https://github.com/NextSecurity/VSAT/releases/tag/v3.0.1
 [3.0.0]: https://github.com/NextSecurity/VSAT/releases/tag/v3.0.0
 [2.8.0]: https://github.com/NextSecurity/VSAT/releases/tag/v2.8.0

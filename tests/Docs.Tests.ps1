@@ -23,11 +23,12 @@ Describe 'Docs stay honest' {
     It 'changed docs make no detection or certification claim' {
         # Lines added since v2.8.0. Lines naming NSX (existing NSX-detection wording) or
         # "no detection validation" are allowed. \bcertif also matches "certificate": reword such lines.
+        # Inline code spans are left out: they quote error text and commands verbatim, not claims.
         $null = & git -C $script:Root rev-parse --verify --quiet 'v2.8.0^{commit}' 2>$null
         $LASTEXITCODE | Should -Be 0 -Because 'the v2.8.0 tag must be fetched (actions/checkout fetch-depth: 0)'
         $diff = & git -C $script:Root diff v2.8.0 -U0 -- $script:DocFiles
         $claim = '(?i)\bdetects\b|detection coverage|\bcertif|\bcompliant\b'
-        $bad = @($diff | Where-Object { $_ -match '^\+(?!\+\+)' -and $_ -match $claim -and $_ -notmatch 'NSX|no detection validation' })
+        $bad = @($diff | Where-Object { $_ -match '^\+(?!\+\+)' -and ($_ -replace '`[^`]*`', '') -match $claim -and $_ -notmatch 'NSX|no detection validation' })
         $bad | Should -BeNullOrEmpty
     }
 
@@ -73,5 +74,74 @@ Describe 'Docs stay honest' {
             }
         }
         @($bad) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Troubleshooting docs match the diagnosis' {
+    BeforeAll {
+        . (Join-Path $script:Root 'tests/TestHelpers.ps1')
+        $script:Quick = & $script:Read 'docs/quickstart.md'
+        $script:Step8 = $script:Quick.Substring($script:Quick.IndexOf('## Step 8: Troubleshooting'))
+    }
+
+    It 'quickstart troubleshooting points at the end-of-run diagnosis and troubleshooting.txt' {
+        $script:Step8 | Should -Match 'WHAT FAILED AND WHAT TO RUN NEXT'
+        $script:Step8 | Should -Match 'troubleshooting\.txt'
+        $script:Step8 | Should -Match 'VSAT-ERR-'
+    }
+
+    It 'the sample block in quickstart is what Format-VsatDiagnosis prints today' {
+        $sample = [regex]::Match($script:Step8, '(?s)```text\r?\n(.*?)\r?\n```').Groups[1].Value -split '\r?\n'
+        Mock Test-VsatIsWindows { $true }
+        $p = [ordered]@{ marker = 'VSAT-ERR-0001'; phase = 'connect'; target = 'nsx01.corp.example.com'; targetType = 'nsx'
+            message = 'Connection to nsx01.corp.example.com:443 failed: No connection could be made because the target machine actively refused it.' }
+        $dir = 'C:\vsat-output\20261221-101500'
+        $lines = Format-VsatDiagnosis -Blocks (Get-VsatDiagnosis -Problems @($p) -A @{ NsxServer = @('nsx01.corp.example.com'); Cli = $true }) -OutputDir $dir
+        # The doc shows Windows paths; on macOS and Linux [IO.Path]::Combine joins them with '/'.
+        @($lines | ForEach-Object { $_.Replace("$dir/", "$dir\") }) | Should -Be $sample
+    }
+
+    It 'collect-only docs say troubleshooting.txt appears only after a failure' {
+        foreach ($f in 'docs/usage.md', 'docs/migration-from-2x.md') { & $script:Read $f | Should -Match 'troubleshooting\.txt' -Because $f }
+        & $script:Read 'docs/usage.md' | Should -Match '(?m)^\| `troubleshooting\.txt` \|'
+    }
+
+    It 'every runtime error the quickstart table lists is recognized by the catalog' {
+        $rows = [regex]::Matches($script:Step8, '(?m)^\| `([^`]+)`') | ForEach-Object { $_.Groups[1].Value }
+        $rows.Count | Should -BeGreaterThan 10
+        # Raised by PowerShell before VSAT runs, or by VSAT before 2.8.0: the catalog cannot see these.
+        $skip = 'TreatControlCAsInput|Invalid URI|not digitally signed|could not be loaded|is ambiguous|cannot be found that matches parameter name|Collection aborted'
+        foreach ($r in @($rows | Where-Object { $_ -notmatch $skip })) {
+            $ph = if ($r -match '^-Guided|Invalid -TrustedThumbprint') { 'arguments' } else { 'connect' }
+            $p = [ordered]@{ marker = 'VSAT-ERR-0001'; phase = $ph; target = 'h'; targetType = 'nsx'; message = $r; text = $r; facts = @{} }
+            (Get-VsatDiagnosis -Problems @($p) -A @{})[0].id | Should -Not -Be 'unknown' -Because $r
+        }
+    }
+
+    It 'every catalog id reachable from a runtime error has a quickstart row or is listed as console-only' {
+        # Adding a catalog entry forces a choice: a quickstart row tagged <!-- vsat:id -->, or this list.
+        $consoleOnly = 'receipt', 'output-folder', 'tls-expired', 'proxy', 'role', 'scope-file', 'language-mode', 'pin-mismatch', 'refused', 'timeout', 'login', 'powercli', 'package', 'signing', 'ssh', 'winrm', 'evaluator'
+        foreach ($id in @($script:VsatDiagnosisCatalog | ForEach-Object { $_.id } | Where-Object { $_ -notin $consoleOnly })) {
+            $script:Step8 | Should -Match "<!-- vsat:$id -->" -Because $id
+        }
+    }
+
+    It 'quickstart keeps the rows for errors raised before VSAT code runs' {
+        foreach ($t in 'not digitally signed', 'could not be loaded', "parameter name 'Nsx' is ambiguous", 'cannot be found that matches parameter name') {
+            $script:Step8 | Should -Match ([regex]::Escape($t)) -Because $t
+        }
+    }
+
+    It 'README has a Troubleshooting section that points at troubleshooting.txt and quickstart Step 8' {
+        $r = & $script:Read 'README.md'
+        $r | Should -Match '(?m)^## Troubleshooting$'
+        $r | Should -Match 'troubleshooting\.txt'
+        $r | Should -Match 'quickstart\.md#step-8-troubleshooting'
+    }
+
+    It 'the offline package ships quickstart.md and SUPPORT.md, so Step 8 and its links work in an air gap' {
+        $b = & $script:Read 'build/New-OfflinePackage.ps1'
+        $b | Should -Match "'quickstart\.md'"
+        $b | Should -Match "'SUPPORT\.md'"
     }
 }

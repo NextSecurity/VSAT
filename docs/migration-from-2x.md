@@ -1,6 +1,6 @@
 # Migrating from VSAT 2.x to 3.0
 
-VSAT 3.0 keeps every 2.x parameter, exit code and output file. `-CollectOnly` still writes only its three files; the new files below come from evaluated runs (live, `-Demo`, `-Replay`). This page lists what changed, what is new, and the few places where a 2.x habit gives a different answer now.
+VSAT 3.0 keeps every 2.x parameter, exit code and output file. `-CollectOnly` still writes only its three files (from 3.1.0 a fourth, `troubleshooting.txt`, appears when something failed or a read was refused; it is outside the package and not covered by the receipt); the new files below come from evaluated runs (live, `-Demo`, `-Replay`). This page lists what changed, what is new, and the few places where a 2.x habit gives a different answer now.
 
 ## Your 2.x packages
 
@@ -70,7 +70,7 @@ These options need `-Cli`, `-Replay` or `-VerifyEvidence`; the browser UI does n
 
 ## `-CollectOnly`
 
-- `-CollectOnly` writes no evidence manifest: it still writes exactly `assessment.vsat.zip`, `collection.log` and `manifest.json`, with no `evidence-manifest.json`.
+- `-CollectOnly` writes no evidence manifest: it still writes `assessment.vsat.zip`, `collection.log` and `manifest.json`, with no `evidence-manifest.json`. From 3.1.0 it also writes `troubleshooting.txt` when something failed or a read was refused, outside the package.
 - `-SignEvidence` with `-CollectOnly` exits `3` before writing anything. Sign the package when you replay it: `.\vsat.ps1 -Replay .\assessment.vsat.zip -Cli -SignEvidence <key>`.
 - **Import gap.** A `-CollectOnly` run with a rejected import file exits `0`. The package records the rejected file, and its replay exits `2` (`facility-import` coverage is `INCOMPLETE`). Check the replay's exit code, not the collect-only one.
 
