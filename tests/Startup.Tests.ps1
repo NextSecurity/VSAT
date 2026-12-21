@@ -143,11 +143,13 @@ Describe 'Startup failures' {
 
     It 'never shows the signing key path when the key file disappears during the run' {
         $key = Join-Path $TestDrive 'signer-5521'
-        foreach ($call in { Get-VsatSshKeyInfo -KeyRef $key }, { Add-VsatEvidenceSignature -ZipPath (Join-Path $TestDrive 'a.zip') -KeyRef $key }) {
-            $out = try { & $call 2>&1 | Out-String } catch { $_.Exception.Message }
+        $check = { param($call) $out = try { & $call 2>&1 | Out-String } catch { $_.Exception.Message }
             $out | Should -Match 'signing key file was not found: <path to your signing key>'
-            $out | Should -Not -Match 'signer-5521'
-        }
+            $out | Should -Not -Match 'signer-5521' }
+        & $check { Get-VsatSshKeyInfo -KeyRef $key }
+        # The key was read at startup and is gone when the package is signed.
+        Mock Get-VsatSshKeyInfo { @{ fingerprint = 'SHA256:x'; keyType = 'ED25519' } }
+        & $check { Add-VsatEvidenceSignature -ZipPath (Join-Path $TestDrive 'a.zip') -KeyRef $key }
     }
 
     It 'logs a fatal error at the error level' {

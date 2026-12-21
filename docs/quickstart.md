@@ -152,6 +152,8 @@ $nsx = Get-Credential -Message 'NSX Auditor account'
 - **What it does:** the same run without prompts for addresses. Replace each `HEX` with the 64-character fingerprint. The colon form a browser shows (`96:3E:6E:...`) works too.
 - **Success:** progress lines appear, as in step 7.
 
+DNS does not resolve the names? Use the IP addresses in `-Server`, `-NsxServer` and in the `-TrustedThumbprint` keys: `-Server 10.0.0.10 -TrustedThumbprint "10.0.0.10=HEX"`. The host part of each pin must match the address exactly. A URL pasted from the browser (`https://vc01.corp.example.com/`) is accepted and trimmed to the host name.
+
 ### Self-signed TLS cert
 
 A fresh vCenter or NSX Manager usually has a self-signed TLS cert. VSAT does not connect to it until you approve that exact cert. It never turns cert checks off.
@@ -177,8 +179,6 @@ With `-Cli`, a run that fails on untrusted TLS certs ends with one command that 
 ```
 
 Copy the command from your own console, not from this page: it holds the real 64-character fingerprints. `.\vsat.ps1 -Doctor -Server <address>` prints the same `-TrustedThumbprint` value without starting a run.
-
-DNS does not resolve the names? Use the IP addresses in `-Server`, `-NsxServer` and in the `-TrustedThumbprint` keys: `-Server 10.0.0.10 -TrustedThumbprint "10.0.0.10=HEX"`. The host part of each pin must match the address exactly. A URL pasted from the browser (`https://vc01.corp.example.com/`) is accepted and trimmed to the host name.
 
 ## Step 7: Read the output and send the results
 
