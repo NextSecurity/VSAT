@@ -156,7 +156,8 @@ function ConvertTo-VsatScriptJson {
 
 function Get-VsatReportData {
     # Compact PASS/NOT_APPLICABLE findings; full detail stays in results.json.
-    param([Parameter(Mandatory)]$Results)
+    # -Troubleshooting: the run's diagnosis, for the report only (never in results.json).
+    param([Parameter(Mandatory)]$Results, [object[]]$Troubleshooting)
     $data = [ordered]@{}
     foreach ($k in $Results.Keys) { $data[$k] = $Results[$k] }
     $data.findings = @(foreach ($f in $Results.findings) {
@@ -167,6 +168,7 @@ function Get-VsatReportData {
             }
             else { $f }
         })
+    if ($Troubleshooting) { $data.troubleshooting = @($Troubleshooting) }
     $data.scope = [ordered]@{ endpoints = @($Results.scope.endpoints | ForEach-Object { [ordered]@{ id = $_.id; type = $_.type; address = $_.address; status = $_.status; product = $_.product; version = $_.version; build = $_.build } }); nsxDeclaredAbsent = $Results.scope.nsxDeclaredAbsent }
     return $data
 }
@@ -189,9 +191,9 @@ function New-VsatHtmlDocument {
 }
 
 function New-VsatReportHtml {
-    param([Parameter(Mandatory)]$Results, [string]$Title)
+    param([Parameter(Mandatory)]$Results, [string]$Title, [object[]]$Troubleshooting)
     if (-not $Title) { $Title = "VSAT Report - $($Results.status.label)" }
-    $data = ConvertTo-VsatScriptJson (Get-VsatReportData $Results)
+    $data = ConvertTo-VsatScriptJson (Get-VsatReportData $Results -Troubleshooting $Troubleshooting)
     return (New-VsatHtmlDocument -Template (Get-VsatEmbeddedText 'assets/report/report.html') -Css (Get-VsatEmbeddedText 'assets/report/report.css') -Js (Get-VsatEmbeddedText 'assets/report/report.js') -DataJson $data -Title $Title)
 }
 
@@ -221,7 +223,14 @@ function Write-VsatOutputs {
     $files = [ordered]@{}
     $files['evidence.json'] = ConvertTo-VsatJson $Evidence
     $files['results.json'] = ConvertTo-VsatJson $Results
-    $files['report.html'] = New-VsatReportHtml -Results $Results
+    # report.html goes into the zip, so its copy of the diagnosis masks account names and user
+    # folders (rerun commands carry -ScopeFile paths). Console and troubleshooting.txt keep them.
+    $ts = $null
+    if ($script:VsatProblems -and $script:VsatProblems.Count) {
+        $ts = @(Get-VsatDiagnosis -Problems @($script:VsatProblems) -A $(if ($script:VsatArgs) { $script:VsatArgs } else { @{} }) | ForEach-Object {
+                [ordered]@{ id = $_.id; title = (Protect-VsatDetailText $_.title); why = (Protect-VsatDetailText $_.why); steps = @($_.steps | ForEach-Object { Protect-VsatDetailText $_ }); markers = @($_.markers) } })
+    }
+    $files['report.html'] = New-VsatReportHtml -Results $Results -Troubleshooting $ts
     # ATT&CK Navigator layer (format 4.5): open it in the Navigator, offline, with no VSAT knowledge.
     $files['attack-layer.json'] = ConvertTo-VsatJson (New-VsatAttackLayer -Results $Results)
     foreach ($name in $files.Keys) { Write-VsatFile -Path (Join-Path $OutputDir $name) -Content $files[$name] }

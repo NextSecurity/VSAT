@@ -625,8 +625,44 @@ function Invoke-VsatGuidedPins {
     return $null
 }
 
+function ConvertTo-VsatUiDiagnosis {
+    # Problems -> the blocks the browser shows: { id; title; why; steps; markers }, or $null for none.
+    param([object[]]$Problems = @(), [hashtable]$A = @{})
+    if (-not @($Problems | Where-Object { $_ }).Count) { return $null }
+    # Leading comma: one block must still serialize as a JSON array.
+    return , @(Get-VsatDiagnosis -Problems $Problems -A $A | ForEach-Object { [ordered]@{ id = $_.id; title = $_.title; why = $_.why; steps = @($_.steps); markers = @($_.markers) } })
+}
+
+function Invoke-VsatUiAddEndpoint {
+    # Browser add-endpoint command: sign in once and keep the target, or show why it failed and how to fix it.
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)]$Targets, [Parameter(Mandatory)][hashtable]$Cmd)
+    $addr = $Cmd.address
+    $existing = @($State.endpoints | Where-Object { $_.address -eq $addr -and $_.type -eq $Cmd.endpointType })
+    foreach ($x in $existing) { $State.endpoints.Remove($x) }
+    $entry = @{ id = ('ep-' + [guid]::NewGuid().ToString('N').Substring(0, 8)); type = $Cmd.endpointType; address = $addr; authenticated = $false; status = 'connecting'; error = $null; diagnosis = $null }
+    [void]$State.endpoints.Add($entry)
+    $target = @{ type = $Cmd.endpointType; address = $addr; credential = $Cmd.credential; thumbprint = $Cmd.thumbprint }
+    if ($State.mode -eq 'demo') {
+        $entry.authenticated = $true; $entry.status = 'demo (not contacted)'
+        $Targets[$entry.id] = $target
+        return
+    }
+    $n = $script:VsatProblems.Count
+    $ep = Connect-VsatTarget -Evidence (New-VsatEvidence -Mode live) -Target $target
+    if ($ep.status -eq 'failed') {
+        $entry.error = $ep.errors[0]
+        $entry.diagnosis = ConvertTo-VsatUiDiagnosis -Problems @($script:VsatProblems | Select-Object -Skip $n)
+        $entry.status = 'failed'
+    }
+    else {
+        $entry.authenticated = $true; $entry.status = 'authenticated'
+        $Targets[$entry.id] = $target
+    }
+}
+
 function Invoke-VsatUi {
     param([hashtable]$A, $Scope, [string]$OutputDir, [string]$ProfileName, $Baseline)
+    $script:VsatUiMode = $true
     $state = [hashtable]::Synchronized(@{})
     $state.version = $script:VsatVersion
     $state.mode = $(if ($A.Demo) { 'demo' } else { 'live' })
@@ -640,6 +676,9 @@ function Invoke-VsatUi {
     $state.endpoints = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
     $state.nsx = @{ discovery = @{ status = 'unknown'; evidence = @(); managersDiscovered = @() }; declaredAbsent = [bool](Get-VsatProp $Scope 'nsxDeclaredAbsent' $false); coverageHint = 'Add an NSX Manager or declare that NSX is not deployed.' }
     $state.result = $null
+    $state.diagnosis = $null
+    # Shown next to the fix steps: they point at collection.log in this folder.
+    $state.outputDir = $OutputDir
     $state.reportHtml = $null
     $state.progress = [hashtable]::Synchronized(@{})
     Initialize-VsatProgress -Shared $state.progress
@@ -668,25 +707,7 @@ function Invoke-VsatUi {
             $cmd = $null
             if (-not $state.queue.TryDequeue([ref]$cmd)) { Start-Sleep -Milliseconds 150; continue }
             switch ($cmd.type) {
-                'add-endpoint' {
-                    $addr = $cmd.address
-                    $existing = @($state.endpoints | Where-Object { $_.address -eq $addr -and $_.type -eq $cmd.endpointType })
-                    foreach ($x in $existing) { $state.endpoints.Remove($x) }
-                    $entry = @{ id = ('ep-' + [guid]::NewGuid().ToString('N').Substring(0, 8)); type = $cmd.endpointType; address = $addr; authenticated = $false; status = 'connecting'; error = $null }
-                    [void]$state.endpoints.Add($entry)
-                    if ($state.mode -eq 'demo') {
-                        $entry.authenticated = $true; $entry.status = 'demo (not contacted)'
-                        $targets[$entry.id] = @{ type = $cmd.endpointType; address = $addr; credential = $cmd.credential; thumbprint = $cmd.thumbprint }
-                        break
-                    }
-                    $probe = New-VsatEvidence -Mode live
-                    $ep = Connect-VsatTarget -Evidence $probe -Target @{ type = $cmd.endpointType; address = $addr; credential = $cmd.credential; thumbprint = $cmd.thumbprint }
-                    if ($ep.status -eq 'failed') { $entry.status = 'failed'; $entry.error = (Get-VsatFriendlyError $ep.errors[0]) }
-                    else {
-                        $entry.authenticated = $true; $entry.status = 'authenticated'
-                        $targets[$entry.id] = @{ type = $cmd.endpointType; address = $addr; credential = $cmd.credential; thumbprint = $cmd.thumbprint }
-                    }
-                }
+                'add-endpoint' { Invoke-VsatUiAddEndpoint -State $state -Targets $targets -Cmd $cmd }
                 'remove-endpoint' {
                     $x = @($state.endpoints | Where-Object { $_.id -eq $cmd.id })
                     foreach ($e in $x) { $state.endpoints.Remove($e); if ($targets.Contains($e.id)) { $targets.Remove($e.id) } }
@@ -713,12 +734,16 @@ function Invoke-VsatUi {
                             $state.nsx.discovery = Update-VsatNsxDiscovery -Evidence $dev
                         }
                     }
-                    catch { Write-VsatLog -Level warn -Source 'discovery' -Message "Discovery failed: $($_.Exception.Message)" }
+                    catch { Write-VsatLog -Level warn -Source 'discovery' -Message "Discovery failed: $($_.Exception.Message)" -ErrorRecord $_ -Phase discover }
                     $state.nsx.coverageHint = switch ($state.nsx.discovery.status) { 'detected' { 'NSX detected: add every NSX Manager, otherwise the report will be INCOMPLETE: NSX NOT ASSESSED.' } 'not-detected' { 'No NSX found in vCenter. You may declare NSX not deployed; the report records the evidence.' } default { 'NSX presence could not be determined; add an NSX Manager or the report will show NSX coverage UNKNOWN/REVIEW.' } }
                     $state.phase = 'ready'
                 }
                 'run' {
                     Clear-VsatRunTiming
+                    # Each run starts clean: endpoint failures already show on their rows. The marker
+                    # sequence carries on, so two runs never share a VSAT-ERR code in one collection.log.
+                    $seq = $script:VsatMarkerSeq; Reset-VsatProblems; $script:VsatMarkerSeq = $seq
+                    $script:VsatDiagnosisShown = $false; $state.diagnosis = $null
                     $state.phase = 'running'
                     $state.progress.cancel = $false
                     $state.profile = $cmd.profile
@@ -743,43 +768,44 @@ function Invoke-VsatUi {
                             $c = Write-VsatCollectOnly -Evidence $ev -OutputDir $OutputDir
                             $state.result = @{ collectOnly = $true; receipt = $c.receipt; outputDir = $OutputDir; runId = [string]$ev.run.id; files = @($c.files) }
                             $exit = Get-VsatCollectOnlyExitCode -Evidence $ev
-                            $state.phase = $(if ($ev.run.status -eq 'canceled') { 'canceled' } else { 'done' })
+                            $ph = $(if ($ev.run.status -eq 'canceled') { 'canceled' } else { 'done' })
+                            # The diagnosis is set before the phase: the page stops polling once the run is over.
+                            if ($ph -ne 'canceled') { $state.diagnosis = ConvertTo-VsatUiDiagnosis -Problems @($script:VsatProblems) -A $A }
+                            $state.phase = $ph
                             Write-VsatCollectSummary -Evidence $ev -OutputDir $OutputDir -Files $c.files -Receipt $c.receipt
                             break
                         }
                         $r = Complete-VsatRun -Evidence $ev -ProfileName $cmd.profile -OutputDir $OutputDir -BaselineEvidence $Baseline -Redact:$A.Redact -AuditPack:([bool]$A.AuditPack)
                         $state.reportHtml = [System.IO.File]::ReadAllText((Join-Path $OutputDir 'report.html'))
                         $state.result = @{ status = $r.results.status; summary = $r.results.summary; outputDir = $OutputDir; runId = [string]$r.results.run.id; reportUrl = '/report'; files = @($r.files); receipt = $r.receipt; blastRadius = $r.results.analysis.blastRadius; workPackageCatalog = @($r.results.analysis.workPackageCatalog); workPackages = @($r.results.analysis.workPackages | ForEach-Object { [ordered]@{ id = $_.id; title = $_.title } }); ransomware = (Get-VsatRansomwareSummary $r.results.analysis.ransomware) }
-                        $state.phase = $(if ($r.results.status.overall -eq 'canceled') { 'canceled' } else { 'done' })
+                        $ph = $(if ($r.results.status.overall -eq 'canceled') { 'canceled' } else { 'done' })
+                        if ($ph -ne 'canceled') { $state.diagnosis = ConvertTo-VsatUiDiagnosis -Problems @($script:VsatProblems) -A $A }
+                        $state.phase = $ph
                         $exit = $r.results.status.exitCode
                         Write-VsatSummary -Results $r.results -OutputDir $OutputDir -Files $r.files -Receipt $r.receipt
                     }
                     catch {
-                        Write-VsatLog -Level error -Message "Assessment failed: $($_.Exception.Message)"
+                        Write-VsatLog -Level error -Message "Assessment failed: $($_.Exception.Message)" -ErrorRecord $_ -Phase run
+                        $state.diagnosis = ConvertTo-VsatUiDiagnosis -Problems @($script:VsatProblems) -A $A
                         $state.phase = 'failed'; $exit = 3
+                        Show-VsatDiagnosis -A $A -ExitCode 3
                     }
                 }
+                'server-error' { Write-VsatLog -Level warn -Source 'ui' -Message (Protect-VsatDetailText "Request $($cmd.path) failed: $($cmd.error)") }
                 'shutdown' { $state.shutdown = $true }
             }
         }
     }
     finally {
+        # Each run's diagnosis was already shown on the page, the console and in troubleshooting.txt;
+        # the session end (Finish or Ctrl+C) must not print it again.
+        $script:VsatDiagnosisShown = $true
         $state.shutdown = $true
         Disconnect-VsatAll
         Stop-VsatServer $server
         foreach ($k in @($targets.Keys)) { $targets[$k].credential = $null }
     }
     return $exit
-}
-
-function Get-VsatFriendlyError {
-    param([string]$Message)
-    if ($Message -like 'NSX rejected the login*') { return $Message }
-    if ($Message -match '(?i)incorrect user name or password|Cannot complete login|401|invalid credentials') { return 'The user name or password was rejected.' }
-    if ($Message -match '(?i)certificate|SSL|TLS|trust') { return "The server certificate is not trusted by this machine. Import the issuing CA, or approve the exact fingerprint (see -Doctor output). Details: $Message" }
-    if ($Message -match '(?i)timed out|timeout|No such host|could not resolve|refused|unreachable') { return "The server could not be reached on port 443. Details: $Message" }
-    if ($Message -match '(?i)PowerCLI') { return $Message }
-    return $Message
 }
 
 #endregion Orchestration

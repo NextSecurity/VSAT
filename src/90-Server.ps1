@@ -127,7 +127,7 @@ $script:VsatServerScript = {
             version = $State.version; mode = $State.mode; profile = $State.profile; phase = $State.phase; collectOnly = [bool]$State.collectOnly
             doctor = $State.doctor; endpoints = @($State.endpoints); nsx = $State.nsx
             progress = [ordered]@{ phase = $p.phase; message = $p.message; step = $p.step; totalSteps = $p.totalSteps; counts = $p.counts; log = @($p.log | Select-Object -Last 50) }
-            result = $State.result
+            result = $State.result; diagnosis = $State.diagnosis; outputDir = $State.outputDir
         }
     }
 
@@ -217,7 +217,13 @@ $script:VsatServerScript = {
                 default { Send-Json $s 404 @{ ok = $false; error = 'Unknown API' } }
             }
         }
-        catch { try { Send-Json $client.GetStream() 500 @{ ok = $false; error = 'Internal error' } } catch { } }
+        catch {
+            # The catalog cannot run in this runspace and the text may quote the request, so the main
+            # loop logs only the type and message as a warning (no problem, no end-of-run block).
+            $fault = "$($_.Exception.GetType().Name): $($_.Exception.Message)"
+            try { $State.queue.Enqueue(@{ type = 'server-error'; error = $fault; path = $(if ($req) { [string](($req.target -split '\?')[0]) } else { '' }) }) } catch { }
+            try { Send-Json $client.GetStream() 500 @{ ok = $false; error = 'VSAT could not handle this request. The details are in collection.log in the output folder.' } } catch { }
+        }
         finally { if ($client) { try { $client.Close() } catch { } } }
     }
 }

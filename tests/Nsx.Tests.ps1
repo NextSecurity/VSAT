@@ -205,8 +205,12 @@ Describe 'NSX user name formats' {
         Mock Invoke-VsatRest { throw 'HTTP 500 Internal Server Error on /api/session/create: y' }
         { Connect-VsatNsx -Address 'nsx01.example.local' -Credential (& $script:cred 'audit') } | Should -Throw 'HTTP 500*'
     }
-    It 'friendly error keeps the NSX message' {
+    It 'the browser endpoint entry keeps the NSX message as its error' {
         $m = "NSX rejected the login. Check the password and the user name format: certificate timeout 401"
-        Get-VsatFriendlyError $m | Should -Be $m
+        $script:nsxMsg = $m
+        Mock Connect-VsatTarget { @{ status = 'failed'; errors = @($script:nsxMsg) } }
+        $state = @{ mode = 'live'; endpoints = [System.Collections.ArrayList]::new() }
+        Invoke-VsatUiAddEndpoint -State $state -Targets ([ordered]@{}) -Cmd @{ endpointType = 'nsx'; address = 'nsx01.example.local'; credential = (& $script:cred 'audit') }
+        $state.endpoints[0].error | Should -Be $m
     }
 }

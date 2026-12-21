@@ -665,7 +665,19 @@
           h('span', { class: 'grow' }, h('strong', null, str(c.name)), h('span', { class: 'muted small' }, ' · ' + str(c.endpoint)),
             c.error ? h('span', { class: 'sub small break' }, str(c.error)) : null,
             arr(c.affects).length ? h('span', { class: 'sub muted small' }, 'Affects: ' + arr(c.affects).map(str).join(', ')) : null));
-      })) : h('p', { class: 'muted' }, 'All collectors completed successfully.'));
+      })) : h('p', { class: 'muted' }, 'All collectors completed successfully.'),
+      // The run's diagnosis (masked copy): in each step the first line is prose, later lines are commands.
+      arr(D.troubleshooting).length ? [h('h3', null, 'How to fix'), h('ol', { class: 'fix-list' }, arr(D.troubleshooting).map(function (b) {
+        b = obj(b);
+        const codes = arr(b.markers).map(str).filter(Boolean);
+        return h('li', null, h('strong', null, str(b.title)),
+          b.why ? h('p', { class: 'small muted' }, (b.id === 'unknown' ? 'What happened: ' : 'Why: ') + str(b.why)) : null,
+          h('ol', { class: 'fix-steps' }, arr(b.steps).map(function (s) {
+            const lines = str(s).split('\n');
+            return h('li', null, lines[0], lines.slice(1).filter(function (l) { return l.trim(); }).map(function (c) { return h('code', { class: 'fix-cmd' }, c); }));
+          })),
+          codes.length ? h('p', { class: 'small muted' }, 'Log code: ', h('span', { class: 'mono' }, codes.join(', ')), '. Search for it in collection.log.') : null);
+      }))] : null);
     el.appendChild(h('div', { class: 'section' },
       h('div', { class: 'grid grid-2' },
         h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', null, 'Top 10 findings by priority'), btn('All findings →', function () { go('findings'); }, 'btn-sm')), topTable),

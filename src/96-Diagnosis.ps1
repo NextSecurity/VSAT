@@ -634,13 +634,4 @@ function Show-VsatDiagnosis {
     }
 }
 
-function Get-VsatFixHint {
-    # One-line hint for a known error message (browser UI endpoint errors), or $null.
-    param([string]$Message)
-    if (-not $Message) { return $null }
-    $b = @(Get-VsatDiagnosis -Problems @(@{ phase = 'connect'; message = $Message; text = $Message }) -A @{})[0]
-    if (-not $b -or $b.id -eq 'unknown') { return $null }
-    return "$($b.title). Details: $Message"
-}
-
 #endregion Diagnosis
