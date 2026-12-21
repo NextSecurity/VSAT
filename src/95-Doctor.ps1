@@ -90,7 +90,7 @@ function Invoke-VsatDoctor {
             if ($c.trusted) { & $add "Endpoint $e" 'ok' "Reachable; certificate trusted ($($c.subject), expires $($c.notAfter))" }
             else {
                 $names = ''
-                if ("$($c.policyErrors)" -match 'NameMismatch' -and $c.sansRaw) { $names = " It names: $($c.sansRaw)." }
+                if ("$($c.policyErrors)" -match 'NameMismatch' -and $c.sansRaw) { $names = " It names: $((ConvertTo-VsatSanList -Raw ([string]$c.sansRaw)).text)." }
                 & $add "Endpoint $e" 'warn' "Reachable; certificate NOT trusted ($($c.policyErrors)). Import the issuing CA, or approve this exact fingerprint with -TrustedThumbprint `"$e=$($c.sha256)`" after verifying it out of band.$names"
             }
         }

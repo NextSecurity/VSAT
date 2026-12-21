@@ -52,8 +52,10 @@ function Connect-VsatVSphere {
             Write-VsatLog -Source 'tls' -Message "Using operator-approved certificate pin for $Address (session scope only)."
         }
         $hp = Split-VsatAddress $Address
-        [void](Initialize-VsatTls)   # Windows PowerShell 5.1: enable TLS 1.2 before PowerCLI connects, even without a pin.
-        try { $conn = Connect-VIServer -Server $hp.host -Port $hp.port -Credential $Credential -Protocol https -NotDefault -ErrorAction Stop -WarningAction SilentlyContinue }
+        try {
+            [void](Initialize-VsatTls)   # Windows PowerShell 5.1: enable TLS 1.2 before PowerCLI connects, even without a pin.
+            $conn = Connect-VIServer -Server $hp.host -Port $hp.port -Credential $Credential -Protocol https -NotDefault -ErrorAction Stop -WarningAction SilentlyContinue
+        }
         catch {
             # For the detail block in collection.log (Get-VsatErrorDetail reads it).
             try { $_.Exception.Data['vsat.operation'] = "Connect-VIServer -Server $($hp.host) -Port $($hp.port) -Protocol https" } catch { }

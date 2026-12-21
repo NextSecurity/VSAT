@@ -347,15 +347,34 @@ function Get-VsatCliTargets {
 
 function Invoke-VsatMain {
     # The finally also runs on a fatal error or Ctrl+C, so the live line never outlives the run.
+    # A fatal error prints one line, then the diagnosis; a run that stopped before its output folder
+    # existed saves collection.log first, so troubleshooting.txt has a folder to go to.
     param([hashtable]$A)
     Reset-VsatProblems; $script:VsatDiagnosisShown = $false; $script:VsatLogFile = $null; $script:VsatUiMode = $false; $script:VsatProbedHosts = @{}; $script:VsatStage = $null
-    try { Invoke-VsatMainBody -A $A }
-    finally { Stop-VsatProgressRenderer }
+    $code = $null; $fatal = $false; $returned = $false
+    try { $code = Invoke-VsatMainBody -A $A; $returned = $true; return $code }
+    catch {
+        $fatal = $true
+        $e = $_.Exception
+        $phase = if ($e.Data['vsat.phase']) { [string]$e.Data['vsat.phase'] } elseif ($script:VsatStage) { $script:VsatStage } else { 'fatal' }
+        if (-not $e.Data['vsat.logged']) { Write-VsatLog -Level debug -Message "VSAT stopped: $($e.Message)" -ErrorRecord $_ -Phase $phase }
+        Write-Host ("VSAT fatal error: {0}" -f (Protect-VsatText $e.Message)) -ForegroundColor Red
+        $e.Data['vsat.reported'] = $true
+        throw
+    }
+    finally {
+        Stop-VsatProgressRenderer
+        # Ctrl+C stops the pipeline: the catch does not run and $returned stays false. That is a cancel (R1).
+        $exit = if ($fatal) { 3 } elseif (-not $returned) { 4 } else { $last = @($code)[-1]; if ($last -is [int]) { $last } else { 0 } }
+        if ($exit -notin 0, 4) { [void](Save-VsatEarlyLog -A $A) }
+        Show-VsatDiagnosis -A $A -ExitCode $exit
+    }
 }
 
 function Invoke-VsatMainBody {
     param([hashtable]$A)
     $script:VsatArgs = $A
+    $script:VsatStage = 'arguments'
     if ($A.Guided) { $A.Cli = $true }
     $script:VsatRoot = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).ProviderPath }
     $modDir = Join-Path $script:VsatRoot 'modules'
@@ -365,19 +384,41 @@ function Invoke-VsatMainBody {
     }
     if ($A.Version) { [Console]::Out.WriteLine("VSAT $($script:VsatVersion) (rule pack $((Get-VsatRulePack).version), advisory snapshot $((Get-VsatAdvisoryData).snapshotDate), schema $script:VsatSchemaVersion)"); return 0 }
     $v3Error = Test-VsatV3Arguments -A $A
-    if ($v3Error) { Write-Host (" {0}" -f (Protect-VsatText $v3Error)) -ForegroundColor Red; return 3 }
+    if ($v3Error) {
+        $id = if ($v3Error -match '^-SignEvidence' -and $v3Error -match 'ssh-keygen|signing key|is not accepted|path not found') { 'signing' } else { 'arguments' }
+        Write-VsatLog -Level debug -Source 'arguments' -Message $v3Error
+        Add-VsatProblem -Phase arguments -Id $id -Message $v3Error
+        Write-Host (" {0}" -f (Protect-VsatText $v3Error)) -ForegroundColor Red; return 3
+    }
     Register-VsatPins $A.TrustedThumbprint
     $profileName = if ($A.Profile) { $A.Profile } else { 'standard' }
     Initialize-VsatProgress
+    $script:VsatStage = 'scope'
     $scope = Get-VsatScopeFile $A.ScopeFile
     if ($A.NsxDeclaredAbsent) { if (-not $scope) { $scope = [ordered]@{} }; $scope.nsxDeclaredAbsent = $true }
 
     if ($A.Doctor) {
+        $script:VsatStage = 'doctor'
+        $nsxEps = @(@($A.NsxServer) -split ',' | Where-Object { $_.Trim() } | ForEach-Object { ConvertTo-VsatEndpointAddress $_ })
         $checks = Invoke-VsatDoctor -Endpoints ((@($A.Server) + @($A.NsxServer)) -split ',' | Where-Object { $_.Trim() } | ForEach-Object { ConvertTo-VsatEndpointAddress $_ }) -OutputDir (Resolve-VsatOutputDir $A.OutputPath)
         Write-VsatDoctorReport $checks
-        if (@($checks | Where-Object { $_.status -eq 'fail' }).Count) { return 3 }
+        $fails = @($checks | Where-Object { $_.status -eq 'fail' })
+        foreach ($c in $fails) {
+            # The table keeps its one-line texts; the diagnosis after it carries the numbered steps.
+            Write-VsatLog -Level debug -Source 'doctor' -Message "FAIL $($c.name): $($c.detail)"
+            if ($c.name -like 'Endpoint *') {
+                $ep = $c.name.Substring(9)
+                Add-VsatProblem -Phase doctor -Message $c.detail -Target $ep -TargetType $(if ($ep -in $nsxEps) { 'nsx' } else { 'vcenter' })
+            }
+            else {
+                $id = @{ 'VMware PowerCLI' = 'powercli'; 'Output folder' = 'output-folder'; 'Language mode' = 'language-mode' }[[string]$c.name]
+                Add-VsatProblem -Phase doctor -Message $c.detail -Id $id
+            }
+        }
+        if ($fails.Count) { return 3 }
         return 0
     }
+    $script:VsatStage = 'arguments'
 
     if ($A.ExportCollector) {
         $dir = if ($A.OutputPath) { $A.OutputPath } else { (Get-Location).ProviderPath }
@@ -391,9 +432,12 @@ function Invoke-VsatMainBody {
     $engagement = if ($A.EngagementStart) { Resolve-VsatEngagementStart -Value $A.EngagementStart -RunStartUtc (Get-VsatUtcNow) } else { $null }
 
     $outDir = $null
+    $script:VsatStage = 'output'
     try {
         $outDir = Resolve-VsatOutputDir $A.OutputPath
         [void](New-Item -ItemType Directory -Path $outDir -Force)
+        # On Linux and macOS, New-Item -Force reports no error when a file sits where a parent folder should be.
+        if (-not (Test-Path -LiteralPath $outDir -PathType Container)) { throw "Cannot create the output folder $outDir. A file may have the name of one of its folders." }
         [void](Protect-VsatDirectory -Path $outDir)
     }
     catch {
@@ -402,8 +446,9 @@ function Invoke-VsatMainBody {
         throw
     }
     $script:VsatLogFile = Join-Path $outDir 'collection.log'
-    Write-VsatLog -Message "VSAT $($script:VsatVersion) starting; output: $outDir"
+    Write-VsatLog -Message "VSAT $($script:VsatVersion) starting; output: $(Protect-VsatDetailText $outDir)"
     Write-VsatEnvironmentHeader -A $A
+    $script:VsatStage = 'run'
     $baseline = Read-VsatBaseline $A.Baseline
 
     if ($A.Replay -or $A.VerifyEvidence) {
@@ -414,7 +459,7 @@ function Invoke-VsatMainBody {
         if ($A.Receipt) {
             # Verified before the package is opened: a mismatch never produces a report.
             try { $receiptCheck = Test-VsatReplayReceipt -Path $A.Replay -Code $A.Receipt }
-            catch { Write-VsatLog -Level error -Source 'receipt' -Message $_.Exception.Message; Add-VsatProblem -Phase receipt -Id receipt -Message $_.Exception.Message; Write-Host (" RECEIPT NOT VERIFIED: {0}" -f (Protect-VsatText $_.Exception.Message)) -ForegroundColor Red; return 3 }
+            catch { Write-VsatLog -Level error -Source 'receipt' -Message $_.Exception.Message; Add-VsatProblem -Phase receipt -Id $(if ($_.Exception.Message -match 'format is invalid') { 'arguments' } else { 'package' }) -Message $_.Exception.Message; Write-Host (" RECEIPT NOT VERIFIED: {0}" -f (Protect-VsatText $_.Exception.Message)) -ForegroundColor Red; return 3 }
             if (-not $receiptCheck.verified) {
                 Write-VsatLog -Level error -Source 'receipt' -Message "Receipt mismatch: $($A.Replay) has receipt $($receiptCheck.actual), expected $($receiptCheck.code). This is not the package from that session, or it was changed."
                 Add-VsatProblem -Phase receipt -Id receipt -Message "This package has receipt $($receiptCheck.actual), expected $($receiptCheck.code)."
