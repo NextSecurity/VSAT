@@ -359,7 +359,7 @@ These 1.x defects are covered by regression fixtures:
 - The static ESXi patch list `vmware/patches.json`.
 
 [Unreleased]: https://github.com/NextSecurity/VSAT/compare/v3.1.0...HEAD
-[3.1.0]: https://github.com/NextSecurity/VSAT/compare/v3.0.1...v3.1.0
+[3.1.0]: https://github.com/NextSecurity/VSAT/releases/tag/v3.1.0
 [3.0.1]: https://github.com/NextSecurity/VSAT/releases/tag/v3.0.1
 [3.0.0]: https://github.com/NextSecurity/VSAT/releases/tag/v3.0.0
 [2.8.0]: https://github.com/NextSecurity/VSAT/releases/tag/v2.8.0

@@ -1,6 +1,6 @@
 ﻿<#PSScriptInfo
 
-.VERSION 3.0.1
+.VERSION 3.1.0
 
 .GUID 228b4d14-2c3e-4ace-b07f-9151849e54c6
 
@@ -202,8 +202,8 @@ $ErrorActionPreference = 'Stop'
 # Build: pwsh ./build/Build-Vsat.ps1
 # ---------------------------------------------------------------------------
 
-$script:VsatVersion = '3.0.1'
-$script:VsatBuildCommit = 'src-15d5b5b7b00f84f2'
+$script:VsatVersion = '3.1.0'
+$script:VsatBuildCommit = 'src-538fe21eb5d79172'
 
 # ---- src/10-Util.ps1 ----
 #region Util
