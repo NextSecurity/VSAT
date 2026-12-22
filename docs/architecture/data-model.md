@@ -1,4 +1,4 @@
-# VSAT data model (schema 3.0, additive over 2.0)
+# VSAT data model (schema 3.1, additive over 2.0)
 
 VSAT separates **evidence** (what was collected) from **results** (what the rule
 engine concluded). Both are JSON, UTF-8, camelCase. All identifiers are stable
@@ -8,7 +8,7 @@ and namespaced by endpoint; names and IP addresses are never used as identity.
 
 ```jsonc
 {
-  "schemaVersion": "3.0",
+  "schemaVersion": "3.1",
   "tool":  { "name": "VSAT", "version": "2.0.0" },
   "run": {
     "id": "8c1e…",                    // GUID
@@ -22,7 +22,9 @@ and namespaced by endpoint; names and IP addresses are never used as identity.
       { "id": "ep-vc01", "type": "vcenter|esxi|nsx", "address": "vc01.example.local",
         "status": "collected|partial|failed|not-attempted",
         "product": "vCenter Server", "version": "8.0.3", "build": "24322831",
-        "instanceUuid": "…", "apiVersion": "8.0.3.0", "errors": ["…"] }
+        "instanceUuid": "…", "apiVersion": "8.0.3.0",
+        "certificateCheck": "trust-store|pinned|off", "certificateSha256": "…",   // schema 3.1; vCenter, ESXi and NSX only
+        "errors": ["…"] }
     ],
     "exclusions": [ { "pattern": "vm:lab-*", "reason": "…" } ],
     "nativeVlans": [ { "switch": "*", "vlan": 1 } ],        // operator supplied, optional
@@ -102,7 +104,7 @@ does not expose it). Only `ok` and `absent` can yield `PASS`/`FAIL`.
 
 ```jsonc
 {
-  "schemaVersion": "3.0",
+  "schemaVersion": "3.1",
   "tool": { "name": "VSAT", "version": "2.0.0" },
   "run":  { /* copied from evidence.run */ },
   "generatedUtc": "…",
@@ -295,7 +297,7 @@ Readers of 2.x results get new keys only, plus two changed values (failure-impac
 
 ```jsonc
 {
-  "schemaVersion": "3.0",
+  "schemaVersion": "3.1",
   "attack": { "coverage": {
       "format": "vsat-attack-coverage/1", "statement": "Configuration audit, no detection validation. …",
       "catalog": { "domains": { "enterprise-attack": { "version": "20.1", "activeTechniques": 706, "tactics": [ … ] } } },
@@ -355,6 +357,17 @@ closure: { status: "not-requested" } | { status: "checked", planId, planCreatedU
 items: [ { itemId, state: closed|open|unsupported, reason } ] } }`. `createdUtc` is the evidence run's end time, so a replay
 gives the same plan. `plan.csv` columns: `rank`, `itemId`, `ruleId`, `assetName`, `assetType`, `workPackage`, `owner`,
 `changeWindow`, `applicability`, `before`, `after`, `dependencyRisks`, `score`, `unknown`, `confidence`, `closure`, `closureReason`.
+
+### Schema 3.1 additions (VSAT 3.2.0)
+
+Additive: any 3.x reader accepts it. The audit-pack manifest `schemaVersion` follows it.
+
+- Each vCenter, ESXi and NSX endpoint gets `certificateCheck`: `trust-store` (this machine's trust store decided), `pinned`
+  (a `-TrustedThumbprint` pin), or `off` (`-SkipCertificateCheck` or the browser checkbox). It is set whenever VSAT got as
+  far as the connect call, so a failed connect keeps it.
+- `certificateSha256` is the TLS cert fingerprint VSAT saw (lower-case hex), or `null`. For NSX it comes from the real
+  connection; for vCenter and ESXi from a separate check just before connecting. The `-Redact` copy sets it to `null`.
+- Both are `null` for Hyper-V, KVM and packages written before 3.2.0. `results.json` and the report carry both fields.
 
 ## 4. Result semantics
 

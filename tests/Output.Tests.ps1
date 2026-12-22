@@ -125,11 +125,11 @@ Describe 'Evidence package import safety' {
             }
         }
     }
-    It 'writes evidence schema 3.0' {
-        # New evidence and every results.json carry 3.0. Replayed and demo evidence keep the schema they
-        # were collected under (the demo fixture moves to 3.0 when it is regenerated).
-        (New-VsatEvidence -Mode live).schemaVersion | Should -Be '3.0'
-        (Get-Content -Raw (Join-Path $script:Out 'results.json') | ConvertFrom-Json).schemaVersion | Should -Be '3.0'
+    It 'writes evidence schema 3.1' {
+        # New evidence and every results.json carry 3.1 (3.2.0 added the endpoint certificate fields). Replayed
+        # and demo evidence keep the schema they were collected under (the demo fixture stays 3.0 until regenerated).
+        (New-VsatEvidence -Mode live).schemaVersion | Should -Be '3.1'
+        (Get-Content -Raw (Join-Path $script:Out 'results.json') | ConvertFrom-Json).schemaVersion | Should -Be '3.1'
     }
 }
 

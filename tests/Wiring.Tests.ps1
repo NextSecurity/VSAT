@@ -99,8 +99,14 @@ Describe 'Failure wiring' {
     }
 }
 Describe 'Skip certificate check wiring' {
-    BeforeEach { Mock Write-Host { }; Reset-VsatProblems; $script:VsatPins = @{} }
-    AfterEach { $script:VsatSkipCertAll = $false; $script:VsatSkipWarned = $false; $script:VsatPins = @{} }
+    BeforeEach {
+        $script:Lines = [System.Collections.Generic.List[string]]::new()
+        Mock Write-Host { $script:Lines.Add("$Object") }
+        Reset-VsatProblems; $script:VsatLog.Clear()
+        $script:VsatPins = @{}; $script:VsatSessions = [ordered]@{}; $script:VsatProbedHosts = @{}
+        $script:VsatSkipCertAll = $false; $script:VsatSkipWarned = $false
+    }
+    AfterEach { $script:VsatSkipCertAll = $false; $script:VsatSkipWarned = $false; $script:VsatPins = @{}; $script:VsatSessions = [ordered]@{}; $script:VsatProbedHosts = @{} }
     It 'declares -SkipCertificateCheck as a switch' {
         $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'src/00-Header.ps1'), [ref]$null, [ref]$null)
         $p = @($ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'SkipCertificateCheck' })
@@ -121,5 +127,99 @@ Describe 'Skip certificate check wiring' {
         [void](Invoke-VsatMain -A @{ Version = $true })
         $script:VsatSkipCertAll | Should -BeFalse
         $script:VsatSkipWarned | Should -BeFalse
+    }
+    It 'records a failed skip connect, and warns before the password is sent' {
+        $script:VsatSkipCertAll = $true
+        $script:Order = [System.Collections.Generic.List[string]]::new()
+        Mock Write-VsatLog { if ($Source -eq 'tls') { $script:Order.Add('tls-warn') } }
+        Mock Write-Host { if ("$Object" -match 'Certificate checking is OFF') { $script:Order.Add('red-warning') } }
+        Mock Connect-VsatNsx { $script:Order.Add('connect'); $CertRecord.sha256 = 'ab' * 32; throw 'NSX rejected the login.' }
+        $ev = New-VsatEvidence -Mode live
+        $ep = Connect-VsatTarget -Evidence $ev -Target @{ type = 'nsx'; address = 'nsx01.test'; credential = $script:Cred }
+        $ep.status | Should -Be 'failed'
+        $ep.certificateCheck | Should -Be 'off'
+        $ep.certificateSha256 | Should -Be ('ab' * 32)
+        @($script:Order) | Should -Be @('tls-warn', 'red-warning', 'connect')
+        $d = Get-VsatReportData -Results ([ordered]@{ scope = $ev.scope })
+        $d.scope.endpoints[0].certificateCheck | Should -Be 'off'
+        $d.scope.endpoints[0].status | Should -Be 'failed'
+    }
+    It 'copies the record on the early return for an open session' {
+        $script:VsatSkipCertAll = $true
+        Mock Connect-VsatNsx { $CertRecord.sha256 = 'ab' * 32; @{ address = $Address } }
+        Mock Resolve-VsatEndpointAddress { }
+        $t = @{ type = 'nsx'; address = 'nsx01.test'; credential = $script:Cred }
+        $a = Connect-VsatTarget -Evidence (New-VsatEvidence -Mode live) -Target $t
+        $b = Connect-VsatTarget -Evidence (New-VsatEvidence -Mode live) -Target $t
+        $a.certificateCheck | Should -Be 'off'
+        $b.certificateCheck | Should -Be 'off'
+        $b.certificateSha256 | Should -Be ('ab' * 32)
+        Should -Invoke Connect-VsatNsx -Exactly 1
+    }
+    It 'a pin wins: no warning, record says pinned' {
+        $script:VsatSkipCertAll = $true
+        Mock Connect-VsatNsx { @{ address = $Address } }
+        Mock Resolve-VsatEndpointAddress { }
+        $ep = Connect-VsatTarget -Evidence (New-VsatEvidence -Mode live) -Target @{ type = 'nsx'; address = 'nsx01.test'; credential = $script:Cred; thumbprint = ('ab' * 32) }
+        $ep.certificateCheck | Should -Be 'pinned'
+        Should -Invoke Connect-VsatNsx -Exactly 1 -ParameterFilter { -not $SkipCertificateCheck }
+        @($script:Lines | Where-Object { $_ -match 'Certificate checking is OFF' }).Count | Should -Be 0
+        @($script:VsatLog | Where-Object { $_.source -eq 'tls' -and $_.level -eq 'warn' }).Count | Should -Be 0
+    }
+    It 'warns once per run for the switch, and per endpoint for the checkbox' {
+        Mock Connect-VsatNsx { @{ address = $Address } }
+        Mock Resolve-VsatEndpointAddress { }
+        $script:VsatSkipCertAll = $true
+        $ev = New-VsatEvidence -Mode live
+        foreach ($a in 'nsx01.test', 'nsx02.test') { [void](Connect-VsatTarget -Evidence $ev -Target @{ type = 'nsx'; address = $a; credential = $script:Cred }) }
+        @($script:Lines | Where-Object { $_ -match 'Certificate checking is OFF for vCenter, ESXi and NSX' }).Count | Should -Be 1
+        @($script:VsatLog | Where-Object { $_.source -eq 'tls' -and $_.level -eq 'warn' }).Count | Should -Be 2
+
+        $script:VsatSkipCertAll = $false; $script:VsatSkipWarned = $false; $script:VsatSessions = [ordered]@{}; $script:Lines.Clear()
+        $ev = New-VsatEvidence -Mode live
+        foreach ($a in 'nsx01.test', 'nsx02.test') { [void](Connect-VsatTarget -Evidence $ev -Target @{ type = 'nsx'; address = $a; credential = $script:Cred; skipCertificateCheck = $true }) }
+        foreach ($a in 'nsx01.test', 'nsx02.test') { @($script:Lines | Where-Object { $_ -like "Certificate checking is OFF for ${a}:*" }).Count | Should -Be 1 }
+        @($script:Lines | Where-Object { $_ -match 'Certificate checking is OFF for vCenter' }).Count | Should -Be 0
+
+        $script:VsatSessions = [ordered]@{}; $script:Lines.Clear()
+        $ep = Connect-VsatTarget -Evidence (New-VsatEvidence -Mode live) -Target @{ type = 'nsx'; address = 'nsx03.test'; credential = $script:Cred }
+        $ep.certificateCheck | Should -Be 'trust-store'
+        @($script:Lines | Where-Object { $_ -match 'Certificate checking is OFF' }).Count | Should -Be 0
+    }
+    It 'prints the run-wide warning before the CLI credential prompt, and only once' {
+        $script:Seq = [System.Collections.Generic.List[string]]::new()
+        Mock Write-Host { if ("$Object" -match 'Certificate checking is OFF') { $script:Seq.Add('warning') } }
+        Mock Get-Credential { $script:Seq.Add('prompt'); $script:Cred }
+        Mock Read-Host { '' }
+        Mock Connect-VsatNsx { throw 'NSX rejected the login.' }
+        [void](Invoke-VsatMain -A @{ Cli = $true; NoBrowser = $true; SkipCertificateCheck = $true; NsxServer = @('nsx01.test'); Server = @(); OutputPath = (Join-Path $TestDrive 'skipcli') })
+        @($script:Seq) | Should -Be @('warning', 'prompt')
+    }
+    It 'the TLS helper warning does not claim the trust store is enforced when the switch is on' {
+        Get-VsatTlsFallbackNote | Should -Match 'OS trust store is still enforced'
+        $script:VsatSkipCertAll = $true
+        Get-VsatTlsFallbackNote | Should -Not -Match 'still enforced'
+        Get-VsatTlsFallbackNote | Should -Match 'refuses it for NSX'
+    }
+    It 'a replay with the switch prints no password warning' {
+        [void](Invoke-VsatMain -A @{ Demo = $true; Cli = $true; CollectOnly = $true; NoBrowser = $true; SkipCertificateCheck = $true; OutputPath = (Join-Path $TestDrive 'skipdemo') })
+        @($script:Lines | Where-Object { $_ -match 'Certificate checking is OFF' }).Count | Should -Be 0
+    }
+    It 'Invoke-VsatUi copies the switch into the shared state' {
+        $src = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'src/99-Main.ps1'))
+        $src | Should -Match '\$state\.collectOnly = \[bool\]\$A\.CollectOnly\r?\n\s*\$state\.skipCertificateCheckAll = \[bool\]\$A\.SkipCertificateCheck'
+    }
+    It 're-adding an endpoint unticked checks normally' {
+        $script:Seen = [System.Collections.Generic.List[bool]]::new()
+        Mock Connect-VsatNsx { $script:Seen.Add([bool]$SkipCertificateCheck); @{ address = $Address } }
+        Mock Resolve-VsatEndpointAddress { }
+        $state = @{ mode = 'live'; endpoints = [System.Collections.ArrayList]::new() }
+        $targets = @{}
+        $cmd = @{ type = 'add-endpoint'; endpointType = 'nsx'; address = 'nsx01.test'; credential = $script:Cred; thumbprint = $null; skipCertificateCheck = $true }
+        Invoke-VsatUiAddEndpoint -State $state -Targets $targets -Cmd $cmd
+        Disconnect-VsatAll
+        $cmd.skipCertificateCheck = $false
+        Invoke-VsatUiAddEndpoint -State $state -Targets $targets -Cmd $cmd
+        @($script:Seen) | Should -Be @($true, $false)
     }
 }

@@ -1,6 +1,6 @@
 #region Model
 
-$script:VsatSchemaVersion = '3.0'
+$script:VsatSchemaVersion = '3.1'
 
 # v3 extension seams. Modules register here at load time (this file loads before them); the
 # pipeline, Write-VsatOutputs, Write-VsatSummary and Invoke-VsatMainBody call what is registered.
@@ -137,7 +137,7 @@ function Add-VsatEndpoint {
     if ($existing) { return $existing }
     $prefix = switch ($Type) { 'nsx' { 'ep-nsx' } 'hyperv' { 'ep-hv' } 'kvm' { 'ep-kvm' } default { 'ep-vc' } }
     $n = @($Evidence.scope.endpoints | Where-Object { $_.id -like "$prefix*" }).Count + 1
-    $ep = [ordered]@{ id = ('{0}{1:d2}' -f $prefix, $n); type = $Type; address = $Address; status = 'not-attempted'; product = $null; version = $null; build = $null; instanceUuid = $null; apiVersion = $null; errors = [System.Collections.Generic.List[string]]::new() }
+    $ep = [ordered]@{ id = ('{0}{1:d2}' -f $prefix, $n); type = $Type; address = $Address; status = 'not-attempted'; product = $null; version = $null; build = $null; instanceUuid = $null; apiVersion = $null; certificateCheck = $null; certificateSha256 = $null; errors = [System.Collections.Generic.List[string]]::new() }
     $Evidence.scope.endpoints.Add($ep)
     return $ep
 }

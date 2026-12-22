@@ -1207,8 +1207,8 @@ opened. The complete license is preserved in
         <text x="100" y="522.1" class="t-external" font-size="7" text-anchor="middle">data only</text>
         </g>
 
-        <g id="node-evidence" data-node-id="evidence" data-node-label="evidence.json" tabindex="0" role="button" aria-label="Focus evidence.json, normalized facts, 02 / Evidence" aria-pressed="false" data-node-kind="database" data-node-sublabel="normalized facts" data-node-tag="schema 3.0" data-node-context="02 / Evidence">
-          <title>evidence.json · normalized facts · 02 / Evidence · schema 3.0</title>
+        <g id="node-evidence" data-node-id="evidence" data-node-label="evidence.json" tabindex="0" role="button" aria-label="Focus evidence.json, normalized facts, 02 / Evidence" aria-pressed="false" data-node-kind="database" data-node-sublabel="normalized facts" data-node-tag="schema 3.1" data-node-context="02 / Evidence">
+          <title>evidence.json · normalized facts · 02 / Evidence · schema 3.1</title>
           <rect x="259" y="240" width="112" height="62" rx="6" class="c-mask"/>
           <rect x="259" y="240" width="112" height="62" rx="6" class="c-database" data-animate="node" style="--step: 1; --flow-node-name: archify-relay-node-4;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(265 246) scale(0.6875)">
@@ -1217,7 +1217,7 @@ opened. The complete license is preserved in
           </g>
           <text data-node-label="" x="315" y="271" class="t-primary" font-size="10" font-weight="600" text-anchor="middle">evidence.json</text>
           <text x="315" y="282" class="t-muted" font-size="7" text-anchor="middle">normalized facts</text>
-        <text x="315" y="292.1" class="t-database" font-size="7" text-anchor="middle">schema 3.0</text>
+        <text x="315" y="292.1" class="t-database" font-size="7" text-anchor="middle">schema 3.1</text>
         </g>
 
         <g id="node-attack" data-node-id="attack" data-node-label="ATT&amp;CK coverage" tabindex="0" role="button" aria-label="Focus ATT&amp;CK coverage, Enterprise + ICS 20.1, 03 / Analysis" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Enterprise + ICS 20.1" data-node-tag="proposed" data-node-context="03 / Analysis">
@@ -1268,8 +1268,8 @@ opened. The complete license is preserved in
         <text x="530" y="408.1" class="t-backend" font-size="7" text-anchor="middle">twin layer</text>
         </g>
 
-        <g id="node-results" data-node-id="results" data-node-label="results.json" tabindex="0" role="button" aria-label="Focus results.json, findings, analysis, 04 / Package" aria-pressed="false" data-node-kind="database" data-node-sublabel="findings, analysis" data-node-tag="schema 3.0" data-node-context="04 / Package">
-          <title>results.json · findings, analysis · 04 / Package · schema 3.0</title>
+        <g id="node-results" data-node-id="results" data-node-label="results.json" tabindex="0" role="button" aria-label="Focus results.json, findings, analysis, 04 / Package" aria-pressed="false" data-node-kind="database" data-node-sublabel="findings, analysis" data-node-tag="schema 3.1" data-node-context="04 / Package">
+          <title>results.json · findings, analysis · 04 / Package · schema 3.1</title>
           <rect x="689" y="240" width="112" height="62" rx="6" class="c-mask"/>
           <rect x="689" y="240" width="112" height="62" rx="6" class="c-database" data-animate="node" style="--step: 10; --flow-node-name: archify-relay-node-9;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(695 246) scale(0.6875)">
@@ -1278,7 +1278,7 @@ opened. The complete license is preserved in
           </g>
           <text data-node-label="" x="745" y="271" class="t-primary" font-size="10" font-weight="600" text-anchor="middle">results.json</text>
           <text x="745" y="282" class="t-muted" font-size="7" text-anchor="middle">findings, analysis</text>
-        <text x="745" y="292.1" class="t-database" font-size="7" text-anchor="middle">schema 3.0</text>
+        <text x="745" y="292.1" class="t-database" font-size="7" text-anchor="middle">schema 3.1</text>
         </g>
 
         <g id="node-manifest" data-node-id="manifest" data-node-label="Evidence manifest" tabindex="0" role="button" aria-label="Focus Evidence manifest, five digests, file hashes, 04 / Package" aria-pressed="false" data-node-kind="database" data-node-sublabel="five digests, file hashes" data-node-tag="written once" data-node-context="04 / Package">

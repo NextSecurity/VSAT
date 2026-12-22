@@ -13,19 +13,42 @@ function Get-VsatScopeFile {
     return $scope
 }
 
+function Write-VsatSkipWarning {
+    # The run-wide -SkipCertificateCheck warning, once per run: before the CLI credential prompts, or at the first connect.
+    if ($script:VsatSkipWarned) { return }
+    $script:VsatSkipWarned = $true
+    Write-VsatConsoleLine -Color Red -Text 'Certificate checking is OFF for vCenter, ESXi and NSX in this run (-SkipCertificateCheck). VSAT cannot tell the real server from an impostor, and it is about to send your password to whatever answers at each address. Use -TrustedThumbprint instead when you can check the fingerprint. VSAT does not save this setting.'
+}
+
 function Connect-VsatTarget {
     # Connects one endpoint and records the outcome on the evidence endpoint entry.
+    # It alone decides how the certificate is checked (pinned, off or trust-store), and warns before any password is sent.
     param([Parameter(Mandatory)]$Evidence, [Parameter(Mandatory)]$Target)
     $ep = Add-VsatEndpoint -Evidence $Evidence -Type $Target.type -Address $Target.address
     $key = "$($Target.type)|$($Target.address)"
-    if ($script:VsatSessions.Contains($key) -and $script:VsatSessions[$key].connected) { return $ep }
+    if ($script:VsatSessions.Contains($key) -and $script:VsatSessions[$key].connected) {
+        $c = $script:VsatSessions[$key].cert
+        if ($c) { $ep.certificateCheck = $c.check; $ep.certificateSha256 = $c.sha256 }
+        return $ep
+    }
     Update-VsatProgress -Message "Connecting to $($Target.address)"
     if ($Target.credential) { Register-VsatAccountName $Target.credential.UserName }
     $sw = [Diagnostics.Stopwatch]::StartNew()
+    $rec = @{ check = $null; sha256 = $null }
+    $skip = $false
     try {
+        # Pins first: Register-VsatPins throws on bad input, and a GUI pin must count before the decision below.
         if ($Target.thumbprint) { Register-VsatPins @("$($Target.address)=$($Target.thumbprint)") }
-        if ($Target.type -eq 'nsx') { $sess = Connect-VsatNsx -Address $Target.address -Credential $Target.credential; $script:VsatSessions[$key] = @{ connected = $true; kind = 'nsx'; session = $sess; endpointId = $ep.id } }
-        else { $conn = Connect-VsatVSphere -Address $Target.address -Credential $Target.credential; $script:VsatSessions[$key] = @{ connected = $true; kind = 'vsphere'; session = $conn; endpointId = $ep.id } }
+        $pinned = [bool]$script:VsatPins[$Target.address.ToLowerInvariant()]
+        $skip = -not $pinned -and ($script:VsatSkipCertAll -or [bool]$Target.skipCertificateCheck)
+        $rec.check = if ($pinned) { 'pinned' } elseif ($skip) { 'off' } else { 'trust-store' }
+        if ($skip) {
+            Write-VsatLog -Level warn -Source 'tls' -Message "Certificate checking is OFF for $($Target.address) (this run only). Sending the password without checking who answers."
+            if ($script:VsatSkipCertAll) { Write-VsatSkipWarning }
+            else { Write-VsatConsoleLine -Color Red -Text "Certificate checking is OFF for $($Target.address): you ticked Continue without checking the certificate. VSAT cannot tell the real server from an impostor, and it is about to send your password to whatever answers at that address. Use the Certificate thumbprint field instead when you can check the fingerprint." }
+        }
+        if ($Target.type -eq 'nsx') { $sess = Connect-VsatNsx -Address $Target.address -Credential $Target.credential -SkipCertificateCheck:$skip -CertRecord $rec; $script:VsatSessions[$key] = @{ connected = $true; kind = 'nsx'; session = $sess; endpointId = $ep.id; cert = $rec } }
+        else { $conn = Connect-VsatVSphere -Address $Target.address -Credential $Target.credential -SkipCertificateCheck:$skip -CertRecord $rec; $script:VsatSessions[$key] = @{ connected = $true; kind = 'vsphere'; session = $conn; endpointId = $ep.id; cert = $rec } }
         Write-VsatLog -Source 'session' -Message "Connected to $($Target.type) $($Target.address)"
         Resolve-VsatEndpointAddress -Endpoint $ep
     }
@@ -42,6 +65,8 @@ function Connect-VsatTarget {
         }
         Write-VsatLog -Level error -Source 'session' -Message "Cannot connect to $($Target.type) $($Target.address): $msg" -ErrorRecord $_ -Target $Target.address -TargetType $Target.type -Phase connect -ElapsedMs ([int]$sw.ElapsedMilliseconds) -Facts $facts
     }
+    # On success and failure alike: a failed skip connect may already have sent the password.
+    $ep.certificateCheck = $rec.check; $ep.certificateSha256 = $rec.sha256
     return $ep
 }
 
@@ -539,6 +564,8 @@ function Invoke-VsatMainBody {
             if ($A.NsxDeclaredAbsent) { if (-not $scope) { $scope = [ordered]@{} }; $scope.nsxDeclaredAbsent = $true }
             $interactive = $false
         }
+        # Before any credential prompt, so the operator can stop before typing a password.
+        if ($script:VsatSkipCertAll) { Write-VsatSkipWarning }
         $t = Get-VsatCliTargets -Servers $A.Server -NsxServers $A.NsxServer -Scope $scope -Credential $A.Credential -NsxCred $A.NsxCredential -Interactive:$interactive
         if ($t.declaredAbsent) { if (-not $scope) { $scope = [ordered]@{} }; $scope.nsxDeclaredAbsent = $true }
         # Start after every prompt: a live line would overwrite Read-Host text.
@@ -659,7 +686,7 @@ function Invoke-VsatUiAddEndpoint {
     foreach ($x in $existing) { $State.endpoints.Remove($x) }
     $entry = @{ id = ('ep-' + [guid]::NewGuid().ToString('N').Substring(0, 8)); type = $Cmd.endpointType; address = $addr; authenticated = $false; status = 'connecting'; error = $null; diagnosis = $null }
     [void]$State.endpoints.Add($entry)
-    $target = @{ type = $Cmd.endpointType; address = $addr; credential = $Cmd.credential; thumbprint = $Cmd.thumbprint }
+    $target = @{ type = $Cmd.endpointType; address = $addr; credential = $Cmd.credential; thumbprint = $Cmd.thumbprint; skipCertificateCheck = [bool]$Cmd.skipCertificateCheck }
     if ($State.mode -eq 'demo') {
         $entry.authenticated = $true; $entry.status = 'demo (not contacted)'
         $Targets[$entry.id] = $target
@@ -686,6 +713,7 @@ function Invoke-VsatUi {
     $state.mode = $(if ($A.Demo) { 'demo' } else { 'live' })
     $state.profile = $ProfileName
     $state.collectOnly = [bool]$A.CollectOnly
+    $state.skipCertificateCheckAll = [bool]$A.SkipCertificateCheck
     $state.phase = 'setup'
     $state.token = New-VsatToken
     $state.cookieToken = New-VsatToken

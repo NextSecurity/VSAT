@@ -567,6 +567,23 @@
         h('div', null, 'Exit code ', h('strong', null, str(st.exitCode === undefined ? '-' : st.exitCode)), st.exitCode !== undefined && exitMap[st.exitCode] ? ' (' + exitMap[st.exitCode] + ')' : ''),
         h('div', null, 'Run ', str(run.mode) || '-', ' · collection ', str(run.status) || '-'),
         h('div', null, fmtTime(run.startedUtc), ' → ', fmtTime(run.endedUtc)))));
+    // Endpoints VSAT connected to, or tried to, without a certificate check (schema 3.1; older packages have no field).
+    const certOff = arr(obj(D.scope).endpoints).filter(function (e) { return e && e.certificateCheck === 'off'; });
+    if (certOff.length) {
+      el.appendChild(h('div', { class: 'notice notice-bad', role: 'note' },
+        h('strong', null, 'Certificate checking was OFF for ' + certOff.length + ' endpoint(s)'),
+        'VSAT connected, or tried to connect, to these endpoints without checking their certificates (-SkipCertificateCheck or the browser checkbox). It cannot prove it reached the real servers. Read their findings with that in mind.',
+        listOf(certOff.map(function (e) {
+          let t = str(e.address);
+          if (e.certificateSha256) {
+            t += ', SHA-256 ' + str(e.certificateSha256);
+            if (e.type === 'vcenter' || e.type === 'esxi') t += ' (from a separate check just before connecting)';
+          }
+          else t += D.redacted ? ', fingerprint removed in this shared copy' : ', fingerprint not recorded';
+          if (e.status === 'failed') t += ' (connect failed)';
+          return t;
+        }))));
+    }
 
     // three dimensions
     const sum = obj(D.summary);

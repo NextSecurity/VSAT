@@ -124,7 +124,7 @@ $script:VsatServerScript = {
     function Get-PublicState {
         $p = $State.progress
         return [ordered]@{
-            version = $State.version; mode = $State.mode; profile = $State.profile; phase = $State.phase; collectOnly = [bool]$State.collectOnly
+            version = $State.version; mode = $State.mode; profile = $State.profile; phase = $State.phase; collectOnly = [bool]$State.collectOnly; skipCertificateCheckAll = [bool]$State.skipCertificateCheckAll
             doctor = $State.doctor; endpoints = @($State.endpoints); nsx = $State.nsx
             progress = [ordered]@{ phase = $p.phase; message = $p.message; step = $p.step; totalSteps = $p.totalSteps; counts = $p.counts; log = @($p.log | Select-Object -Last 50) }
             result = $State.result; diagnosis = $State.diagnosis; outputDir = $State.outputDir
@@ -187,12 +187,14 @@ $script:VsatServerScript = {
                     if (-not (Test-Str $user 256 '^[^\x00-\x1f]+$')) { Send-Json $s 400 @{ ok = $false; error = 'Enter a user name.' }; break }
                     if (-not (Test-Str $pw 1024 '')) { Send-Json $s 400 @{ ok = $false; error = 'Enter a password.' }; break }
                     if ($tp -and -not (Test-Str $tp 100 '^[0-9A-Fa-f:]{64,95}$')) { Send-Json $s 400 @{ ok = $false; error = 'Fingerprint must be a SHA-256 hex value.' }; break }
+                    $sk = $body.skipCertificateCheck
+                    if ($null -ne $sk -and $sk -isnot [bool]) { Send-Json $s 400 @{ ok = $false; error = 'skipCertificateCheck must be true or false.' }; break }
                     $sec = New-Object System.Security.SecureString
                     foreach ($ch in $pw.ToCharArray()) { $sec.AppendChar($ch) }
                     $sec.MakeReadOnly()
                     $pw = $null; $body.password = $null
                     $cred = New-Object System.Management.Automation.PSCredential($user, $sec)
-                    $State.queue.Enqueue(@{ type = 'add-endpoint'; endpointType = $t; address = $addr.ToLowerInvariant(); credential = $cred; thumbprint = $tp })
+                    $State.queue.Enqueue(@{ type = 'add-endpoint'; endpointType = $t; address = $addr.ToLowerInvariant(); credential = $cred; thumbprint = $tp; skipCertificateCheck = [bool]$sk })
                     Send-Json $s 202 @{ ok = $true; endpoint = @{ type = $t; address = $addr; status = 'connecting' } }
                 }
                 '/api/endpoints/remove' {

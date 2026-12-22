@@ -12,6 +12,7 @@ BeforeAll {
     $state.appHtml = '<html>app</html>'; $state.appCsp = "default-src 'none'"
     $state.reportHtml = '<html>report</html>'; $state.reportCsp = "default-src 'none'"
     $state.result = $null
+    $state.skipCertificateCheckAll = $true
     $script:State = $state
     $script:Srv = Start-VsatServer -State $state -Port 0
     $script:Base = "http://127.0.0.1:$($state.port)"
@@ -77,5 +78,34 @@ Describe 'Local UI server security' {
         $cmd.type | Should -Be 'server-error'
         $cmd.error | Should -BeOfType [string]
         $cmd.path | Should -Be '/api/cancel'
+    }
+}
+
+Describe 'Continue without checking the certificate' {
+    BeforeAll {
+        $script:Hd = @{ 'X-VSAT-Token' = $script:State.token; 'Content-Type' = 'application/json' }
+        $script:Body = '{"type":"nsx","address":"nsx01.example.local","username":"auditor","password":"p"'
+        function Get-Queued { $cmd = $null; while ($script:State.queue.TryDequeue([ref]$cmd)) { $last = $cmd }; return $last }
+    }
+    It 'rejects a non-boolean skipCertificateCheck' {
+        $r = Invoke-Raw POST '/api/endpoints' $script:Hd ($script:Body + ',"skipCertificateCheck":"false"}')
+        $r.code | Should -Be 400
+        $r.text | Should -Match 'skipCertificateCheck must be true or false\.'
+        [void](Get-Queued)
+    }
+    It 'queues skipCertificateCheck as a boolean' {
+        (Invoke-Raw POST '/api/endpoints' $script:Hd ($script:Body + ',"skipCertificateCheck":true}')).code | Should -Be 202
+        $cmd = Get-Queued
+        $cmd.skipCertificateCheck | Should -BeOfType [bool]
+        $cmd.skipCertificateCheck | Should -BeTrue
+        (Invoke-Raw POST '/api/endpoints' $script:Hd ($script:Body + '}')).code | Should -Be 202
+        $cmd = Get-Queued
+        $cmd.skipCertificateCheck | Should -BeOfType [bool]
+        $cmd.skipCertificateCheck | Should -BeFalse
+    }
+    It 'state reports skipCertificateCheckAll' {
+        $r = Invoke-Raw GET '/api/state' @{ 'X-VSAT-Token' = $script:State.token }
+        $r.code | Should -Be 200
+        $r.text | Should -Match '"skipCertificateCheckAll":\s*true'
     }
 }

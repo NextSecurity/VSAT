@@ -93,6 +93,10 @@ main:focus { outline: none; }
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field label, .field .lbl { font-size: .78rem; font-weight: 650; color: var(--text-2); text-transform: uppercase; letter-spacing: .04em; }
 .field .hint { font-size: .78rem; color: var(--text-2); }
+.check-row { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.check-row input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.field .check-row label { font-size: .9rem; font-weight: 600; color: var(--text); text-transform: none; letter-spacing: 0; cursor: pointer; }
+.check-row input:disabled, .field .check-row input:disabled + label { cursor: not-allowed; }
 .field.full { grid-column: 1 / -1; }
 input[type="text"], input[type="password"], select { font: inherit; padding: 7px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); min-width: 0; }
 .check-row { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }

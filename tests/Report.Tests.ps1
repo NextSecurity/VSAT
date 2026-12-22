@@ -176,3 +176,32 @@ Describe 'Diagnosis in the browser' {
         @($script:VsatLog | ForEach-Object { $_.message }) | Should -Contain 'debug-only-line'
     }
 }
+
+Describe 'Certificate check in the report' {
+    BeforeAll {
+        # A small live evidence, not the demo lab: redacting the full lab takes minutes.
+        $script:CEv = New-VsatEvidence -Mode live
+        $script:CSha = 'ab' * 32
+        $ep = Add-VsatEndpoint -Evidence $script:CEv -Type vcenter -Address 'vc01.corp.test'
+        $ep.status = 'failed'; $ep.certificateCheck = 'off'; $ep.certificateSha256 = $script:CSha
+        $script:CR = Get-TestResults -Evidence $script:CEv
+    }
+    It 'report data carries the certificate fields' {
+        $e = @((Get-VsatReportData $script:CR).scope.endpoints | Where-Object { $_.address -eq 'vc01.corp.test' })[0]
+        $e.certificateCheck | Should -Be 'off'
+        $e.certificateSha256 | Should -Be $script:CSha
+    }
+    It 'report.html embeds the OFF state in its data' {
+        New-VsatReportHtml -Results $script:CR | Should -Match '"certificateCheck":"off"'
+    }
+    It 'redacted copy keeps no host name and no fingerprint' {
+        $red = Get-VsatRedactedCopy -Evidence $script:CEv -Results $script:CR
+        $d = Get-VsatReportData $red.results
+        $json = ConvertTo-VsatJson $d -Compress
+        $json | Should -Not -Match 'vc01\.corp\.test'
+        $json | Should -Not -Match $script:CSha
+        (ConvertTo-VsatJson $red.evidence -Compress) | Should -Not -Match $script:CSha
+        @($d.scope.endpoints | Where-Object { $_.certificateCheck -eq 'off' }).Count | Should -Be 1
+        $d.redacted | Should -Not -BeNullOrEmpty
+    }
+}

@@ -53,7 +53,7 @@ If you parse `results.json` in CI, expect new keys and two changed values:
 - Blast-radius edges gain `attackMappings` (every matching technique, with domain and status) and `attackNeedsEvidence` (the SSH gap above). The primary `attack` label stays.
 - Changed value: failure-impact `redundancy` can now be `unverified`.
 - Changed value: a port-22-only management-reach edge has primary `attack` T1021 instead of T1021.004.
-- `schemaVersion` is `3.0`.
+- `schemaVersion` is `3.0`. Packages from VSAT 3.2.0 on carry `3.1`, which adds `certificateCheck` and `certificateSha256` to each endpoint.
 
 ## New parameters
 

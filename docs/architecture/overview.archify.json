@@ -123,7 +123,7 @@
    "type": "database",
    "label": "evidence.json",
    "sublabel": "normalized facts",
-   "tag": "schema 3.0",
+   "tag": "schema 3.1",
    "stage": 1,
    "row": 1,
    "explanation": "Collected and imported assets and relationships with per-fact status. Imported records carry provenance import:<source>.",
@@ -223,7 +223,7 @@
    "type": "database",
    "label": "results.json",
    "sublabel": "findings, analysis",
-   "tag": "schema 3.0",
+   "tag": "schema 3.1",
    "stage": 3,
    "row": 1,
    "sources": [

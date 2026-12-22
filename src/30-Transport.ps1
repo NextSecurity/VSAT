@@ -106,13 +106,19 @@ public static class __VSATTLS__ {
         if ($_.Exception.Message -match 'ServerCertificateCustomValidationCallback') {
             $fw = if ('System.Runtime.InteropServices.RuntimeInformation' -as [type]) { [System.Runtime.InteropServices.RuntimeInformation]::FrameworkDescription } else { 'a .NET Framework older than 4.7.1' }
             $script:VsatTlsError = "Certificate pinning needs .NET Framework 4.7.1 or later on Windows PowerShell 5.1 (this machine has $fw)."
-            Write-VsatLog -Level warn -Source 'tls' -Message "Certificate pinning needs .NET Framework 4.7.1 or later on Windows PowerShell 5.1 (this machine has $fw). Install it, or use PowerShell 7.4+. Certificate pinning disabled; OS trust store is still enforced."
+            Write-VsatLog -Level warn -Source 'tls' -Message "Certificate pinning needs .NET Framework 4.7.1 or later on Windows PowerShell 5.1 (this machine has $fw). Install it, or use PowerShell 7.4+. $(Get-VsatTlsFallbackNote)"
             return $false
         }
         $script:VsatTlsError = "TLS helper unavailable (Add-Type blocked?): $($_.Exception.Message)"
-        Write-VsatLog -Level warn -Source 'tls' -Message "TLS helper unavailable (Add-Type blocked?): $($_.Exception.Message). Certificate pinning disabled; OS trust store is still enforced."
+        Write-VsatLog -Level warn -Source 'tls' -Message "TLS helper unavailable (Add-Type blocked?): $($_.Exception.Message). $(Get-VsatTlsFallbackNote)"
         return $false
     }
+}
+
+function Get-VsatTlsFallbackNote {
+    # What still holds without the TLS helper. With -SkipCertificateCheck the trust store is not enforced for vCenter and ESXi.
+    if ($script:VsatSkipCertAll) { return 'Certificate pinning disabled. -SkipCertificateCheck still connects to vCenter and ESXi without a check; VSAT refuses it for NSX.' }
+    return 'Certificate pinning disabled; OS trust store is still enforced.'
 }
 
 function Register-VsatPins {

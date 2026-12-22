@@ -206,7 +206,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:VsatVersion = '3.1.0'
-$script:VsatBuildCommit = 'src-cedab1d8d648a0fa'
+$script:VsatBuildCommit = 'src-f1170d74f8276b91'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -720,7 +720,7 @@ function Save-VsatEarlyLog {
 # ---- src/20-Model.ps1 ----
 #region Model
 
-$script:VsatSchemaVersion = '3.0'
+$script:VsatSchemaVersion = '3.1'
 
 # v3 extension seams. Modules register here at load time (this file loads before them); the
 # pipeline, Write-VsatOutputs, Write-VsatSummary and Invoke-VsatMainBody call what is registered.
@@ -857,7 +857,7 @@ function Add-VsatEndpoint {
     if ($existing) { return $existing }
     $prefix = switch ($Type) { 'nsx' { 'ep-nsx' } 'hyperv' { 'ep-hv' } 'kvm' { 'ep-kvm' } default { 'ep-vc' } }
     $n = @($Evidence.scope.endpoints | Where-Object { $_.id -like "$prefix*" }).Count + 1
-    $ep = [ordered]@{ id = ('{0}{1:d2}' -f $prefix, $n); type = $Type; address = $Address; status = 'not-attempted'; product = $null; version = $null; build = $null; instanceUuid = $null; apiVersion = $null; errors = [System.Collections.Generic.List[string]]::new() }
+    $ep = [ordered]@{ id = ('{0}{1:d2}' -f $prefix, $n); type = $Type; address = $Address; status = 'not-attempted'; product = $null; version = $null; build = $null; instanceUuid = $null; apiVersion = $null; certificateCheck = $null; certificateSha256 = $null; errors = [System.Collections.Generic.List[string]]::new() }
     $Evidence.scope.endpoints.Add($ep)
     return $ep
 }
@@ -1518,13 +1518,19 @@ public static class __VSATTLS__ {
         if ($_.Exception.Message -match 'ServerCertificateCustomValidationCallback') {
             $fw = if ('System.Runtime.InteropServices.RuntimeInformation' -as [type]) { [System.Runtime.InteropServices.RuntimeInformation]::FrameworkDescription } else { 'a .NET Framework older than 4.7.1' }
             $script:VsatTlsError = "Certificate pinning needs .NET Framework 4.7.1 or later on Windows PowerShell 5.1 (this machine has $fw)."
-            Write-VsatLog -Level warn -Source 'tls' -Message "Certificate pinning needs .NET Framework 4.7.1 or later on Windows PowerShell 5.1 (this machine has $fw). Install it, or use PowerShell 7.4+. Certificate pinning disabled; OS trust store is still enforced."
+            Write-VsatLog -Level warn -Source 'tls' -Message "Certificate pinning needs .NET Framework 4.7.1 or later on Windows PowerShell 5.1 (this machine has $fw). Install it, or use PowerShell 7.4+. $(Get-VsatTlsFallbackNote)"
             return $false
         }
         $script:VsatTlsError = "TLS helper unavailable (Add-Type blocked?): $($_.Exception.Message)"
-        Write-VsatLog -Level warn -Source 'tls' -Message "TLS helper unavailable (Add-Type blocked?): $($_.Exception.Message). Certificate pinning disabled; OS trust store is still enforced."
+        Write-VsatLog -Level warn -Source 'tls' -Message "TLS helper unavailable (Add-Type blocked?): $($_.Exception.Message). $(Get-VsatTlsFallbackNote)"
         return $false
     }
+}
+
+function Get-VsatTlsFallbackNote {
+    # What still holds without the TLS helper. With -SkipCertificateCheck the trust store is not enforced for vCenter and ESXi.
+    if ($script:VsatSkipCertAll) { return 'Certificate pinning disabled. -SkipCertificateCheck still connects to vCenter and ESXi without a check; VSAT refuses it for NSX.' }
+    return 'Certificate pinning disabled; OS trust store is still enforced.'
 }
 
 function Register-VsatPins {
@@ -9496,7 +9502,7 @@ function Get-VsatReportData {
             else { $f }
         })
     if ($Troubleshooting) { $data.troubleshooting = @($Troubleshooting) }
-    $data.scope = [ordered]@{ endpoints = @($Results.scope.endpoints | ForEach-Object { [ordered]@{ id = $_.id; type = $_.type; address = $_.address; status = $_.status; product = $_.product; version = $_.version; build = $_.build } }); nsxDeclaredAbsent = $Results.scope.nsxDeclaredAbsent }
+    $data.scope = [ordered]@{ endpoints = @($Results.scope.endpoints | ForEach-Object { [ordered]@{ id = $_.id; type = $_.type; address = $_.address; status = $_.status; product = $_.product; version = $_.version; build = $_.build; certificateCheck = $_.certificateCheck; certificateSha256 = $_.certificateSha256 } }); nsxDeclaredAbsent = $Results.scope.nsxDeclaredAbsent }
     return $data
 }
 
@@ -9900,6 +9906,8 @@ function Get-VsatRedactedCopy {
     if ($bare.Count) { Protect-VsatRedactBlastPrincipals -Blast (Get-VsatProp $res 'analysis.blastRadius' $null) -Ransomware (Get-VsatProp $res 'analysis.ransomware' $null) -Bare $bare }
     $rch = Get-VsatProp $res 'analysis.changes' $null
     if ($rch -and $changeUsers.Count) { foreach ($x in @(@($rch.entries) + @($rch.accountSessions))) { if ($x -and $x.user -and $changeUsers.Contains([string]$x.user)) { $x.user = $changeUsers[[string]$x.user] } } }
+    # A fingerprint can identify a host through public certificate search; certificateCheck stays.
+    foreach ($e in @(@(Get-VsatProp $ev 'scope.endpoints' @()) + @(Get-VsatProp $res 'scope.endpoints' @()))) { if ($e -is [System.Collections.IDictionary] -and $e.Contains('certificateSha256')) { $e.certificateSha256 = $null } }
     $res.redacted = [ordered]@{ pseudonyms = $map.Count; ipAddresses = $ctx.ipMap.Count; note = 'Names, addresses, UUIDs and principals replaced with consistent pseudonyms. Review before sharing.' }
     return [ordered]@{ evidence = $ev; results = $res }
 }
@@ -11906,7 +11914,7 @@ $script:VsatServerScript = {
     function Get-PublicState {
         $p = $State.progress
         return [ordered]@{
-            version = $State.version; mode = $State.mode; profile = $State.profile; phase = $State.phase; collectOnly = [bool]$State.collectOnly
+            version = $State.version; mode = $State.mode; profile = $State.profile; phase = $State.phase; collectOnly = [bool]$State.collectOnly; skipCertificateCheckAll = [bool]$State.skipCertificateCheckAll
             doctor = $State.doctor; endpoints = @($State.endpoints); nsx = $State.nsx
             progress = [ordered]@{ phase = $p.phase; message = $p.message; step = $p.step; totalSteps = $p.totalSteps; counts = $p.counts; log = @($p.log | Select-Object -Last 50) }
             result = $State.result; diagnosis = $State.diagnosis; outputDir = $State.outputDir
@@ -11969,12 +11977,14 @@ $script:VsatServerScript = {
                     if (-not (Test-Str $user 256 '^[^\x00-\x1f]+$')) { Send-Json $s 400 @{ ok = $false; error = 'Enter a user name.' }; break }
                     if (-not (Test-Str $pw 1024 '')) { Send-Json $s 400 @{ ok = $false; error = 'Enter a password.' }; break }
                     if ($tp -and -not (Test-Str $tp 100 '^[0-9A-Fa-f:]{64,95}$')) { Send-Json $s 400 @{ ok = $false; error = 'Fingerprint must be a SHA-256 hex value.' }; break }
+                    $sk = $body.skipCertificateCheck
+                    if ($null -ne $sk -and $sk -isnot [bool]) { Send-Json $s 400 @{ ok = $false; error = 'skipCertificateCheck must be true or false.' }; break }
                     $sec = New-Object System.Security.SecureString
                     foreach ($ch in $pw.ToCharArray()) { $sec.AppendChar($ch) }
                     $sec.MakeReadOnly()
                     $pw = $null; $body.password = $null
                     $cred = New-Object System.Management.Automation.PSCredential($user, $sec)
-                    $State.queue.Enqueue(@{ type = 'add-endpoint'; endpointType = $t; address = $addr.ToLowerInvariant(); credential = $cred; thumbprint = $tp })
+                    $State.queue.Enqueue(@{ type = 'add-endpoint'; endpointType = $t; address = $addr.ToLowerInvariant(); credential = $cred; thumbprint = $tp; skipCertificateCheck = [bool]$sk })
                     Send-Json $s 202 @{ ok = $true; endpoint = @{ type = $t; address = $addr; status = 'connecting' } }
                 }
                 '/api/endpoints/remove' {
@@ -12839,19 +12849,42 @@ function Get-VsatScopeFile {
     return $scope
 }
 
+function Write-VsatSkipWarning {
+    # The run-wide -SkipCertificateCheck warning, once per run: before the CLI credential prompts, or at the first connect.
+    if ($script:VsatSkipWarned) { return }
+    $script:VsatSkipWarned = $true
+    Write-VsatConsoleLine -Color Red -Text 'Certificate checking is OFF for vCenter, ESXi and NSX in this run (-SkipCertificateCheck). VSAT cannot tell the real server from an impostor, and it is about to send your password to whatever answers at each address. Use -TrustedThumbprint instead when you can check the fingerprint. VSAT does not save this setting.'
+}
+
 function Connect-VsatTarget {
     # Connects one endpoint and records the outcome on the evidence endpoint entry.
+    # It alone decides how the certificate is checked (pinned, off or trust-store), and warns before any password is sent.
     param([Parameter(Mandatory)]$Evidence, [Parameter(Mandatory)]$Target)
     $ep = Add-VsatEndpoint -Evidence $Evidence -Type $Target.type -Address $Target.address
     $key = "$($Target.type)|$($Target.address)"
-    if ($script:VsatSessions.Contains($key) -and $script:VsatSessions[$key].connected) { return $ep }
+    if ($script:VsatSessions.Contains($key) -and $script:VsatSessions[$key].connected) {
+        $c = $script:VsatSessions[$key].cert
+        if ($c) { $ep.certificateCheck = $c.check; $ep.certificateSha256 = $c.sha256 }
+        return $ep
+    }
     Update-VsatProgress -Message "Connecting to $($Target.address)"
     if ($Target.credential) { Register-VsatAccountName $Target.credential.UserName }
     $sw = [Diagnostics.Stopwatch]::StartNew()
+    $rec = @{ check = $null; sha256 = $null }
+    $skip = $false
     try {
+        # Pins first: Register-VsatPins throws on bad input, and a GUI pin must count before the decision below.
         if ($Target.thumbprint) { Register-VsatPins @("$($Target.address)=$($Target.thumbprint)") }
-        if ($Target.type -eq 'nsx') { $sess = Connect-VsatNsx -Address $Target.address -Credential $Target.credential; $script:VsatSessions[$key] = @{ connected = $true; kind = 'nsx'; session = $sess; endpointId = $ep.id } }
-        else { $conn = Connect-VsatVSphere -Address $Target.address -Credential $Target.credential; $script:VsatSessions[$key] = @{ connected = $true; kind = 'vsphere'; session = $conn; endpointId = $ep.id } }
+        $pinned = [bool]$script:VsatPins[$Target.address.ToLowerInvariant()]
+        $skip = -not $pinned -and ($script:VsatSkipCertAll -or [bool]$Target.skipCertificateCheck)
+        $rec.check = if ($pinned) { 'pinned' } elseif ($skip) { 'off' } else { 'trust-store' }
+        if ($skip) {
+            Write-VsatLog -Level warn -Source 'tls' -Message "Certificate checking is OFF for $($Target.address) (this run only). Sending the password without checking who answers."
+            if ($script:VsatSkipCertAll) { Write-VsatSkipWarning }
+            else { Write-VsatConsoleLine -Color Red -Text "Certificate checking is OFF for $($Target.address): you ticked Continue without checking the certificate. VSAT cannot tell the real server from an impostor, and it is about to send your password to whatever answers at that address. Use the Certificate thumbprint field instead when you can check the fingerprint." }
+        }
+        if ($Target.type -eq 'nsx') { $sess = Connect-VsatNsx -Address $Target.address -Credential $Target.credential -SkipCertificateCheck:$skip -CertRecord $rec; $script:VsatSessions[$key] = @{ connected = $true; kind = 'nsx'; session = $sess; endpointId = $ep.id; cert = $rec } }
+        else { $conn = Connect-VsatVSphere -Address $Target.address -Credential $Target.credential -SkipCertificateCheck:$skip -CertRecord $rec; $script:VsatSessions[$key] = @{ connected = $true; kind = 'vsphere'; session = $conn; endpointId = $ep.id; cert = $rec } }
         Write-VsatLog -Source 'session' -Message "Connected to $($Target.type) $($Target.address)"
         Resolve-VsatEndpointAddress -Endpoint $ep
     }
@@ -12868,6 +12901,8 @@ function Connect-VsatTarget {
         }
         Write-VsatLog -Level error -Source 'session' -Message "Cannot connect to $($Target.type) $($Target.address): $msg" -ErrorRecord $_ -Target $Target.address -TargetType $Target.type -Phase connect -ElapsedMs ([int]$sw.ElapsedMilliseconds) -Facts $facts
     }
+    # On success and failure alike: a failed skip connect may already have sent the password.
+    $ep.certificateCheck = $rec.check; $ep.certificateSha256 = $rec.sha256
     return $ep
 }
 
@@ -13365,6 +13400,8 @@ function Invoke-VsatMainBody {
             if ($A.NsxDeclaredAbsent) { if (-not $scope) { $scope = [ordered]@{} }; $scope.nsxDeclaredAbsent = $true }
             $interactive = $false
         }
+        # Before any credential prompt, so the operator can stop before typing a password.
+        if ($script:VsatSkipCertAll) { Write-VsatSkipWarning }
         $t = Get-VsatCliTargets -Servers $A.Server -NsxServers $A.NsxServer -Scope $scope -Credential $A.Credential -NsxCred $A.NsxCredential -Interactive:$interactive
         if ($t.declaredAbsent) { if (-not $scope) { $scope = [ordered]@{} }; $scope.nsxDeclaredAbsent = $true }
         # Start after every prompt: a live line would overwrite Read-Host text.
@@ -13485,7 +13522,7 @@ function Invoke-VsatUiAddEndpoint {
     foreach ($x in $existing) { $State.endpoints.Remove($x) }
     $entry = @{ id = ('ep-' + [guid]::NewGuid().ToString('N').Substring(0, 8)); type = $Cmd.endpointType; address = $addr; authenticated = $false; status = 'connecting'; error = $null; diagnosis = $null }
     [void]$State.endpoints.Add($entry)
-    $target = @{ type = $Cmd.endpointType; address = $addr; credential = $Cmd.credential; thumbprint = $Cmd.thumbprint }
+    $target = @{ type = $Cmd.endpointType; address = $addr; credential = $Cmd.credential; thumbprint = $Cmd.thumbprint; skipCertificateCheck = [bool]$Cmd.skipCertificateCheck }
     if ($State.mode -eq 'demo') {
         $entry.authenticated = $true; $entry.status = 'demo (not contacted)'
         $Targets[$entry.id] = $target
@@ -13512,6 +13549,7 @@ function Invoke-VsatUi {
     $state.mode = $(if ($A.Demo) { 'demo' } else { 'live' })
     $state.profile = $ProfileName
     $state.collectOnly = [bool]$A.CollectOnly
+    $state.skipCertificateCheckAll = [bool]$A.SkipCertificateCheck
     $state.phase = 'setup'
     $state.token = New-VsatToken
     $state.cookieToken = New-VsatToken
@@ -24640,6 +24678,23 @@ var VsatBlastView = (function () {
         h('div', null, 'Exit code ', h('strong', null, str(st.exitCode === undefined ? '-' : st.exitCode)), st.exitCode !== undefined && exitMap[st.exitCode] ? ' (' + exitMap[st.exitCode] + ')' : ''),
         h('div', null, 'Run ', str(run.mode) || '-', ' · collection ', str(run.status) || '-'),
         h('div', null, fmtTime(run.startedUtc), ' → ', fmtTime(run.endedUtc)))));
+    // Endpoints VSAT connected to, or tried to, without a certificate check (schema 3.1; older packages have no field).
+    const certOff = arr(obj(D.scope).endpoints).filter(function (e) { return e && e.certificateCheck === 'off'; });
+    if (certOff.length) {
+      el.appendChild(h('div', { class: 'notice notice-bad', role: 'note' },
+        h('strong', null, 'Certificate checking was OFF for ' + certOff.length + ' endpoint(s)'),
+        'VSAT connected, or tried to connect, to these endpoints without checking their certificates (-SkipCertificateCheck or the browser checkbox). It cannot prove it reached the real servers. Read their findings with that in mind.',
+        listOf(certOff.map(function (e) {
+          let t = str(e.address);
+          if (e.certificateSha256) {
+            t += ', SHA-256 ' + str(e.certificateSha256);
+            if (e.type === 'vcenter' || e.type === 'esxi') t += ' (from a separate check just before connecting)';
+          }
+          else t += D.redacted ? ', fingerprint removed in this shared copy' : ', fingerprint not recorded';
+          if (e.status === 'failed') t += ' (connect failed)';
+          return t;
+        }))));
+    }
 
     // three dimensions
     const sum = obj(D.summary);
@@ -27977,6 +28032,10 @@ main:focus { outline: none; }
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field label, .field .lbl { font-size: .78rem; font-weight: 650; color: var(--text-2); text-transform: uppercase; letter-spacing: .04em; }
 .field .hint { font-size: .78rem; color: var(--text-2); }
+.check-row { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.check-row input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.field .check-row label { font-size: .9rem; font-weight: 600; color: var(--text); text-transform: none; letter-spacing: 0; cursor: pointer; }
+.check-row input:disabled, .field .check-row input:disabled + label { cursor: not-allowed; }
 .field.full { grid-column: 1 / -1; }
 input[type="text"], input[type="password"], select { font: inherit; padding: 7px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); min-width: 0; }
 .check-row { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
@@ -29124,6 +29183,9 @@ var VsatBlastView = (function () {
     const user = h('input', { type: 'text', id: id + '-user', autocomplete: 'off', spellcheck: 'false', placeholder: 'user@ad.example.com', maxlength: '256', required: true });
     const pw = h('input', { type: 'password', id: id + '-pw', autocomplete: 'off', maxlength: '512', required: true });
     const thumb = h('input', { type: 'text', id: id + '-thumb', autocomplete: 'off', spellcheck: 'false', placeholder: 'optional', maxlength: '200' });
+    // Locked on when VSAT was started with -SkipCertificateCheck; otherwise it applies to this endpoint only.
+    const skipLocked = !!(S && S.skipCertificateCheckAll);
+    const skip = h('input', { type: 'checkbox', id: id + '-skipcert', checked: skipLocked, disabled: skipLocked });
     const submit = h('button', { type: 'submit', class: 'btn btn-primary' }, submitLabel || 'Add and sign in');
     const form = h('form', { 'aria-label': 'Add endpoint' },
       h('div', { class: 'form-grid' },
@@ -29131,7 +29193,10 @@ var VsatBlastView = (function () {
         h('div', { class: 'field' + (types.length > 1 ? '' : ' full') }, h('label', { for: id + '-addr' }, 'Address'), addr, h('span', { class: 'hint' }, 'Host name or IP address.')),
         h('div', { class: 'field' }, h('label', { for: id + '-user' }, 'User name'), user, h('span', { class: 'hint' }, types[0][0] === 'nsx' ? 'Auditor role. Directory users: user@domain (the domain of an NSX identity source), or a local NSX user.' : 'Read-only role. Also accepted: DOMAIN\\user, audit@vsphere.local.')),
         h('div', { class: 'field' }, h('label', { for: id + '-pw' }, 'Password'), pw, h('span', { class: 'hint' }, 'Sent once to the local VSAT process; not stored by this page.')),
-        h('div', { class: 'field full' }, h('label', { for: id + '-thumb' }, 'Certificate thumbprint (SHA-256)'), thumb, h('span', { class: 'hint' }, 'Leave empty at first. If the certificate is self-signed or not trusted by this computer, the sign-in fails and VSAT shows its fingerprint. Compare it with what your browser shows for https://<address>, then paste it here.'))),
+        h('div', { class: 'field full' }, h('label', { for: id + '-thumb' }, 'Certificate thumbprint (SHA-256)'), thumb, h('span', { class: 'hint' }, 'Leave empty at first. If the certificate is self-signed or not trusted by this computer, the sign-in fails and VSAT shows its fingerprint. Compare it with what your browser shows for https://<address>, then paste it here.')),
+        h('div', { class: 'field full' },
+          h('div', { class: 'check-row' }, skip, h('label', { for: id + '-skipcert' }, 'Continue without checking the certificate (this run only)')),
+          h('span', { class: 'hint' }, skipLocked ? 'On for every endpoint: VSAT was started with -SkipCertificateCheck.' : 'VSAT will not confirm it is talking to the real server, and the report says so. Use the thumbprint field instead when you can.'))),
       h('div', { class: 'actions' }, submit));
     on(form, 'submit', async function (e) {
       e.preventDefault();
@@ -29139,7 +29204,7 @@ var VsatBlastView = (function () {
       if (!addr.value.trim() || !user.value.trim() || !pw.value) { showError('Enter the address, user name and password.'); return; }
       submit.disabled = true;
       // Build the request body and clear the password field immediately; no JS variable keeps it.
-      const req = api('endpoints', { type: types.length > 1 ? typeSel.value : types[0][0], address: addr.value.trim(), username: user.value.trim(), password: pw.value, thumbprint: thumb.value.trim() });
+      const req = api('endpoints', { type: types.length > 1 ? typeSel.value : types[0][0], address: addr.value.trim(), username: user.value.trim(), password: pw.value, thumbprint: thumb.value.trim(), skipCertificateCheck: skip.checked });
       pw.value = '';
       try {
         const known = arr(S && S.endpoints).map(function (x) { return str(x.id); });
@@ -29147,6 +29212,7 @@ var VsatBlastView = (function () {
         awaiting = { address: addr.value.trim().toLowerCase(), ids: known };
         announce('Endpoint ' + str(obj(r.endpoint).address) + ' added.');
         addr.value = ''; thumb.value = '';
+        if (!skipLocked) skip.checked = false;
         await refresh();
       } catch (err) { showError(err.message); } finally { submit.disabled = false; }
     });

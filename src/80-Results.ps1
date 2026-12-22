@@ -169,7 +169,7 @@ function Get-VsatReportData {
             else { $f }
         })
     if ($Troubleshooting) { $data.troubleshooting = @($Troubleshooting) }
-    $data.scope = [ordered]@{ endpoints = @($Results.scope.endpoints | ForEach-Object { [ordered]@{ id = $_.id; type = $_.type; address = $_.address; status = $_.status; product = $_.product; version = $_.version; build = $_.build } }); nsxDeclaredAbsent = $Results.scope.nsxDeclaredAbsent }
+    $data.scope = [ordered]@{ endpoints = @($Results.scope.endpoints | ForEach-Object { [ordered]@{ id = $_.id; type = $_.type; address = $_.address; status = $_.status; product = $_.product; version = $_.version; build = $_.build; certificateCheck = $_.certificateCheck; certificateSha256 = $_.certificateSha256 } }); nsxDeclaredAbsent = $Results.scope.nsxDeclaredAbsent }
     return $data
 }
 
@@ -573,6 +573,8 @@ function Get-VsatRedactedCopy {
     if ($bare.Count) { Protect-VsatRedactBlastPrincipals -Blast (Get-VsatProp $res 'analysis.blastRadius' $null) -Ransomware (Get-VsatProp $res 'analysis.ransomware' $null) -Bare $bare }
     $rch = Get-VsatProp $res 'analysis.changes' $null
     if ($rch -and $changeUsers.Count) { foreach ($x in @(@($rch.entries) + @($rch.accountSessions))) { if ($x -and $x.user -and $changeUsers.Contains([string]$x.user)) { $x.user = $changeUsers[[string]$x.user] } } }
+    # A fingerprint can identify a host through public certificate search; certificateCheck stays.
+    foreach ($e in @(@(Get-VsatProp $ev 'scope.endpoints' @()) + @(Get-VsatProp $res 'scope.endpoints' @()))) { if ($e -is [System.Collections.IDictionary] -and $e.Contains('certificateSha256')) { $e.certificateSha256 = $null } }
     $res.redacted = [ordered]@{ pseudonyms = $map.Count; ipAddresses = $ctx.ipMap.Count; note = 'Names, addresses, UUIDs and principals replaced with consistent pseudonyms. Review before sharing.' }
     return [ordered]@{ evidence = $ev; results = $res }
 }

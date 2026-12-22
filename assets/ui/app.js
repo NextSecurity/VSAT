@@ -251,6 +251,9 @@
     const user = h('input', { type: 'text', id: id + '-user', autocomplete: 'off', spellcheck: 'false', placeholder: 'user@ad.example.com', maxlength: '256', required: true });
     const pw = h('input', { type: 'password', id: id + '-pw', autocomplete: 'off', maxlength: '512', required: true });
     const thumb = h('input', { type: 'text', id: id + '-thumb', autocomplete: 'off', spellcheck: 'false', placeholder: 'optional', maxlength: '200' });
+    // Locked on when VSAT was started with -SkipCertificateCheck; otherwise it applies to this endpoint only.
+    const skipLocked = !!(S && S.skipCertificateCheckAll);
+    const skip = h('input', { type: 'checkbox', id: id + '-skipcert', checked: skipLocked, disabled: skipLocked });
     const submit = h('button', { type: 'submit', class: 'btn btn-primary' }, submitLabel || 'Add and sign in');
     const form = h('form', { 'aria-label': 'Add endpoint' },
       h('div', { class: 'form-grid' },
@@ -258,7 +261,10 @@
         h('div', { class: 'field' + (types.length > 1 ? '' : ' full') }, h('label', { for: id + '-addr' }, 'Address'), addr, h('span', { class: 'hint' }, 'Host name or IP address.')),
         h('div', { class: 'field' }, h('label', { for: id + '-user' }, 'User name'), user, h('span', { class: 'hint' }, types[0][0] === 'nsx' ? 'Auditor role. Directory users: user@domain (the domain of an NSX identity source), or a local NSX user.' : 'Read-only role. Also accepted: DOMAIN\\user, audit@vsphere.local.')),
         h('div', { class: 'field' }, h('label', { for: id + '-pw' }, 'Password'), pw, h('span', { class: 'hint' }, 'Sent once to the local VSAT process; not stored by this page.')),
-        h('div', { class: 'field full' }, h('label', { for: id + '-thumb' }, 'Certificate thumbprint (SHA-256)'), thumb, h('span', { class: 'hint' }, 'Leave empty at first. If the certificate is self-signed or not trusted by this computer, the sign-in fails and VSAT shows its fingerprint. Compare it with what your browser shows for https://<address>, then paste it here.'))),
+        h('div', { class: 'field full' }, h('label', { for: id + '-thumb' }, 'Certificate thumbprint (SHA-256)'), thumb, h('span', { class: 'hint' }, 'Leave empty at first. If the certificate is self-signed or not trusted by this computer, the sign-in fails and VSAT shows its fingerprint. Compare it with what your browser shows for https://<address>, then paste it here.')),
+        h('div', { class: 'field full' },
+          h('div', { class: 'check-row' }, skip, h('label', { for: id + '-skipcert' }, 'Continue without checking the certificate (this run only)')),
+          h('span', { class: 'hint' }, skipLocked ? 'On for every endpoint: VSAT was started with -SkipCertificateCheck.' : 'VSAT will not confirm it is talking to the real server, and the report says so. Use the thumbprint field instead when you can.'))),
       h('div', { class: 'actions' }, submit));
     on(form, 'submit', async function (e) {
       e.preventDefault();
@@ -266,7 +272,7 @@
       if (!addr.value.trim() || !user.value.trim() || !pw.value) { showError('Enter the address, user name and password.'); return; }
       submit.disabled = true;
       // Build the request body and clear the password field immediately; no JS variable keeps it.
-      const req = api('endpoints', { type: types.length > 1 ? typeSel.value : types[0][0], address: addr.value.trim(), username: user.value.trim(), password: pw.value, thumbprint: thumb.value.trim() });
+      const req = api('endpoints', { type: types.length > 1 ? typeSel.value : types[0][0], address: addr.value.trim(), username: user.value.trim(), password: pw.value, thumbprint: thumb.value.trim(), skipCertificateCheck: skip.checked });
       pw.value = '';
       try {
         const known = arr(S && S.endpoints).map(function (x) { return str(x.id); });
@@ -274,6 +280,7 @@
         awaiting = { address: addr.value.trim().toLowerCase(), ids: known };
         announce('Endpoint ' + str(obj(r.endpoint).address) + ' added.');
         addr.value = ''; thumb.value = '';
+        if (!skipLocked) skip.checked = false;
         await refresh();
       } catch (err) { showError(err.message); } finally { submit.disabled = false; }
     });
