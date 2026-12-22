@@ -2,8 +2,9 @@
 # Read-only HTTPS client for NSX and the vCenter appliance REST API.
 # - Only GET, plus an explicit allowlist of session create/destroy operations.
 # - Redirects are never followed (credentials must not be forwarded to another host).
-# - TLS validation uses the OS trust store; an operator-approved per-endpoint SHA-256
-#   pin is the only alternative. Global validation is never disabled.
+# - TLS validation uses the OS trust store. Alternatives: an operator-approved per-endpoint SHA-256
+#   pin, or -SkipCertificateCheck for one run (per connection, recorded in evidence).
+#   VSAT never sets ServicePointManager's process-wide callback.
 
 $script:VsatPins = @{}
 $script:VsatPinTypeLoaded = $false
@@ -46,7 +47,9 @@ public static class __VSATTLS__ {
     }
     // Accepts a certificate only when it chains to a trusted root with a matching name,
     // or when its SHA-256 fingerprint equals the operator-approved pin for this endpoint.
-    public static HttpClientHandler CreateHandler(string pin) {
+    // skipCheck (no pin, -SkipCertificateCheck): accepts any certificate for this handler only.
+    // seen[0] gets the fingerprint of the presented certificate; seen may be null.
+    public static HttpClientHandler CreateHandler(string pin, bool skipCheck, string[] seen) {
         var h = new HttpClientHandler();
         h.AllowAutoRedirect = false;
         h.UseCookies = true;
@@ -57,7 +60,15 @@ public static class __VSATTLS__ {
             string expected = pin.Replace(":", "").ToLowerInvariant();
             h.ServerCertificateCustomValidationCallback = (req, cert, chain, errors) => {
                 if (cert == null) return false;
-                return String.Equals(Sha256(cert), expected, StringComparison.Ordinal);
+                string fp = Sha256(cert);
+                if (seen != null && seen.Length > 0) seen[0] = fp;
+                return String.Equals(fp, expected, StringComparison.Ordinal);
+            };
+        }
+        else if (skipCheck) {
+            h.ServerCertificateCustomValidationCallback = (req, cert, chain, errors) => {
+                if (cert != null && seen != null && seen.Length > 0) seen[0] = Sha256(cert);
+                return true;
             };
         }
         return h;
@@ -178,10 +189,12 @@ function Assert-VsatRestAllowed {
 }
 
 function New-VsatRestSession {
-    param([Parameter(Mandatory)][string]$Address, [ValidateSet('nsx', 'vcenter')][string]$Kind = 'nsx')
+    param([Parameter(Mandatory)][string]$Address, [ValidateSet('nsx', 'vcenter')][string]$Kind = 'nsx', [switch]$SkipCertificateCheck)
+    $seen = $null
     if (-not (Initialize-VsatTls)) {
         $pinned = $script:VsatPins.ContainsKey($Address.ToLowerInvariant())
         if ($pinned) { throw "A certificate pin was supplied for $Address but the TLS helper is unavailable; refusing to connect without the requested pin." }
+        if ($SkipCertificateCheck) { throw "-SkipCertificateCheck for $Address needs the VSAT TLS helper, and the TLS helper is unavailable on this machine; refusing to connect." }
         if ($PSVersionTable.PSVersion.Major -lt 6) { Add-Type -AssemblyName System.Net.Http }
         $handler = New-Object System.Net.Http.HttpClientHandler
         $handler.AllowAutoRedirect = $false; $handler.UseProxy = $false
@@ -190,12 +203,13 @@ function New-VsatRestSession {
     else {
         $pin = $script:VsatPins[$Address.ToLowerInvariant()]
         if ($pin) { Write-VsatLog -Source 'tls' -Message "Using operator-approved TLS certificate pin for $Address (this session only)." }
-        $handler = $script:VsatTlsType::CreateHandler($pin)
+        $seen = [string[]]::new(1)
+        $handler = $script:VsatTlsType::CreateHandler($pin, ([bool]$SkipCertificateCheck -and -not $pin), $seen)
     }
     $client = New-Object System.Net.Http.HttpClient($handler)
     $client.Timeout = [TimeSpan]::FromSeconds($script:VsatRestTimeoutSec)
     $baseAddr = if ($Address -match '^[0-9a-fA-F:]+$' -and $Address.Contains(':')) { "[$Address]" } else { $Address }
-    return [ordered]@{ address = $Address; base = "https://$baseAddr"; kind = $Kind; client = $client; handler = $handler; headers = @{}; calls = 0 }
+    return [ordered]@{ address = $Address; base = "https://$baseAddr"; kind = $Kind; client = $client; handler = $handler; headers = @{}; calls = 0; seen = $seen }
 }
 
 function Invoke-VsatRest {

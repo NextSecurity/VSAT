@@ -214,3 +214,26 @@ Describe 'NSX user name formats' {
         $state.endpoints[0].error | Should -Be $m
     }
 }
+
+Describe 'NSX without a certificate check' {
+    BeforeEach { $script:VsatLog.Clear(); Reset-VsatProblems; $script:VsatPins = @{} }
+    AfterEach { $script:VsatPins = @{} }
+    It 'refuses skip when the TLS helper is unavailable' {
+        Mock Initialize-VsatTls { $false }
+        try { New-VsatRestSession -Address 'nsx01.test' -SkipCertificateCheck; $e = $null } catch { $e = $_.Exception.Message }
+        $e | Should -Match 'the TLS helper is unavailable'
+        Add-VsatProblem -Phase connect -Message $e -Target 'nsx01.test' -TargetType nsx
+        (Get-VsatDiagnosis -Problems @($script:VsatProblems) -A @{ NsxServer = @('nsx01.test'); Cli = $true })[0].id | Should -Be 'tls-helper'
+    }
+    It 'keeps the fingerprint when the login fails' {
+        Mock New-VsatRestSession { @{ address = $Address; kind = 'nsx'; headers = @{}; seen = @('ab' * 32) } }
+        Mock Close-VsatRestSession { }
+        Mock Invoke-VsatRest { throw 'HTTP 403 Forbidden on /api/session/create: x' }
+        $rec = @{}
+        $c = [pscredential]::new('audit', (ConvertTo-SecureString 'S3cret!pw' -AsPlainText -Force))
+        { Connect-VsatNsx -Address 'nsx01.test' -Credential $c -SkipCertificateCheck -CertRecord $rec } | Should -Throw
+        $rec.sha256 | Should -Be ('ab' * 32)
+        $rec.ContainsKey('check') | Should -BeFalse
+        Should -Invoke New-VsatRestSession -Exactly 1 -ParameterFilter { $SkipCertificateCheck }
+    }
+}

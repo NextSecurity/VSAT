@@ -56,10 +56,17 @@ Describe 'REST read-only guard' {
     ) { { Assert-VsatRestAllowed -Method $Method -Path $Path } | Should -Throw '*read-only guard*' }
     It 'does not follow redirects and does not use a proxy' {
         if (Initialize-VsatTls) {
-            $h = $script:VsatTlsType::CreateHandler($null)
+            $h = $script:VsatTlsType::CreateHandler($null, $false, $null)
             $h.AllowAutoRedirect | Should -BeFalse
             $h.UseProxy | Should -BeFalse
             $h.ServerCertificateCustomValidationCallback | Should -BeNullOrEmpty   # OS trust store validation
+        }
+    }
+    It 'a skip handler has a callback and leaves ServicePointManager alone' {
+        if (Initialize-VsatTls) {
+            $h = $script:VsatTlsType::CreateHandler($null, $true, [string[]]::new(1))
+            $h.ServerCertificateCustomValidationCallback | Should -Not -BeNullOrEmpty
+            [Net.ServicePointManager]::ServerCertificateValidationCallback | Should -BeNullOrEmpty
         }
     }
     It 'requires a well-formed SHA-256 pin' {

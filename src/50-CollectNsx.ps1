@@ -13,8 +13,9 @@ function ConvertTo-VsatNsxUserName {
 }
 
 function Connect-VsatNsx {
-    param([Parameter(Mandatory)][string]$Address, [Parameter(Mandatory)][pscredential]$Credential)
-    $s = New-VsatRestSession -Address $Address -Kind nsx
+    # CertRecord: Connect-VsatTarget's record; this fills only sha256, even when the login fails.
+    param([Parameter(Mandatory)][string]$Address, [Parameter(Mandatory)][pscredential]$Credential, [switch]$SkipCertificateCheck, [hashtable]$CertRecord)
+    $s = New-VsatRestSession -Address $Address -Kind nsx -SkipCertificateCheck:$SkipCertificateCheck
     $u = ConvertTo-VsatNsxUserName -UserName $Credential.UserName
     # No account or domain names in the log: -Redact does not pseudonymize them.
     if ($u.converted) { Write-VsatLog -Source 'nsx' -Message 'NSX login: converted DOMAIN\user to user@domain using this Windows session''s domain' }
@@ -40,7 +41,10 @@ function Connect-VsatNsx {
         }
         throw
     }
-    finally { $pass = $null; $body = $null }
+    finally {
+        $pass = $null; $body = $null
+        if ($null -ne $CertRecord -and $s -and $s.seen) { $CertRecord.sha256 = $s.seen[0] }
+    }
     return $s
 }
 
