@@ -121,6 +121,43 @@ exit `$LASTEXITCODE
     Assert-It ($leak.Count -eq 0) 'NSX password absent from every output'
     Assert-It (-not ((Get-Content -Raw (Join-Path $WorkDir 'vsat.out')) -match [regex]::Escape('S3cret!pw'))) 'NSX password absent from console output'
     Assert-It ((Get-Content -Raw (Join-Path $out 'report.html')) -notmatch '<script>alert\(1\)</script>') 'hostile NSX segment name not rendered as markup'
+    Assert-It (@($ev.scope.endpoints | Where-Object { $_.certificateCheck -eq 'pinned' }).Count -eq 2) 'pinned run records certificateCheck pinned for both endpoints'
+
+    # Same lab without pins: -SkipCertificateCheck, then neither pins nor the switch.
+    $runAgain = {
+        param([string]$Name, [string]$Extra)
+        $o = Join-Path $WorkDir $Name
+        Set-Content -Path (Join-Path $WorkDir "$Name.ps1") -Value @"
+`$c = New-Object System.Management.Automation.PSCredential('user', (ConvertTo-SecureString 'pass' -AsPlainText -Force))
+`$n = New-Object System.Management.Automation.PSCredential('auditor', (ConvertTo-SecureString 'S3cret!pw' -AsPlainText -Force))
+& '$app/vsat.ps1' -Cli -Server 127.0.0.1:18989 -NsxServer 127.0.0.1:18443 -Credential `$c -NsxCredential `$n $Extra -OutputPath '$o'
+exit `$LASTEXITCODE
+"@
+        & pwsh -NoProfile -File (Join-Path $WorkDir "$Name.ps1") *> (Join-Path $WorkDir "$Name.out")
+        return @{ exit = $LASTEXITCODE; dir = $o; console = (Get-Content -Raw (Join-Path $WorkDir "$Name.out")) }
+    }
+    $sk = & $runAgain 'skip' '-SkipCertificateCheck'
+    Write-Host "VSAT exit code (skip run): $($sk.exit)"
+    $skEv = Get-Content -Raw (Join-Path $sk.dir 'evidence.json') | ConvertFrom-Json
+    $skVc = @($skEv.scope.endpoints | Where-Object { $_.address -eq '127.0.0.1:18989' })[0]
+    $skNsx = @($skEv.scope.endpoints | Where-Object { $_.address -eq '127.0.0.1:18443' })[0]
+    Assert-It ($sk.exit -eq $exit) "skip run exit code matches the pinned run ($($sk.exit))"
+    Assert-It ($skVc.certificateCheck -eq 'off' -and $skNsx.certificateCheck -eq 'off') 'skip run records certificateCheck off for both endpoints'
+    Assert-It ($skVc.certificateSha256 -eq $fpVc) 'skip run records the vCenter fingerprint'
+    Assert-It ($skNsx.certificateSha256 -eq $fpNsx) 'skip run records the NSX fingerprint'
+    $skLog = Get-Content -Raw (Join-Path $sk.dir 'collection.log')
+    Assert-It ($skLog -match 'Certificate checking is OFF for 127\.0\.0\.1:18989' -and $skLog -match 'Certificate checking is OFF for 127\.0\.0\.1:18443') 'collection.log has a tls warn line for each endpoint'
+    Assert-It ([regex]::Matches($sk.console, 'OFF for vCenter, ESXi and NSX in this run').Count -eq 1) 'the run-wide red warning prints once'
+    Assert-It ((Get-Content -Raw (Join-Path $sk.dir 'report.html')) -match '"certificateCheck":"off"') 'report.html data carries certificateCheck off'
+    Assert-It (-not ($sk.console -match [regex]::Escape('S3cret!pw'))) 'NSX password absent from the skip run console'
+
+    $no = & $runAgain 'nocheck' ''
+    $noEv = Get-Content -Raw (Join-Path $no.dir 'evidence.json') | ConvertFrom-Json
+    Assert-It (@($noEv.scope.endpoints | Where-Object { $_.status -eq 'failed' -and $_.certificateCheck -eq 'trust-store' }).Count -eq 2) 'no pin, no switch: both endpoints fail with certificateCheck trust-store'
+    $ts = @((Get-Content -Raw (Join-Path $no.dir 'troubleshooting.txt')) -split '\r?\n')
+    $pinAt = [array]::FindIndex([string[]]$ts, [Predicate[string]] { param($l) $l -match 'vsat\S* .*-TrustedThumbprint' })
+    $skipLines = @($ts | Where-Object { $_ -match 'vsat\S* .*-SkipCertificateCheck' })
+    Assert-It ($skipLines.Count -eq 1 -and $pinAt -ge 0 -and [array]::IndexOf($ts, $skipLines[0]) -gt $pinAt) 'troubleshooting.txt: one -SkipCertificateCheck command, after the -TrustedThumbprint command'
 }
 finally {
     foreach ($p in @($vc, $mock)) { if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
