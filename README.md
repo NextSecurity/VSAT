@@ -298,7 +298,7 @@ Send `collection.log` and `troubleshooting.txt` to your VSAT support contact, ne
 - **TLS trust** can be pinned per endpoint with `-TrustedThumbprint "host=SHA256"`. VSAT **never changes the global PowerCLI certificate policy**.
 - **Hostile inventory content** is treated as untrusted. Reports use a strict CSP with hashes and safe DOM rendering. CSV formulas are neutralized. ZIP imports have size limits and path validation, and a zip with duplicate entry names is refused.
 - **Imported files** are bounded (32 MiB and 200 000 rows per file; every limit is in [docs/limitations.md](docs/limitations.md)) and a file holding a secret is rejected whole. Import makes no network call.
-- **Evidence signing** runs your own `ssh-keygen` for `-SignEvidence`, `-VerifyEvidence` and signed attestations. VSAT holds no keys and no signing code. It never writes the key path into the evidence package, `report.html` or `collection.log`; only the console and `troubleshooting.txt`, which stays outside the package, show it in rerun commands.
+- **Evidence signing** runs your own `ssh-keygen` for `-SignEvidence`, `-VerifyEvidence` and signed attestations. VSAT holds no keys and no signing code. The key path never appears in any output: rerun commands on the console, in `troubleshooting.txt`, `report.html` and `collection.log` show `<path to your signing key>` or `<key file>` instead.
 
 The full threat model and residual risks are in [docs/threat-model.md](docs/threat-model.md). Recommended least privileges are in [docs/privileges.md](docs/privileges.md).
 

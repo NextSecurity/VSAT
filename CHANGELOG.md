@@ -36,7 +36,7 @@ When a run fails, VSAT now says what failed and what to run next, and the log ho
 - An operator-approved NSX certificate pin is now written to `collection.log`.
 - Fixes found in testing before this release:
   - `collection.log` in `evidence.json` and `results.json` was a list inside a list. It is a plain list of entries again, as in 3.0.
-  - The signing key path reached `report.html` and the zip through the rerun commands. The report copy now shows `<path to your signing key>`.
+  - The signing key path reached `report.html` and the zip through the rerun commands. Every rerun command, on the console, in `troubleshooting.txt` and in `report.html`, now shows `<path to your signing key>`, and the key path never appears in any output.
   - When the output folder could not be created, the saved `collection.log` held only the environment block. It now holds the error and its detail block. A fatal error is logged as `[error]`, not `[debug]`.
   - A mistyped `-Replay` path now gets the package fix with a `Test-Path` command. An unknown problem in a replay or in the browser no longer starts with "Then, if it still fails".
   - A TLS cert that lists the host but is not trusted no longer reads "It names 127.0.0.1, not 127.0.0.1". It gets the untrusted-cert fix.

@@ -252,7 +252,7 @@ If you are helping someone over the phone, ask them to read you the title and th
 ==============================================================================
 ```
 
-The rerun command repeats the parameters you used, never a password. VSAT asks for credentials again. The copy in `report.html` shows the signing key as `<path to your signing key>` and your user folder as `<user>`.
+The rerun command repeats the parameters you used, never a password. VSAT asks for credentials again. Every copy shows the signing key as `<path to your signing key>`, on screen, in `troubleshooting.txt` and in `report.html`. The copy in `report.html` also shows your user folder as `<user>`.
 
 When reads were refused, the run still completes and the block says how many, names up to five of them, and says that the checks needing them show `UNKNOWN`. Before asking for more rights, find the area each name belongs to in [privileges.md](privileges.md). It lists rights by area, such as host configuration or appliance settings. Some areas need more than the documented role, and leaving them out is allowed.
 
