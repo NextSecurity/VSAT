@@ -6,6 +6,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-22
+
 ### Added
 
 - `-SkipCertificateCheck`: a last resort for a vCenter, ESXi or NSX endpoint whose TLS cert this machine does not trust and that has no `-TrustedThumbprint` pin. It applies to that run only and is never saved. A pin still wins, and a wrong pin still refuses. It cannot be combined with `-Guided`.
