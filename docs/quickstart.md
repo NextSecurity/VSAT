@@ -156,7 +156,7 @@ DNS does not resolve the names? Use the IP addresses in `-Server`, `-NsxServer` 
 
 ### Self-signed TLS cert
 
-A fresh vCenter or NSX Manager usually has a self-signed TLS cert. VSAT does not connect to it until you approve that exact cert. Cert checks stay on unless you pass `-SkipCertificateCheck` (see the end of this section).
+A fresh vCenter or NSX Manager usually has a self-signed TLS cert. By default VSAT only connects to a server whose TLS cert this machine trusts, or that you approved by its fingerprint. The last resort is `-SkipCertificateCheck` or the browser checkbox, for that run only (see the end of this section).
 
 The easy way is `-Guided`: it shows each fingerprint and asks you to type `YES`.
 

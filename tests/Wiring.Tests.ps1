@@ -199,6 +199,20 @@ Describe 'Skip certificate check wiring' {
         [void](Invoke-VsatMain -A @{ Cli = $true; NoBrowser = $true; SkipCertificateCheck = $true; NsxServer = @('nsx01.test'); Server = @('vc01.test'); OutputPath = (Join-Path $TestDrive 'skipcli2') })
         @($script:Seq) | Should -Be @('warning', 'prompt', 'prompt')
     }
+    It 'prints the run-wide warning before the prompt only when a vCenter or NSX target has no pin' {
+        $script:Seq = [System.Collections.Generic.List[string]]::new()
+        Mock Write-Host { if ("$Object" -match 'Certificate checking is OFF') { $script:Seq.Add('warning') } }
+        Mock Get-Credential { $script:Seq.Add('prompt'); $script:Cred }
+        Mock Read-Host { '' }
+        Mock Connect-VsatNsx { throw 'NSX rejected the login.' }
+        Mock Connect-VsatVSphere { throw 'vCenter rejected the login.' }
+        $pins = "vc01.test=$('ab' * 32)", "nsx01.test=$('cd' * 32)"
+        [void](Invoke-VsatMain -A @{ Cli = $true; NoBrowser = $true; SkipCertificateCheck = $true; TrustedThumbprint = $pins; Server = @('https://VC01.test/'); NsxServer = @('nsx01.test'); OutputPath = (Join-Path $TestDrive 'pinall') })
+        @($script:Seq) | Should -Be @('prompt', 'prompt')
+        $script:Seq.Clear(); $script:VsatPins = @{}; $script:VsatSessions = [ordered]@{}
+        [void](Invoke-VsatMain -A @{ Cli = $true; NoBrowser = $true; SkipCertificateCheck = $true; TrustedThumbprint = $pins[0]; Server = @('vc01.test'); NsxServer = @('nsx01.test'); OutputPath = (Join-Path $TestDrive 'pinone') })
+        @($script:Seq) | Should -Be @('prompt', 'warning', 'prompt')
+    }
     It 'prints no run-wide warning for a Hyper-V-only CLI run' {
         Mock Get-Credential { throw 'no vCenter or NSX prompt expected' }
         Mock Invoke-VsatPlatformCollection { }
@@ -224,7 +238,7 @@ Describe 'Skip certificate check wiring' {
         $script:Seen = [System.Collections.Generic.List[bool]]::new()
         Mock Connect-VsatNsx { $script:Seen.Add([bool]$SkipCertificateCheck); @{ address = $Address } }
         Mock Resolve-VsatEndpointAddress { }
-        $state = @{ mode = 'live'; endpoints = [System.Collections.ArrayList]::new() }
+        $state = @{ mode = 'live'; endpoints = [System.Collections.ArrayList]::new(); failedUnchecked = [ordered]@{} }
         $targets = @{}
         $cmd = @{ type = 'add-endpoint'; endpointType = 'nsx'; address = 'nsx01.test'; credential = $script:Cred; thumbprint = $null; skipCertificateCheck = $true }
         Invoke-VsatUiAddEndpoint -State $state -Targets $targets -Cmd $cmd

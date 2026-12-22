@@ -14,7 +14,7 @@ function Get-VsatScopeFile {
 }
 
 function Write-VsatSkipWarning {
-    # The run-wide -SkipCertificateCheck warning, once per run and only with a vCenter, ESXi or NSX target: before the first CLI password prompt, or at the first connect.
+    # The run-wide -SkipCertificateCheck warning, once per run and only with a vCenter, ESXi or NSX target: before the first CLI password prompt for an unpinned target, or at the first connect.
     if ($script:VsatSkipWarned) { return }
     $script:VsatSkipWarned = $true
     Write-VsatConsoleLine -Color Red -Text 'Certificate checking is OFF for vCenter, ESXi and NSX in this run (-SkipCertificateCheck). VSAT cannot tell the real server from an impostor, and it is about to send your password to whatever answers at each address. Use -TrustedThumbprint instead when you can check the fingerprint. VSAT does not save this setting.'
@@ -357,9 +357,11 @@ function Get-VsatCliTargets {
         $a = Read-Host 'vCenter or ESXi address'
         if ($a) { $srv = @($a.Trim()) }
     }
-    # The run-wide -SkipCertificateCheck warning comes before the first password prompt; Connect-VsatTarget covers passed-in credentials.
-    if (@($srv).Count -and -not $Credential) { if ($script:VsatSkipCertAll) { Write-VsatSkipWarning }; $Credential = Get-Credential -Message 'vCenter/ESXi credentials (read-only role). User: user@ad.example.com, DOMAIN\user or audit@vsphere.local' }
-    foreach ($s in @(@($srv) -split ',' | Where-Object { $_.Trim() } | ForEach-Object { ConvertTo-VsatEndpointAddress $_ } | Select-Object -Unique)) { $targets.Add(@{ type = 'vcenter'; address = $s; credential = $Credential }) }
+    $srv = @(@($srv) -split ',' | Where-Object { $_.Trim() } | ForEach-Object { ConvertTo-VsatEndpointAddress $_ } | Select-Object -Unique)
+    # The run-wide -SkipCertificateCheck warning comes before the first password prompt, and only if a target has no pin; Connect-VsatTarget covers passed-in credentials.
+    $unpinned = { param($list) $script:VsatSkipCertAll -and @($list | Where-Object { -not $script:VsatPins[$_.ToLowerInvariant()] }).Count }
+    if (@($srv).Count -and -not $Credential) { if (& $unpinned $srv) { Write-VsatSkipWarning }; $Credential = Get-Credential -Message 'vCenter/ESXi credentials (read-only role). User: user@ad.example.com, DOMAIN\user or audit@vsphere.local' }
+    foreach ($s in $srv) { $targets.Add(@{ type = 'vcenter'; address = $s; credential = $Credential }) }
     $declared = $false
     if ($Interactive -and @($nsx).Count -eq 0 -and -not $script:VsatArgs.NsxDeclaredAbsent -and -not (Get-VsatProp $Scope 'nsxDeclaredAbsent' $false)) {
         Write-Host 'NSX is a mandatory audit domain.' -ForegroundColor Cyan
@@ -367,8 +369,9 @@ function Get-VsatCliTargets {
         if ($a -eq 'none') { $declared = $true }
         elseif ($a) { $nsx = @($a.Trim()) }
     }
-    if (@($nsx).Count -and -not $NsxCred) { if ($script:VsatSkipCertAll) { Write-VsatSkipWarning }; $NsxCred = Get-Credential -Message 'NSX Manager credentials (Auditor role). User: user@ad.example.com or a local NSX user' }
-    foreach ($n in @(@($nsx) -split ',' | Where-Object { $_.Trim() } | ForEach-Object { ConvertTo-VsatEndpointAddress $_ } | Select-Object -Unique)) { $targets.Add(@{ type = 'nsx'; address = $n; credential = $NsxCred }) }
+    $nsx = @(@($nsx) -split ',' | Where-Object { $_.Trim() } | ForEach-Object { ConvertTo-VsatEndpointAddress $_ } | Select-Object -Unique)
+    if (@($nsx).Count -and -not $NsxCred) { if (& $unpinned $nsx) { Write-VsatSkipWarning }; $NsxCred = Get-Credential -Message 'NSX Manager credentials (Auditor role). User: user@ad.example.com or a local NSX user' }
+    foreach ($n in $nsx) { $targets.Add(@{ type = 'nsx'; address = $n; credential = $NsxCred }) }
     return @{ targets = @($targets); declaredAbsent = $declared }
 }
 
@@ -682,7 +685,8 @@ function Invoke-VsatUiAddEndpoint {
     param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)]$Targets, [Parameter(Mandatory)][hashtable]$Cmd)
     $addr = $Cmd.address
     $existing = @($State.endpoints | Where-Object { $_.address -eq $addr -and $_.type -eq $Cmd.endpointType })
-    foreach ($x in $existing) { $State.endpoints.Remove($x) }
+    # The old target goes with its row: a run must not use a sign-in the page no longer shows.
+    foreach ($x in $existing) { $State.endpoints.Remove($x); $Targets.Remove($x.id) }
     $entry = @{ id = ('ep-' + [guid]::NewGuid().ToString('N').Substring(0, 8)); type = $Cmd.endpointType; address = $addr; authenticated = $false; status = 'connecting'; error = $null; diagnosis = $null }
     [void]$State.endpoints.Add($entry)
     $target = @{ type = $Cmd.endpointType; address = $addr; credential = $Cmd.credential; thumbprint = $Cmd.thumbprint; skipCertificateCheck = [bool]$Cmd.skipCertificateCheck }
@@ -697,8 +701,11 @@ function Invoke-VsatUiAddEndpoint {
         $entry.error = $ep.errors[0]
         $entry.diagnosis = ConvertTo-VsatUiDiagnosis -Problems @($script:VsatProblems | Select-Object -Skip $n)
         $entry.status = 'failed'
+        # The password was sent without a certificate check: the next run's evidence must say so. No credential is kept.
+        if ($ep.certificateCheck -eq 'off') { $State.failedUnchecked["$($Cmd.endpointType)|$addr"] = $ep }
     }
     else {
+        $State.failedUnchecked.Remove("$($Cmd.endpointType)|$addr")
         $entry.authenticated = $true; $entry.status = 'authenticated'
         $Targets[$entry.id] = $target
     }
@@ -722,6 +729,8 @@ function Invoke-VsatUi {
     $state.nsx = @{ discovery = @{ status = 'unknown'; evidence = @(); managersDiscovered = @() }; declaredAbsent = [bool](Get-VsatProp $Scope 'nsxDeclaredAbsent' $false); coverageHint = 'Add an NSX Manager or declare that NSX is not deployed.' }
     $state.result = $null
     $state.diagnosis = $null
+    # "type|address" -> endpoint record of a failed sign-in with certificate checking off (main loop only).
+    $state.failedUnchecked = [ordered]@{}
     # Shown next to the fix steps: they point at collection.log in this folder.
     $state.outputDir = $OutputDir
     $state.reportHtml = $null
@@ -755,7 +764,7 @@ function Invoke-VsatUi {
                 'add-endpoint' { Invoke-VsatUiAddEndpoint -State $state -Targets $targets -Cmd $cmd }
                 'remove-endpoint' {
                     $x = @($state.endpoints | Where-Object { $_.id -eq $cmd.id })
-                    foreach ($e in $x) { $state.endpoints.Remove($e); if ($targets.Contains($e.id)) { $targets.Remove($e.id) } }
+                    foreach ($e in $x) { $state.endpoints.Remove($e); $state.failedUnchecked.Remove("$($e.type)|$($e.address)"); if ($targets.Contains($e.id)) { $targets.Remove($e.id) } }
                     Disconnect-VsatAll
                 }
                 'nsx' { $state.nsx.declaredAbsent = [bool]$cmd.declaredAbsent }
@@ -806,6 +815,11 @@ function Invoke-VsatUi {
                         else {
                             $ev = New-VsatEvidence -Mode live -Scope $sc
                             Set-VsatEngagementWindow -Evidence $ev -Engagement $engagement
+                            foreach ($f in @($state.failedUnchecked.Values)) {
+                                $ep = Add-VsatEndpoint -Evidence $ev -Type $f.type -Address $f.address
+                                foreach ($k in 'status', 'certificateCheck', 'certificateSha256') { $ep[$k] = $f[$k] }
+                                $ep.errors.AddRange($f.errors)
+                            }
                             Invoke-VsatLiveCollection -Evidence $ev -Targets @($targets.Values) -PostSteps (Get-VsatPostStepCount -CollectOnly:([bool]$state.collectOnly) -Baseline:([bool]$Baseline))
                         }
                         if ($state.collectOnly) {

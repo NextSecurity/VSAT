@@ -25,10 +25,11 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Fixed
 
 - report.html on a phone-width screen: the header wraps, and long addresses and fingerprints in the status banner and notices wrap instead of running off the right edge.
+- In the browser, if you sign in to an endpoint again and it fails, the run no longer uses the earlier sign-in.
 
 ### Security
 
-- With `-SkipCertificateCheck`, anyone who can answer at an endpoint address can read the password VSAT sends and feed it false data. VSAT never sets the process-wide .NET callback and never saves the change; see T8 in [docs/threat-model.md](docs/threat-model.md).
+- With `-SkipCertificateCheck`, anyone who can answer at an endpoint address can read the password VSAT sends and feed it false data. VSAT never sets the process-wide .NET callback and never saves the change; see T8 in [docs/threat-model.md](https://github.com/NextSecurity/VSAT/blob/master/docs/threat-model.md).
 
 ## [3.1.0] - 2026-12-21
 

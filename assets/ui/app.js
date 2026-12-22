@@ -264,7 +264,7 @@
         h('div', { class: 'field full' }, h('label', { for: id + '-thumb' }, 'Certificate thumbprint (SHA-256)'), thumb, h('span', { class: 'hint' }, 'Leave empty at first. If the certificate is self-signed or not trusted by this computer, the sign-in fails and VSAT shows its fingerprint. Compare it with what your browser shows for https://<address>, then paste it here.')),
         h('div', { class: 'field full' },
           h('div', { class: 'check-row' }, skip, h('label', { for: id + '-skipcert' }, 'Continue without checking the certificate (this run only)')),
-          h('span', { class: 'hint' }, skipLocked ? 'On for every endpoint: VSAT was started with -SkipCertificateCheck.' : 'VSAT will not confirm it is talking to the real server, and the report says so. Use the thumbprint field instead when you can.'))),
+          h('span', { class: 'hint' }, skipLocked ? 'On for every endpoint: VSAT was started with -SkipCertificateCheck. VSAT cannot tell it is talking to the real server.' : 'VSAT will not confirm it is talking to the real server, and the report says so. Use the thumbprint field instead when you can.'))),
       h('div', { class: 'actions' }, submit));
     on(form, 'submit', async function (e) {
       e.preventDefault();

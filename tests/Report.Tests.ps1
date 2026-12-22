@@ -110,7 +110,7 @@ Describe 'Diagnosis in the browser' {
     It 'puts the fix steps on a failed endpoint and keeps the raw message' {
         Mock Connect-VsatNsx { throw 'No such host is known.' }
         Mock Get-VsatCertificateInfo { $null }
-        $state = @{ mode = 'live'; endpoints = [System.Collections.ArrayList]::new() }
+        $state = @{ mode = 'live'; endpoints = [System.Collections.ArrayList]::new(); failedUnchecked = [ordered]@{} }
         $targets = [ordered]@{}
         Invoke-VsatUiAddEndpoint -State $state -Targets $targets -Cmd (New-TestEndpointCmd 'nsx01.test')
         $entry = $state.endpoints[0]
@@ -174,6 +174,56 @@ Describe 'Diagnosis in the browser' {
         @($script:VsatProgress.log | ForEach-Object { $_.message }) | Should -Not -Contain 'debug-only-line'
         @($script:VsatProgress.log | ForEach-Object { $_.message }) | Should -Contain 'info-line'
         @($script:VsatLog | ForEach-Object { $_.message }) | Should -Contain 'debug-only-line'
+    }
+}
+
+Describe 'Unchecked browser sign-in that fails reaches the run' {
+    BeforeEach {
+        $script:VsatPins = @{}; $script:VsatSessions = [ordered]@{}; $script:VsatProbedHosts = @{}; $script:VsatSkipCertAll = $false; $script:VsatSkipWarned = $false
+        $script:VsatLog.Clear(); Reset-VsatProblems
+        Mock Connect-VsatNsx { if ($SkipCertificateCheck) { $CertRecord.sha256 = 'ab' * 32 }; throw 'NSX returned 403 Forbidden.' }
+        Mock Resolve-VsatEndpointAddress { }
+        $script:Skip = New-TestEndpointCmd 'nsx01.test'; $script:Skip.skipCertificateCheck = $true
+        $script:Run = @{ type = 'run'; profile = 'standard' }
+    }
+    It 'records it as failed with check off in evidence, report and collection.log' {
+        $s = Start-TestUi -A @{ NoBrowser = $true; NsxDeclaredAbsent = $true } -Commands @($script:Skip, $script:Skip, $script:Run)
+        $eps = @((Get-Content -Raw (Join-Path $s.outputDir 'evidence.json') | ConvertFrom-Json).scope.endpoints)
+        $eps.Count | Should -Be 1
+        $eps[0].address | Should -Be 'nsx01.test'
+        $eps[0].status | Should -Be 'failed'
+        $eps[0].certificateCheck | Should -Be 'off'
+        $eps[0].certificateSha256 | Should -Be ('ab' * 32)
+        @($eps[0].errors)[0] | Should -Match '403'
+        $s.reportHtml | Should -Match '"certificateCheck":"off"'
+        Get-Content -Raw (Join-Path $s.outputDir 'collection.log') | Should -Match 'Certificate checking is OFF for nsx01\.test'
+    }
+    It 'forgets it when the endpoint is removed' {
+        Mock Invoke-VsatLiveCollection { $script:Seen = @($Evidence.scope.endpoints).Count }
+        $state = @{ mode = 'live'; endpoints = [System.Collections.ArrayList]::new(); failedUnchecked = [ordered]@{} }
+        Invoke-VsatUiAddEndpoint -State $state -Targets ([ordered]@{}) -Cmd $script:Skip
+        $state.failedUnchecked.Count | Should -Be 1
+        # The loop assigns the row id, so the remove command reads it when it is dequeued.
+        $remove = @{ type = 'remove-endpoint' }
+        Mock Invoke-VsatUiAddEndpoint { [void]$State.endpoints.Add(@{ id = 'ep-x'; type = 'nsx'; address = 'nsx01.test' }); $State.failedUnchecked['nsx|nsx01.test'] = @{ type = 'nsx'; address = 'nsx01.test' } }
+        $remove.id = 'ep-x'
+        $s = Start-TestUi -A @{ NoBrowser = $true; NsxDeclaredAbsent = $true } -Commands @($script:Skip, $remove, $script:Run)
+        $s.failedUnchecked.Count | Should -Be 0
+        $script:Seen | Should -Be 0
+    }
+    It 'forgets it after a later successful sign-in, and keeps no target after a later failed one' {
+        $state = @{ mode = 'live'; endpoints = [System.Collections.ArrayList]::new(); failedUnchecked = [ordered]@{} }
+        $targets = [ordered]@{}
+        Invoke-VsatUiAddEndpoint -State $state -Targets $targets -Cmd $script:Skip
+        Mock Connect-VsatNsx { @{ address = $Address } }
+        Invoke-VsatUiAddEndpoint -State $state -Targets $targets -Cmd $script:Skip
+        $state.failedUnchecked.Count | Should -Be 0
+        $targets.Count | Should -Be 1
+        $script:VsatSessions = [ordered]@{}
+        Mock Connect-VsatNsx { throw 'NSX returned 403 Forbidden.' }
+        Invoke-VsatUiAddEndpoint -State $state -Targets $targets -Cmd $script:Skip
+        $targets.Count | Should -Be 0
+        $state.failedUnchecked.Count | Should -Be 1
     }
 }
 

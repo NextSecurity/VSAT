@@ -277,7 +277,7 @@ Errors that PowerShell shows before VSAT starts, such as a mistyped parameter or
 
 ### Self-signed TLS cert
 
-VSAT does not connect to a vCenter or NSX Manager whose TLS cert this machine does not trust until you approve that exact cert. Cert checks stay on unless you pass `-SkipCertificateCheck`, the last resort below. Two ways to approve it:
+By default VSAT only connects to a vCenter or NSX Manager whose TLS cert this machine trusts, or that you approved by its fingerprint. The last resort is `-SkipCertificateCheck` or the `Continue without checking the certificate (this run only)` checkbox on the browser sign-in form. Either one applies to that run only. Two ways to approve a fingerprint:
 
 - Run `.\vsat.ps1 -Guided`. It shows each fingerprint and asks you to type `YES`.
 - Or run with `-Cli`. When the TLS certs are not trusted, the run ends with one command that approves all of them, with the real fingerprints filled in:
