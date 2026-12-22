@@ -205,6 +205,11 @@ Describe 'Self-signed vCenter and NSX in one run' {
             $cmds[0] | Should -Match ([regex]::Escape("-TrustedThumbprint 'vc01.test=$('c1' * 32)','nsx01.test=$('a2' * 32)'"))
             ($t -replace '\s+', ' ') | Should -Match 'Compare this fingerprint with what your browser shows for https://vc01\.test:'
             ($t -replace '\s+', ' ') | Should -Match 'Compare this fingerprint with what your browser shows for https://nsx01\.test:'
+            # One last-resort skip command for the run, after the one pin command.
+            $lines = @($t -split '\r?\n')
+            $skips = @($lines | Where-Object { $_ -match '^\s*\S*vsat\S* .*-SkipCertificateCheck' })
+            $skips.Count | Should -Be 1
+            [array]::IndexOf($lines, $skips[0]) | Should -BeGreaterThan ([array]::IndexOf($lines, $cmds[0]))
         }
     }
 }

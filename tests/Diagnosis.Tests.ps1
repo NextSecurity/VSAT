@@ -234,3 +234,62 @@ Describe 'Verifier findings before 3.1.0' {
         @($cmds | Select-Object -Unique).Count | Should -Be $cmds.Count
     }
 }
+
+Describe 'Last-resort -SkipCertificateCheck step' {
+    BeforeAll {
+        $script:Sha = 'ab' * 32
+        $script:Chain = 'The remote certificate is invalid according to the validation procedure: RemoteCertificateChainErrors'
+        function New-Tls([string]$Kind, [string]$Target = 'vc01.test', [switch]$NoSha) {
+            $f = @{ policyErrors = 'RemoteCertificateChainErrors'; issuer = "CN=$Target"; subject = "CN=$Target"; expired = $false }
+            if ($Kind -eq 'name') { $f.policyErrors = 'RemoteCertificateNameMismatch' }
+            if ($Kind -eq 'expired') { $f.expired = $true; $f.notAfter = '2025-01-01T00:00:00Z' }
+            if (-not $NoSha) { $f.sha256 = $script:Sha }
+            New-P $script:Chain -target $Target -type vcenter -facts $f
+        }
+    }
+    AfterEach { Remove-Item Env:\VSAT_HOME -ErrorAction SilentlyContinue; $script:VsatUiMode = $false }
+    It 'keeps -SkipCertificateCheck in a rerun the operator started with it' {
+        Get-VsatRerunCommand -A @{ Server = @('vc01.test'); SkipCertificateCheck = $true } | Should -Match ' -SkipCertificateCheck( |$)'
+        $env:VSAT_HOME = 'C:\VSAT\'
+        Get-VsatRerunCommand -A @{ Server = @('vc01.test'); SkipCertificateCheck = $true } | Should -Match '^\.\\VSAT\.cmd .* -SkipCertificateCheck( |$)'
+    }
+    It 'tls-untrusted, tls-name and tls-expired end with the skip step' {
+        foreach ($k in 'untrusted', 'name', 'expired') {
+            $b = @(Get-VsatDiagnosis -Problems @(New-Tls $k) -A @{ Server = @('vc01.test'); Cli = $true })[0]
+            $b.id | Should -Be "tls-$k"
+            $b.steps[-1] | Should -Match 'Last resort'
+            $b.steps[-1] | Should -Match '-SkipCertificateCheck'
+            $pin = [array]::FindIndex([string[]]$b.steps, [Predicate[string]] { param($x) $x -match '-TrustedThumbprint' })
+            $pin | Should -BeGreaterOrEqual 0
+            $pin | Should -BeLessThan ($b.steps.Count - 1)
+        }
+    }
+    It 'no skip step when the operator already used the switch' {
+        $b = @(Get-VsatDiagnosis -Problems @(New-Tls 'untrusted') -A @{ Server = @('vc01.test'); Cli = $true; SkipCertificateCheck = $true })
+        @($b.steps | Where-Object { $_ -match 'Last resort' }).Count | Should -Be 0
+    }
+    It 'no skip step for a host that already has a pin' {
+        $b = @(Get-VsatDiagnosis -Problems @(New-Tls 'untrusted') -A @{ Server = @('vc01.test'); Cli = $true; TrustedThumbprint = @("vc01.test=$('cd' * 32)") })
+        @($b.steps | Where-Object { $_ -match '-SkipCertificateCheck' }).Count | Should -Be 0
+    }
+    It 'no -Guided suggestion carries -SkipCertificateCheck' {
+        $A = @{ Server = @('vc01.test'); Cli = $true; SkipCertificateCheck = $true; TrustedThumbprint = @("vc01.test=$('cd' * 32)") }
+        $mm = New-P 'Certificate presented by vc01.test does not match the approved fingerprint; refusing to connect.' -target 'vc01.test' -type vcenter
+        $all = foreach ($p in @($mm, (New-Tls 'untrusted'), (New-Tls 'untrusted' -NoSha))) { @(Get-VsatDiagnosis -Problems @($p) -A $A) | ForEach-Object { $_.steps } }
+        @($all | Where-Object { $_ -match '-Guided' }).Count | Should -BeGreaterThan 0
+        @($all | Where-Object { $_ -match '-Guided' -and $_ -match '-SkipCertificateCheck' }).Count | Should -Be 0
+    }
+    It 'the doctor step drops -SkipCertificateCheck' {
+        Get-VsatDoctorStep @{ A = @{ Server = @('vc01.test'); SkipCertificateCheck = $true } } | Should -Not -Match 'SkipCertificateCheck'
+    }
+    It 'UI mode points at the checkbox' {
+        $script:VsatUiMode = $true
+        $blocks = @(Get-VsatDiagnosis -Problems @((New-Tls 'untrusted' -Target 'vc01.test'), (New-Tls 'untrusted' -Target 'vc02.test')) -A @{})
+        $blocks.Count | Should -Be 2
+        foreach ($b in $blocks) {
+            $b.steps[-1] | Should -Match 'Continue without checking the certificate'
+            $b.steps[-1] | Should -Match ([regex]::Escape($b.targets[0]))
+            $b.steps[-1] | Should -Not -Match 'vsat\.ps1|VSAT\.cmd|-SkipCertificateCheck'
+        }
+    }
+}

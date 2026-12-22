@@ -4,7 +4,7 @@
 # to call, so every line says what failed, why, and what to run next.
 
 # Only these parameters reach a rerun command, in this order, so credentials never appear.
-$script:VsatSafeParams = @('Server', 'NsxServer', 'NsxDeclaredAbsent', 'Demo', 'Replay', 'Receipt', 'VerifyEvidence', 'TrustedSigners', 'ScopeFile', 'Profile', 'OutputPath', 'Cli', 'Guided', 'CollectOnly', 'Redact', 'AuditPack', 'Baseline', 'TrustedThumbprint', 'EngagementStart', 'ImportEvidence', 'Scenario', 'Plan', 'SignEvidence', 'HyperVServer', 'HyperVEvidence', 'KvmServer', 'KvmUser', 'KvmEvidence', 'NoBrowser', 'Doctor')
+$script:VsatSafeParams = @('Server', 'NsxServer', 'NsxDeclaredAbsent', 'Demo', 'Replay', 'Receipt', 'VerifyEvidence', 'TrustedSigners', 'ScopeFile', 'Profile', 'OutputPath', 'Cli', 'Guided', 'CollectOnly', 'Redact', 'AuditPack', 'Baseline', 'TrustedThumbprint', 'SkipCertificateCheck', 'EngagementStart', 'ImportEvidence', 'Scenario', 'Plan', 'SignEvidence', 'HyperVServer', 'HyperVEvidence', 'KvmServer', 'KvmUser', 'KvmEvidence', 'NoBrowser', 'Doctor')
 $script:VsatTypeLabel = @{ nsx = 'NSX'; vcenter = 'vCenter'; esxi = 'ESXi'; kvm = 'KVM'; hyperv = 'Hyper-V' }
 $script:VsatTypeParam = @{ nsx = 'NsxServer'; vcenter = 'Server'; esxi = 'Server'; kvm = 'KvmServer'; hyperv = 'HyperVServer' }
 
@@ -94,7 +94,7 @@ function Get-VsatPinSteps {
     $s[0] = $Lead + $s[0]
     $when = if ($pins.Count -gt 1) { 'If they all match' } else { 'If it matches' }
     $s += New-VsatRunStep $C "$when, run this command. VSAT asks for the passwords again:" @{ TrustedThumbprint = @($pins | ForEach-Object { "$($_.target)=$($_.sha)" }) }
-    if ($Guided) { $s += "To check it step by step on screen instead, run:`n$(Get-VsatRerunCommand -A $C.A -Set @{ Guided = $true } -Remove 'Cli')" }
+    if ($Guided) { $s += "To check it step by step on screen instead, run:`n$(Get-VsatRerunCommand -A $C.A -Set @{ Guided = $true } -Remove 'Cli', 'SkipCertificateCheck')" }
     return $s
 }
 
@@ -115,7 +115,7 @@ function Get-VsatTlsSteps {
         $s.Add("Show the TLS certificate and its SHA-256 fingerprint:`n$($C.doctor)")
         $s.Add("On a machine with a browser, open $($t.url) and check that the TLS certificate shows the same fingerprint.")
         if ($C.ui) { $s.Add("If it matches, paste the fingerprint into the Certificate thumbprint field for $($t.target) on the browser page, then $($c.again).") }
-        else { $s.Add("If it matches, run this command and approve it on screen:`n$(Get-VsatRerunCommand -A $C.A -Set @{ Guided = $true } -Remove 'Cli')") }
+        else { $s.Add("If it matches, run this command and approve it on screen:`n$(Get-VsatRerunCommand -A $C.A -Set @{ Guided = $true } -Remove 'Cli', 'SkipCertificateCheck')") }
     }
     $san = if ($C.f.sansRaw) { ConvertTo-VsatSanList -Raw ([string]$C.f.sansRaw) } else { $null }
     $alt = if ($san -and $san.parsed) { @($san.dns)[0] } else { $null }
@@ -132,7 +132,21 @@ function Get-VsatTlsSteps {
     elseif ($NameMismatch -and $Chain) { $s.Add("$ca, or ask for a TLS certificate that names $($t.host).") }
     elseif ($NameMismatch) { $s.Add("To avoid the pin next time, ask for a TLS certificate that names $($t.host).") }
     else { $s.Add("$ca.") }
+    $skip = Get-VsatSkipStep $C
+    if ($skip) { $s.Add($skip) }
     return $s.ToArray()
+}
+
+function Get-VsatSkipStep {
+    # Last resort after the pin steps: -SkipCertificateCheck (CLI, once per run on the first TLS block)
+    # or the browser checkbox (every endpoint). None when the switch was used or a pin covers the host.
+    param($C)
+    if ($C.A.SkipCertificateCheck) { return $null }
+    $target = ([string]$C.t.target).ToLowerInvariant()
+    foreach ($p in @(@($C.A.TrustedThumbprint) | ForEach-Object { "$_" -split ',' })) { if (($p -split '=', 2)[0].Trim().ToLowerInvariant() -eq $target) { return $null } }
+    if ($C.ui) { return "Last resort, if you cannot check the fingerprint: tick Continue without checking the certificate for $($C.t.target) on the browser page, then $($C.again). VSAT then cannot tell the real $($C.t.label) from an impostor, and the report says the check was off." }
+    if ($C.skipAt -and $C.skipAt -ne $C.t.target) { return $null }
+    return (New-VsatRunStep $C 'Last resort, if you cannot check the fingerprint: run without checking certificates for this run. VSAT then cannot tell the real server from an impostor, and the report says the check was off:' @{ SkipCertificateCheck = $true } @('Guided'))
 }
 
 function Get-VsatPortTest {
@@ -144,7 +158,7 @@ function Get-VsatPortTest {
 function Get-VsatDoctorStep {
     # "Check this machine" step. v3 options cannot be combined with -Doctor, so they are left out.
     param($C, [string]$Lead = 'Check this machine again:')
-    return "$Lead`n$(Get-VsatRerunCommand -A $C.A -Set @{ Doctor = $true } -Remove (@($script:VsatV3Params) + 'TrustedSigners'))"
+    return "$Lead`n$(Get-VsatRerunCommand -A $C.A -Set @{ Doctor = $true } -Remove (@($script:VsatV3Params) + 'TrustedSigners', 'SkipCertificateCheck'))"
 }
 
 function Get-VsatLeafName {
@@ -263,7 +277,7 @@ $script:VsatDiagnosisCatalog = @(
             if ($c.ui) { return @($first, "Show the new fingerprint:`n$($c.doctor)", "Paste it into the Certificate thumbprint field for $($t.target) on the browser page, then $($c.again).") }
             $a2 = $c.A.Clone()
             $a2.TrustedThumbprint = @(@($c.A.TrustedThumbprint) | ForEach-Object { "$_" -split ',' } | Where-Object { $_.Trim() -and ($_.Trim() -split '=', 2)[0].ToLowerInvariant() -ne $t.target.ToLowerInvariant() })
-            @($first, "Read the new fingerprint and approve it on screen:`n$(Get-VsatRerunCommand -A $a2 -Set @{ Guided = $true } -Remove 'Cli')") } }
+            @($first, "Read the new fingerprint and approve it on screen:`n$(Get-VsatRerunCommand -A $a2 -Set @{ Guided = $true } -Remove 'Cli', 'SkipCertificateCheck')") } }
     @{ id = 'tls-expired'; types = $script:VsatTlsTypes; match = { param($c) $c.f.expired -eq $true -or $c.text -match 'NotTimeValid|certificate has expired' }
         title = { param($c) "$($c.who): the TLS certificate has expired" }
         why = { param($c) if ("$($c.f.notAfter)" -match '^\d{4}-\d{2}-\d{2}') { "it expired on $($Matches[0])." } else { 'it is past its end date.' } }
@@ -277,6 +291,8 @@ $script:VsatDiagnosisCatalog = @(
                 $s += "If it matches, paste this value into the Certificate thumbprint field for $($t.target) on the browser page, then $($c.again):`n$sha"
             }
             else { $s += "Until then you can pin it. Show its fingerprint, then check it in a browser on $($t.url):`n$($c.doctor)" }
+            $skip = Get-VsatSkipStep $c
+            if ($skip) { $s += $skip }
             $s } }
     @{ id = 'tls-name'; types = $script:VsatTlsTypes
         # Some platforms report NameMismatch next to ChainErrors although the certificate lists the host:
@@ -534,9 +550,12 @@ function Get-VsatDiagnosis {
             $pins[$i.bare.ToLowerInvariant()] = @{ target = $i.bare; url = $i.c.t.url; who = $i.c.who; sha = $sha.ToLowerInvariant() }
         }
     }
+    # The CLI skip step (Get-VsatSkipStep) goes once, in the block that holds the merged pin command.
+    $skipAt = if ($pins.Count) { @($pins.Values)[0].target } else { @($items | Where-Object { $_.bare -and $_.entry.id -in 'tls-name', 'tls-untrusted', 'tls-expired' } | ForEach-Object { $_.bare })[0] }
     foreach ($i in $items) {
         $p = $i.p; $c = $i.c; $entry = $i.entry; $bare = $i.bare
         $c.pins = @($pins.Values)
+        $c.skipAt = $skipAt
         $why = [string](& $entry.why $c)
         # Sentence case for prose only: a why that starts with a host name or a command keeps its case.
         if ($why -cmatch '^[a-z]+[ ,]') { $why = $why.Substring(0, 1).ToUpperInvariant() + $why.Substring(1) }
