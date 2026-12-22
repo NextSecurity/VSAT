@@ -140,6 +140,52 @@ Describe 'vCenter without a pin: inherited PowerCLI certificate policy' {
         { Connect-VsatVSphere -Address 'vc01.test' -Credential $script:Cred } | Should -Throw '*denied*'
         Should -Invoke Connect-VIServer -Exactly 0
     }
+    It 'skip sets Session Ignore, connects, restores, and records the fingerprint' {
+        Mock Get-VsatCertificateInfo { @{ sha256 = 'cd' * 32 } }
+        $rec = @{}
+        Connect-VsatVSphere -Address 'vc01.test' -Credential $script:Cred -SkipCertificateCheck -CertRecord $rec | Should -Be 'conn'
+        @($script:Order) | Should -Be @('Session=Ignore', 'connect', 'Session=Warn')
+        $rec.sha256 | Should -Be ('cd' * 32)
+        $rec.ContainsKey('check') | Should -BeFalse
+    }
+    It 'skip keeps the fingerprint when Connect-VIServer throws, and restores' {
+        Mock Get-VsatCertificateInfo { @{ sha256 = 'cd' * 32 } }
+        Mock Connect-VIServer { throw 'Cannot complete login due to an incorrect user name or password.' }
+        $rec = @{}
+        { Connect-VsatVSphere -Address 'vc01.test' -Credential $script:Cred -SkipCertificateCheck -CertRecord $rec } | Should -Throw '*incorrect user name*'
+        $rec.sha256 | Should -Be ('cd' * 32)
+        @($script:Order) | Should -Be @('Session=Ignore', 'Session=Warn')
+    }
+    It 'logs a warning when the restore fails' {
+        Mock Get-VsatCertificateInfo { @{ sha256 = 'cd' * 32 } }
+        Mock Set-PowerCLIConfiguration { Write-Error 'denied' } -ParameterFilter { $InvalidCertificateAction -eq 'Warn' }
+        $script:VsatLog.Clear()
+        Connect-VsatVSphere -Address 'vc01.test' -Credential $script:Cred -SkipCertificateCheck | Should -Be 'conn'
+        @($script:VsatLog | Where-Object { $_.level -eq 'warn' -and $_.source -eq 'tls' -and $_.message -match 'Could not restore PowerCLI InvalidCertificateAction' }).Count | Should -Be 1
+    }
+    It 'pin mismatch refuses even with skip' {
+        $script:VsatPins['vc01.test'] = 'ab' * 32
+        Mock Get-VsatCertificateInfo { @{ sha256 = 'cd' * 32 } }
+        { Connect-VsatVSphere -Address 'vc01.test' -Credential $script:Cred -SkipCertificateCheck } | Should -Throw '*does not match the approved fingerprint*'
+        Should -Invoke Connect-VIServer -Exactly 0
+    }
+    It 'skip works without the TLS helper' {
+        Mock Get-VsatCertificateInfo { $null }
+        $rec = @{ sha256 = $null }
+        Connect-VsatVSphere -Address 'vc01.test' -Credential $script:Cred -SkipCertificateCheck -CertRecord $rec | Should -Be 'conn'
+        Should -Invoke Connect-VIServer -Exactly 1
+        $rec.sha256 | Should -BeNullOrEmpty
+    }
+    It 'warns when the process-wide callback is set after the restore (Windows PowerShell 5.1)' -Skip:($PSVersionTable.PSEdition -ne 'Desktop') {
+        Mock Get-VsatCertificateInfo { @{ sha256 = 'cd' * 32 } }
+        $script:VsatLog.Clear()
+        try {
+            Mock Connect-VIServer { [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }; 'conn' }
+            Connect-VsatVSphere -Address 'vc01.test' -Credential $script:Cred -SkipCertificateCheck | Should -Be 'conn'
+            @($script:VsatLog | Where-Object { $_.level -eq 'warn' -and $_.source -eq 'tls' -and $_.message -match 'process-wide' }).Count | Should -Be 1
+        }
+        finally { [Net.ServicePointManager]::ServerCertificateValidationCallback = $null }
+    }
 }
 
 Describe 'Self-signed vCenter and NSX in one run' {

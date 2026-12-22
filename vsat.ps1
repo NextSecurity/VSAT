@@ -206,7 +206,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:VsatVersion = '3.1.0'
-$script:VsatBuildCommit = 'src-5ef59962eddb3b3f'
+$script:VsatBuildCommit = 'src-cedab1d8d648a0fa'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -1770,10 +1770,12 @@ function Import-VsatPowerCli {
 }
 
 function Connect-VsatVSphere {
-    param([Parameter(Mandatory)][string]$Address, [Parameter(Mandatory)][pscredential]$Credential)
+    # CertRecord: Connect-VsatTarget's record; this fills only sha256, before Connect-VIServer runs.
+    param([Parameter(Mandatory)][string]$Address, [Parameter(Mandatory)][pscredential]$Credential, [switch]$SkipCertificateCheck, [hashtable]$CertRecord)
     if (-not (Import-VsatPowerCli)) { throw 'PowerCLI is required for vCenter/ESXi collection. Run .\vsat.ps1 -Doctor.' }
     Register-VsatSecret $Credential.GetNetworkCredential().Password
     $pin = $script:VsatPins[$Address.ToLowerInvariant()]
+    $skip = [bool]$SkipCertificateCheck -and -not $pin
     $restore = $null; $changed = $false
     try {
         $restore = (Get-PowerCLIConfiguration -Scope Session).InvalidCertificateAction
@@ -1782,9 +1784,18 @@ function Connect-VsatVSphere {
             # then relax PowerCLI validation for this session scope only and restore it after.
             $cert = Get-VsatCertificateInfo -HostName $Address
             if (-not $cert -or $cert.sha256 -ne $pin) { throw "Certificate presented by $Address does not match the approved fingerprint; refusing to connect." }
+            if ($null -ne $CertRecord) { $CertRecord.sha256 = $cert.sha256 }
             Set-PowerCLIConfiguration -Scope Session -InvalidCertificateAction Ignore -Confirm:$false -ErrorAction Stop | Out-Null
             $changed = $true
             Write-VsatLog -Source 'tls' -Message "Using operator-approved certificate pin for $Address (session scope only)."
+        }
+        elseif ($skip) {
+            # -SkipCertificateCheck: PowerCLI does the bypass; the probe only records what was presented (best effort).
+            try { $cert = Get-VsatCertificateInfo -HostName $Address } catch { $cert = $null }
+            if ($null -ne $CertRecord -and $cert) { $CertRecord.sha256 = $cert.sha256 }
+            Set-PowerCLIConfiguration -Scope Session -InvalidCertificateAction Ignore -Confirm:$false -ErrorAction Stop | Out-Null
+            $changed = $true
+            Write-VsatLog -Source 'tls' -Message "Connecting to $Address without a certificate check (session scope only)."
         }
         else {
             # No pin: a User or AllUsers Warn/Ignore left by another tool (or VSAT 1.x) must not accept an untrusted certificate.
@@ -1803,7 +1814,13 @@ function Connect-VsatVSphere {
         }
     }
     finally {
-        if ($changed) { Set-PowerCLIConfiguration -Scope Session -InvalidCertificateAction $(if ($restore) { $restore } else { 'Unset' }) -Confirm:$false -ErrorAction SilentlyContinue | Out-Null }
+        if ($changed) {
+            try { Set-PowerCLIConfiguration -Scope Session -InvalidCertificateAction $(if ($restore) { $restore } else { 'Unset' }) -Confirm:$false -ErrorAction Stop | Out-Null }
+            catch { Write-VsatLog -Level warn -Source 'tls' -Message "Could not restore PowerCLI InvalidCertificateAction for this session after connecting to $Address; close this PowerShell window before using PowerCLI for anything else." }
+        }
+        if ($PSVersionTable.PSEdition -eq 'Desktop' -and $null -ne [Net.ServicePointManager]::ServerCertificateValidationCallback) {
+            Write-VsatLog -Level warn -Source 'tls' -Message "A process-wide .NET certificate callback is set after connecting to $Address. VSAT did not set it. Close this PowerShell window when the run ends."
+        }
     }
     return $conn
 }
