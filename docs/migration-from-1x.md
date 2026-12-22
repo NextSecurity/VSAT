@@ -11,7 +11,7 @@ VSAT 2.0 is a rewrite. The 1.x script is preserved unchanged at [`legacy/vsat-1.
 | Scope | Single connection | Multiple vCenter/ESXi endpoints, **mandatory NSX step**, credential-free scope file |
 | Output | Colored console text and `vsat.log` next to the script | `report.html`, JSON, CSV, `collection.log`, `manifest.json`, evidence package |
 | Exit code | Not meaningful | `0`/`1`/`2`/`3`/`4` (see [usage.md](usage.md#exit-codes)) |
-| Certificate handling | Ran `Set-PowerCLIConfiguration -Scope User -InvalidCertificateAction warn`, **persistently changing your PowerCLI settings** | Never changes PowerCLI configuration. Pin per endpoint with `-TrustedThumbprint`. |
+| TLS cert handling | Ran `Set-PowerCLIConfiguration -Scope User -InvalidCertificateAction warn`, **persistently changing your PowerCLI settings** | Never saves a PowerCLI configuration change. Pins and `-SkipCertificateCheck` use Session scope and restore it. Pin per endpoint with `-TrustedThumbprint`. |
 | Patches | Static ESXi 7.0.3 VIB list in `vmware/patches.json` | Dated advisory snapshot with build ranges |
 
 > **Cleanup tip:** 1.x left `InvalidCertificateAction` set to `Warn` at user scope. Inspect it with `Get-PowerCLIConfiguration -Scope User`. If you did not intend that setting, restore your preferred value with `Set-PowerCLIConfiguration -Scope User -InvalidCertificateAction <Fail|Prompt|Unset> -Confirm:$false`. VSAT 2.0 will not change it for you.

@@ -156,7 +156,7 @@ DNS does not resolve the names? Use the IP addresses in `-Server`, `-NsxServer` 
 
 ### Self-signed TLS cert
 
-A fresh vCenter or NSX Manager usually has a self-signed TLS cert. VSAT does not connect to it until you approve that exact cert. It never turns cert checks off.
+A fresh vCenter or NSX Manager usually has a self-signed TLS cert. VSAT does not connect to it until you approve that exact cert. Cert checks stay on unless you pass `-SkipCertificateCheck` (see the end of this section).
 
 The easy way is `-Guided`: it shows each fingerprint and asks you to type `YES`.
 
@@ -179,6 +179,8 @@ With `-Cli`, a run that fails on untrusted TLS certs ends with one command that 
 ```
 
 Copy the command from your own console, not from this page: it holds the real 64-character fingerprints. `.\vsat.ps1 -Doctor -Server <address>` prints the same `-TrustedThumbprint` value without starting a run.
+
+Cannot check the fingerprints? As a last resort, run with `-SkipCertificateCheck`. VSAT then connects without checking the TLS certs, for that run only. It cannot tell the real server from an impostor, so it warns before sending any password, and report.html lists the endpoints it did not check. In the browser, the same choice is the Continue without checking box on the sign-in form.
 
 ## Step 7: Read the output and send the results
 
@@ -280,8 +282,8 @@ The table lists the messages PowerShell shows before VSAT starts, messages from 
 | `Exception setting "TreatControlCAsInput": "The handle is invalid."` | VSAT before 2.8.0, started without a console input handle (ISE, remote session, some launchers) | Download 2.8.0 or later (step 3) |
 | `Invalid URI: The hostname could not be parsed.` (from PowerCLI) | VSAT before 2.8.0 with a URL such as `https://vc01/` in `-Server` | Download 2.8.0 or later (step 3). It accepts URLs. |
 | `No such host is known` (Windows wording; macOS says `nodename nor servname provided, or not known`) | The runner cannot resolve the name | `.\vsat.ps1 -Guided -Server 10.0.0.10 -NsxServer 10.0.0.20` (use the IP addresses) <!-- vsat:dns --> |
-| `The remote certificate is invalid according to the validation procedure: RemoteCertificateNameMismatch, RemoteCertificateChainErrors` | The TLS cert does not name the address you used (common with IP addresses), and this machine may not trust it either | `.\vsat.ps1 -Guided -Server <address>`, or `.\vsat.ps1 -Doctor -Server <address>` and add the printed `-TrustedThumbprint` value <!-- vsat:tls-name --> |
-| `The remote certificate is invalid according to the validation procedure: RemoteCertificateChainErrors` | This machine does not trust the TLS cert: it is self-signed, or signed by a CA this machine does not know | `.\vsat.ps1 -Doctor -Server <address>`, check the printed fingerprint against the one a browser shows, then add the printed `-TrustedThumbprint` value <!-- vsat:tls-untrusted --> |
+| `The remote certificate is invalid according to the validation procedure: RemoteCertificateNameMismatch, RemoteCertificateChainErrors` | The TLS cert does not name the address you used (common with IP addresses), and this machine may not trust it either | `.\vsat.ps1 -Guided -Server <address>`, or `.\vsat.ps1 -Doctor -Server <address>` and add the printed `-TrustedThumbprint` value. As a last resort: `-SkipCertificateCheck` (the report records it). <!-- vsat:tls-name --> |
+| `The remote certificate is invalid according to the validation procedure: RemoteCertificateChainErrors` | This machine does not trust the TLS cert: it is self-signed, or signed by a CA this machine does not know | `.\vsat.ps1 -Doctor -Server <address>`, check the printed fingerprint against the one a browser shows, then add the printed `-TrustedThumbprint` value. As a last resort: `-SkipCertificateCheck` (the report records it). <!-- vsat:tls-untrusted --> |
 | `Collection aborted: <reason>` | Collection stopped early. The summary lists each endpoint with the same reason. | Fix the reason shown, then run again. Details are in `collection.log` in the output folder. |
 | `NSX rejected the login. Check the password and the user name format: ...` | Wrong password, wrong name format, or no NSX role | Sign in as `jdoe@corp.example.com` or a local NSX user, check the password, and ask for the Auditor role <!-- vsat:login --> |
 | `The file ...\vsat.ps1 is not digitally signed. You cannot run this script on the current system.` (Windows wording) | Windows blocks downloaded scripts | `Unblock-File .\vsat.ps1; Set-ExecutionPolicy -Scope Process Bypass` |

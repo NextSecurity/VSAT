@@ -42,7 +42,7 @@ New to VSAT? The [quick start](quickstart.md) walks through every step with copy
 VSAT starts a local listener on `127.0.0.1` and opens your default browser. Use `-Port` to choose the port and `-NoBrowser` to print the URL without opening it. The URL contains a per-run token in its fragment (`#…`). Do not share it.
 
 1. **Launch.** A readiness summary.
-2. **Authenticate.** Add one or more vCenter or ESXi endpoints. VSAT prompts for credentials in the terminal where practical.
+2. **Authenticate.** Add one or more vCenter or ESXi endpoints. VSAT prompts for credentials in the terminal where practical. If you cannot check an untrusted TLS cert, tick `Continue without checking the certificate (this run only)` on the sign-in form; the report then lists that endpoint as not checked. When VSAT was started with `-SkipCertificateCheck`, the box shows ticked and locked.
 3. **NSX (mandatory).** Enter your NSX Manager(s), or confirm NSX is not deployed. VSAT shows what it discovered, such as a registered NSX extension in vCenter.
 4. **Review scope.** Check the discovered systems and exclusions. The profile defaults to `standard`.
 5. **Run.** Watch phase progress, object counts and plain-language errors. You can cancel.
@@ -94,6 +94,8 @@ Terminal mode has the same mandatory domains, statuses and findings, and does no
 | You type anything other than `YES` | `Stopped. Nothing was collected.` | `4` |
 
 `YES` is case-sensitive. A pin made by `-Guided` lasts for that run only. To repeat the run unattended, pass the same fingerprints with `-TrustedThumbprint`.
+
+`-Guided` cannot be combined with `-SkipCertificateCheck`.
 
 ### Progress output
 
@@ -192,6 +194,7 @@ Sources, all read-only: vCenter and ESXi events (`Get-VIEvent`, window start, at
 | `-Baseline <path>` | A previous `.vsat.zip` to compare against (drift) |
 | `-Redact` | Also write a redacted sharing copy with consistent pseudonyms |
 | `-TrustedThumbprint "host=SHA256"` | Pin an endpoint certificate. It applies only to that endpoint. For several endpoints, pass one comma-separated list: `-TrustedThumbprint "vc01=SHA256","nsx01=SHA256"`. The host must match the `-Server`/`-NsxServer` value exactly. `-Doctor` prints the value to use. |
+| `-SkipCertificateCheck` | Last resort for an untrusted vCenter, ESXi or NSX TLS cert. Connects without checking it, for this run only. A pin still wins. Cannot be combined with `-Guided`. The report lists the endpoints that were not checked. |
 | `-Cli` | Terminal-only workflow |
 | `-Guided` | Interactive terminal run (implies `-Cli`): addresses, certificate fingerprints, `YES` to pin, then credentials. See [`-Guided`](#-guided). |
 | `-Doctor` | Readiness check only |

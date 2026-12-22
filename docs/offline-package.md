@@ -58,7 +58,7 @@ VSAT-2.0.0-win-x64-offline/
 - `VSAT.cmd` starts `runtime\pwsh.exe` with `vsat.ps1`. It does **not** load user or machine profile scripts.
 - VSAT prepends the package's `./modules` folder to `PSModulePath` **for its own process only** and imports modules explicitly. VSAT performs no `Install-Module` and no global or user-scope installation, and it makes no registry or profile changes.
 - **Execution policy and application control are respected.** VSAT does not use `-ExecutionPolicy Bypass` to get around organizational policy. If your policy blocks unsigned scripts, VSAT reports this during the readiness check. Follow your organization's approval process, for example allow-listing by hash.
-- VSAT never changes PowerCLI's persisted configuration, including `InvalidCertificateAction`. Pin untrusted endpoint certificates per endpoint with `-TrustedThumbprint "host=SHA256"`.
+- VSAT never saves a change to PowerCLI's configuration, including `InvalidCertificateAction`. Pin untrusted endpoint TLS certs with `-TrustedThumbprint "host=SHA256"`, or as a last resort use `-SkipCertificateCheck` for one run.
 - Outputs are written under the package folder by default, or to `-OutputPath`, with restrictive permissions where supported.
 - VSAT contacts nothing except the endpoints you specify: no telemetry, no update checks and no external web resources.
 - `-SignEvidence` and `-VerifyEvidence` use the OpenSSH client already on the runner (`ssh-keygen` 8.1 or later, with `-Y`). The package does not include OpenSSH. Check its version with `ssh -V`; older Windows inbox clients (OpenSSH 7.7) lack `-Y`.

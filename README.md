@@ -277,7 +277,7 @@ Errors that PowerShell shows before VSAT starts, such as a mistyped parameter or
 
 ### Self-signed TLS cert
 
-VSAT does not connect to a vCenter or NSX Manager whose TLS cert this machine does not trust until you approve that exact cert. It never turns cert checks off. Two ways to approve it:
+VSAT does not connect to a vCenter or NSX Manager whose TLS cert this machine does not trust until you approve that exact cert. Cert checks stay on unless you pass `-SkipCertificateCheck`, the last resort below. Two ways to approve it:
 
 - Run `.\vsat.ps1 -Guided`. It shows each fingerprint and asks you to type `YES`.
 - Or run with `-Cli`. When the TLS certs are not trusted, the run ends with one command that approves all of them, with the real fingerprints filled in:
@@ -288,6 +288,8 @@ VSAT does not connect to a vCenter or NSX Manager whose TLS cert this machine do
 
   Before you run it, compare each fingerprint with what your browser shows for `https://<host>`. Details in [quickstart Step 6](docs/quickstart.md#self-signed-tls-cert).
 
+Last resort, if you cannot check the fingerprints: add `-SkipCertificateCheck`. VSAT connects without checking the TLS certs, for that run only. It warns before it sends any password, and report.html lists every endpoint it did not check.
+
 Send `collection.log` and `troubleshooting.txt` to your VSAT support contact, never to a public issue: they contain host names. See [SUPPORT.md](SUPPORT.md).
 
 ## Security model
@@ -295,7 +297,7 @@ Send `collection.log` and `troubleshooting.txt` to your VSAT support contact, ne
 - **Read-only by design.** vSphere is accessed through read cmdlets. NSX REST calls go through an enforced allowlist of GET requests, and the only POSTs allowed are session create and destroy. VSAT never auto-remediates.
 - **Local UI hardening.** The listener binds to loopback only. Each run gets a random token in the URL fragment. VSAT validates Host and Origin, requires a custom-header CSRF check and allows no CORS.
 - **Secrets** are kept in memory only and redacted from logs and outputs. VSAT does not use browser storage and never embeds credentials in reports.
-- **TLS trust** can be pinned per endpoint with `-TrustedThumbprint "host=SHA256"`. VSAT **never changes the global PowerCLI certificate policy**.
+- **TLS trust** can be pinned per endpoint with `-TrustedThumbprint "host=SHA256"`. As a last resort, `-SkipCertificateCheck` connects without checking, for that run only, and the report says so. VSAT **never saves a change to PowerCLI's TLS cert policy**.
 - **Hostile inventory content** is treated as untrusted. Reports use a strict CSP with hashes and safe DOM rendering. CSV formulas are neutralized. ZIP imports have size limits and path validation, and a zip with duplicate entry names is refused.
 - **Imported files** are bounded (32 MiB and 200 000 rows per file; every limit is in [docs/limitations.md](docs/limitations.md)) and a file holding a secret is rejected whole. Import makes no network call.
 - **Evidence signing** runs your own `ssh-keygen` for `-SignEvidence`, `-VerifyEvidence` and signed attestations. VSAT holds no keys and no signing code. The key path never appears in any output: rerun commands on the console, in `troubleshooting.txt`, `report.html` and `collection.log` show `<path to your signing key>` or `<key file>` instead.

@@ -6,6 +6,24 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+### Added
+
+- `-SkipCertificateCheck`: a last resort for a vCenter, ESXi or NSX endpoint whose TLS cert this machine does not trust and that has no `-TrustedThumbprint` pin. It applies to that run only and is never saved. A pin still wins, and a wrong pin still refuses. It cannot be combined with `-Guided`.
+- A `Continue without checking the certificate (this run only)` checkbox on the browser sign-in form. It shows ticked and locked when VSAT was started with the switch.
+- A red warning before VSAT sends a password to an endpoint it will not check, and a warn line for each such endpoint in `collection.log`.
+- Evidence fields `certificateCheck` (`trust-store`, `pinned` or `off`) and `certificateSha256` on every vCenter, ESXi and NSX endpoint, recorded on a failed connect too. The `-Redact` copy drops the fingerprint.
+- A red notice at the top of report.html that lists every endpoint VSAT did not check, with the fingerprint it saw, including failed connects.
+- A last-resort step with `-SkipCertificateCheck` at the end of the fix steps for untrusted, misnamed and expired TLS certs, after the pin steps. Rerun commands keep the switch when you passed it.
+
+### Changed
+
+- Evidence and audit-pack manifest schema 3.1 (additive; any 3.x reader accepts it).
+- The PowerCLI setting VSAT changes for a connect is restored with a checked call, and a failed restore is logged.
+
+### Security
+
+- With `-SkipCertificateCheck`, anyone who can answer at an endpoint address can read the password VSAT sends and feed it false data. VSAT never sets the process-wide .NET callback and never saves the change; see T8 in [docs/threat-model.md](docs/threat-model.md).
+
 ## [3.1.0] - 2026-12-21
 
 When a run fails, VSAT now says what failed and what to run next, and the log holds the detail of that exact failure.
