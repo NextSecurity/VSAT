@@ -8,6 +8,8 @@ Every finding shows the observed and expected values and the evidence it came fr
 
 No. It reads only. vSphere access uses read cmdlets. NSX calls go through an enforced allowlist: GET requests only, apart from creating and destroying the API session. VSAT writes mitigation guidance but never applies it. It also does not change your PowerCLI configuration, unlike 1.x.
 
+TLS cert checks stay on by default. For an endpoint this machine does not trust, pin its fingerprint: `-TrustedThumbprint`, `-Guided`, or the `Certificate thumbprint (SHA-256)` field in the browser. As a last resort, `-SkipCertificateCheck` turns the check off for vCenter, ESXi and NSX in that run only. VSAT warns before it sends any password, and evidence.json and report.html record each endpoint it did not check.
+
 ### Will a clean VSAT run make me CIS compliant?
 
 No. VSAT is not certified by or affiliated with CIS, VMware or Broadcom. Some controls are `MANUAL`, and a clean run is not evidence of compliance.

@@ -192,8 +192,19 @@ Describe 'Skip certificate check wiring' {
         Mock Get-Credential { $script:Seq.Add('prompt'); $script:Cred }
         Mock Read-Host { '' }
         Mock Connect-VsatNsx { throw 'NSX rejected the login.' }
+        Mock Connect-VsatVSphere { throw 'vCenter rejected the login.' }
         [void](Invoke-VsatMain -A @{ Cli = $true; NoBrowser = $true; SkipCertificateCheck = $true; NsxServer = @('nsx01.test'); Server = @(); OutputPath = (Join-Path $TestDrive 'skipcli') })
         @($script:Seq) | Should -Be @('warning', 'prompt')
+        $script:Seq.Clear()
+        [void](Invoke-VsatMain -A @{ Cli = $true; NoBrowser = $true; SkipCertificateCheck = $true; NsxServer = @('nsx01.test'); Server = @('vc01.test'); OutputPath = (Join-Path $TestDrive 'skipcli2') })
+        @($script:Seq) | Should -Be @('warning', 'prompt', 'prompt')
+    }
+    It 'prints no run-wide warning for a Hyper-V-only CLI run' {
+        Mock Get-Credential { throw 'no vCenter or NSX prompt expected' }
+        Mock Invoke-VsatPlatformCollection { }
+        [void](Invoke-VsatMain -A @{ Cli = $true; NoBrowser = $true; SkipCertificateCheck = $true; NsxDeclaredAbsent = $true; HyperVServer = @('hv01.test'); OutputPath = (Join-Path $TestDrive 'skiphv') })
+        Should -Invoke Invoke-VsatPlatformCollection -Exactly 1
+        @($script:Lines | Where-Object { $_ -match 'Certificate checking is OFF' }).Count | Should -Be 0
     }
     It 'the TLS helper warning does not claim the trust store is enforced when the switch is on' {
         Get-VsatTlsFallbackNote | Should -Match 'OS trust store is still enforced'

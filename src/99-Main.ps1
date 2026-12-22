@@ -14,7 +14,7 @@ function Get-VsatScopeFile {
 }
 
 function Write-VsatSkipWarning {
-    # The run-wide -SkipCertificateCheck warning, once per run: before the CLI credential prompts, or at the first connect.
+    # The run-wide -SkipCertificateCheck warning, once per run and only with a vCenter, ESXi or NSX target: before the first CLI password prompt, or at the first connect.
     if ($script:VsatSkipWarned) { return }
     $script:VsatSkipWarned = $true
     Write-VsatConsoleLine -Color Red -Text 'Certificate checking is OFF for vCenter, ESXi and NSX in this run (-SkipCertificateCheck). VSAT cannot tell the real server from an impostor, and it is about to send your password to whatever answers at each address. Use -TrustedThumbprint instead when you can check the fingerprint. VSAT does not save this setting.'
@@ -357,7 +357,8 @@ function Get-VsatCliTargets {
         $a = Read-Host 'vCenter or ESXi address'
         if ($a) { $srv = @($a.Trim()) }
     }
-    if (@($srv).Count -and -not $Credential) { $Credential = Get-Credential -Message 'vCenter/ESXi credentials (read-only role). User: user@ad.example.com, DOMAIN\user or audit@vsphere.local' }
+    # The run-wide -SkipCertificateCheck warning comes before the first password prompt; Connect-VsatTarget covers passed-in credentials.
+    if (@($srv).Count -and -not $Credential) { if ($script:VsatSkipCertAll) { Write-VsatSkipWarning }; $Credential = Get-Credential -Message 'vCenter/ESXi credentials (read-only role). User: user@ad.example.com, DOMAIN\user or audit@vsphere.local' }
     foreach ($s in @(@($srv) -split ',' | Where-Object { $_.Trim() } | ForEach-Object { ConvertTo-VsatEndpointAddress $_ } | Select-Object -Unique)) { $targets.Add(@{ type = 'vcenter'; address = $s; credential = $Credential }) }
     $declared = $false
     if ($Interactive -and @($nsx).Count -eq 0 -and -not $script:VsatArgs.NsxDeclaredAbsent -and -not (Get-VsatProp $Scope 'nsxDeclaredAbsent' $false)) {
@@ -366,7 +367,7 @@ function Get-VsatCliTargets {
         if ($a -eq 'none') { $declared = $true }
         elseif ($a) { $nsx = @($a.Trim()) }
     }
-    if (@($nsx).Count -and -not $NsxCred) { $NsxCred = Get-Credential -Message 'NSX Manager credentials (Auditor role). User: user@ad.example.com or a local NSX user' }
+    if (@($nsx).Count -and -not $NsxCred) { if ($script:VsatSkipCertAll) { Write-VsatSkipWarning }; $NsxCred = Get-Credential -Message 'NSX Manager credentials (Auditor role). User: user@ad.example.com or a local NSX user' }
     foreach ($n in @(@($nsx) -split ',' | Where-Object { $_.Trim() } | ForEach-Object { ConvertTo-VsatEndpointAddress $_ } | Select-Object -Unique)) { $targets.Add(@{ type = 'nsx'; address = $n; credential = $NsxCred }) }
     return @{ targets = @($targets); declaredAbsent = $declared }
 }
@@ -564,8 +565,6 @@ function Invoke-VsatMainBody {
             if ($A.NsxDeclaredAbsent) { if (-not $scope) { $scope = [ordered]@{} }; $scope.nsxDeclaredAbsent = $true }
             $interactive = $false
         }
-        # Before any credential prompt, so the operator can stop before typing a password.
-        if ($script:VsatSkipCertAll) { Write-VsatSkipWarning }
         $t = Get-VsatCliTargets -Servers $A.Server -NsxServers $A.NsxServer -Scope $scope -Credential $A.Credential -NsxCred $A.NsxCredential -Interactive:$interactive
         if ($t.declaredAbsent) { if (-not $scope) { $scope = [ordered]@{} }; $scope.nsxDeclaredAbsent = $true }
         # Start after every prompt: a live line would overwrite Read-Host text.

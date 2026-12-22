@@ -148,7 +148,7 @@ main:focus { outline: none; }
 .section { margin-top: 16px; }
 
 /* ---------- notices / banners ---------- */
-.notice { border: 1px solid var(--border); border-left-width: 4px; border-radius: var(--radius-sm); padding: 10px 14px; background: var(--surface); margin: 0 0 14px; }
+.notice { border: 1px solid var(--border); border-left-width: 4px; border-radius: var(--radius-sm); padding: 10px 14px; background: var(--surface); margin: 0 0 14px; overflow-wrap: anywhere; }
 .notice-warn { border-color: var(--warn-border); border-left-color: var(--warn); background: var(--warn-bg); }
 .notice-bad { border-color: var(--bad-border); border-left-color: var(--bad); background: var(--bad-bg); }
 .notice-info { border-left-color: var(--accent); background: var(--accent-soft); }
@@ -156,7 +156,7 @@ main:focus { outline: none; }
 .notice ul.plain { margin: 4px 0; padding-left: 18px; }
 .notice strong { display: block; margin-bottom: 2px; }
 
-.status-banner { display: grid; grid-template-columns: auto 1fr auto; gap: 18px; align-items: start; border-radius: var(--radius); padding: 18px 22px; border: 1px solid; border-left-width: 8px; margin-bottom: 16px; }
+.status-banner { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 18px; align-items: start; border-radius: var(--radius); padding: 18px 22px; border: 1px solid; border-left-width: 8px; margin-bottom: 16px; overflow-wrap: anywhere; }
 .status-banner .st-icon { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 1.3rem; color: #fff; }
 .status-banner .st-label { font-size: 1.35rem; font-weight: 750; letter-spacing: .01em; margin: 0 0 4px; }
 .status-banner ul { margin: 4px 0 0; }
@@ -397,9 +397,9 @@ dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
   .grid-3 > :last-child { grid-column: auto; }
   .wp-grid { grid-template-columns: 1fr; }
   .metric-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .status-banner { grid-template-columns: auto 1fr; }
+  .status-banner { grid-template-columns: auto minmax(0, 1fr); }
   .status-banner .st-side { grid-column: 1 / -1; text-align: left; }
-  .app-header { padding: 6px 16px; gap: 12px; }
+  .app-header { padding: 6px 16px; gap: 6px 12px; flex-wrap: wrap; }
   .run-meta { display: none; }
   main { padding: 16px 16px 40px; }
   .tabs { padding: 0 8px; }
