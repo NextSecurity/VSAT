@@ -98,3 +98,28 @@ Describe 'Failure wiring' {
         @($script:Lines | Select-Object -Skip ($r + 1) | Where-Object { $_.Trim() }).Count | Should -Be 0
     }
 }
+Describe 'Skip certificate check wiring' {
+    BeforeEach { Mock Write-Host { }; Reset-VsatProblems; $script:VsatPins = @{} }
+    AfterEach { $script:VsatSkipCertAll = $false; $script:VsatSkipWarned = $false; $script:VsatPins = @{} }
+    It 'declares -SkipCertificateCheck as a switch' {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'src/00-Header.ps1'), [ref]$null, [ref]$null)
+        $p = @($ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'SkipCertificateCheck' })
+        $p.Count | Should -Be 1
+        $p[0].StaticType | Should -Be ([switch])
+    }
+    It 'forwards -SkipCertificateCheck into Invoke-VsatMain' {
+        $line = @(Get-Content (Join-Path $script:RepoRoot 'build/Build-Vsat.ps1') | Where-Object { $_ -match 'foreach \(\$vsatOpt in' })
+        $line.Count | Should -Be 1
+        $line[0] | Should -Match "'SkipCertificateCheck'"
+    }
+    It 'refuses -Guided with -SkipCertificateCheck' {
+        Invoke-VsatMain -A @{ Guided = $true; SkipCertificateCheck = $true; Server = @('vc01.test'); OutputPath = $TestDrive } | Should -Be 3
+        $script:VsatProblems[-1].message | Should -Match '-Guided checks each certificate with you and -SkipCertificateCheck turns that check off'
+    }
+    It 'clears the run flags at the start of every Invoke-VsatMain' {
+        $script:VsatSkipCertAll = $true; $script:VsatSkipWarned = $true
+        [void](Invoke-VsatMain -A @{ Version = $true })
+        $script:VsatSkipCertAll | Should -BeFalse
+        $script:VsatSkipWarned | Should -BeFalse
+    }
+}

@@ -9,6 +9,8 @@ $script:VsatPins = @{}
 $script:VsatPinTypeLoaded = $false
 $script:VsatTlsType = $null
 $script:VsatTlsError = ''
+$script:VsatSkipCertAll = $false   # -SkipCertificateCheck: this run only, never saved
+$script:VsatSkipWarned = $false    # the run-wide red warning prints once per run
 $script:VsatRestAllowlist = @(
     @{ Method = 'POST';   Path = '/api/session/create' }    # NSX session login
     @{ Method = 'POST';   Path = '/api/session/destroy' }   # NSX session logout

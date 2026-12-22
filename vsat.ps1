@@ -61,7 +61,9 @@
 .PARAMETER Redact
     Also write a redacted sharing copy with consistent pseudonyms.
 .PARAMETER TrustedThumbprint
-    Per-endpoint certificate pin, "host=SHA256HEX". Never weakens global TLS validation.
+    Per-endpoint certificate pin, "host=SHA256HEX". Checked on every connection.
+.PARAMETER SkipCertificateCheck
+    Last resort for an untrusted vCenter, ESXi or NSX certificate: connect without checking it, for this run only. A -TrustedThumbprint pin still wins. The report lists the endpoints that were not checked.
 .PARAMETER Port
     Loopback port for the local UI. 0 selects a free port.
 .PARAMETER NoBrowser
@@ -168,6 +170,7 @@ param(
     [string]$Baseline,
     [switch]$Redact,
     [string[]]$TrustedThumbprint,
+    [switch]$SkipCertificateCheck,
     [ValidateRange(0, 65535)]
     [int]$Port = 0,
     [switch]$NoBrowser,
@@ -203,7 +206,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:VsatVersion = '3.1.0'
-$script:VsatBuildCommit = 'src-744bd9ee645cca97'
+$script:VsatBuildCommit = 'src-358619c6e149f834'
 
 # ---- src/10-Util.ps1 ----
 #region Util
@@ -1418,6 +1421,8 @@ $script:VsatPins = @{}
 $script:VsatPinTypeLoaded = $false
 $script:VsatTlsType = $null
 $script:VsatTlsError = ''
+$script:VsatSkipCertAll = $false   # -SkipCertificateCheck: this run only, never saved
+$script:VsatSkipWarned = $false    # the run-wide red warning prints once per run
 $script:VsatRestAllowlist = @(
     @{ Method = 'POST';   Path = '/api/session/create' }    # NSX session login
     @{ Method = 'POST';   Path = '/api/session/destroy' }   # NSX session logout
@@ -13146,7 +13151,7 @@ function Invoke-VsatMain {
     # A fatal error prints one line, then the diagnosis; a run that stopped before its output folder
     # existed saves collection.log first, so troubleshooting.txt has a folder to go to.
     param([hashtable]$A)
-    Reset-VsatProblems; $script:VsatDiagnosisShown = $false; $script:VsatLogFile = $null; $script:VsatUiMode = $false; $script:VsatProbedHosts = @{}; $script:VsatStage = $null
+    Reset-VsatProblems; $script:VsatDiagnosisShown = $false; $script:VsatLogFile = $null; $script:VsatUiMode = $false; $script:VsatProbedHosts = @{}; $script:VsatStage = $null; $script:VsatSkipCertAll = $false; $script:VsatSkipWarned = $false
     $code = $null; $fatal = $false; $returned = $false
     try { $code = Invoke-VsatMainBody -A $A; $returned = $true; return $code }
     catch {
@@ -13186,7 +13191,13 @@ function Invoke-VsatMainBody {
         Add-VsatProblem -Phase arguments -Id $id -Message $v3Error
         Write-Host (" {0}" -f (Protect-VsatText $v3Error)) -ForegroundColor Red; return 3
     }
+    if ($A.Guided -and $A.SkipCertificateCheck) {
+        $m = '-Guided checks each certificate with you and -SkipCertificateCheck turns that check off. Use one of them.'
+        Add-VsatProblem -Phase arguments -Id arguments -Message $m
+        Write-Host (" {0}" -f $m) -ForegroundColor Red; return 3
+    }
     Register-VsatPins $A.TrustedThumbprint
+    $script:VsatSkipCertAll = [bool]$A.SkipCertificateCheck
     $profileName = if ($A.Profile) { $A.Profile } else { 'standard' }
     Initialize-VsatProgress
     $script:VsatStage = 'scope'
@@ -38130,7 +38141,7 @@ if (-not $LibraryMode) {
         Cli = [bool]$Cli; Doctor = [bool]$Doctor; Replay = $Replay; Baseline = $Baseline; Redact = [bool]$Redact
         TrustedThumbprint = $TrustedThumbprint; Port = $Port; NoBrowser = [bool]$NoBrowser; Demo = [bool]$Demo; Version = [bool]$Version
     }
-    foreach ($vsatOpt in 'HyperVServer', 'HyperVCredential', 'HyperVEvidence', 'ExportCollector', 'KvmServer', 'KvmUser', 'KvmEvidence', 'EngagementStart', 'CollectOnly', 'Receipt', 'AuditPack', 'Guided', 'ImportEvidence', 'Scenario', 'Plan', 'VerifyEvidence', 'SignEvidence', 'TrustedSigners') {
+    foreach ($vsatOpt in 'HyperVServer', 'HyperVCredential', 'HyperVEvidence', 'ExportCollector', 'KvmServer', 'KvmUser', 'KvmEvidence', 'EngagementStart', 'CollectOnly', 'Receipt', 'AuditPack', 'Guided', 'ImportEvidence', 'Scenario', 'Plan', 'VerifyEvidence', 'SignEvidence', 'TrustedSigners', 'SkipCertificateCheck') {
         $vsatVar = Get-Variable -Name $vsatOpt -Scope Script -ErrorAction SilentlyContinue
         if ($vsatVar) { $vsatArgs[$vsatOpt] = $vsatVar.Value }
     }

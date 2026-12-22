@@ -43,7 +43,9 @@
 .PARAMETER Redact
     Also write a redacted sharing copy with consistent pseudonyms.
 .PARAMETER TrustedThumbprint
-    Per-endpoint certificate pin, "host=SHA256HEX". Never weakens global TLS validation.
+    Per-endpoint certificate pin, "host=SHA256HEX". Checked on every connection.
+.PARAMETER SkipCertificateCheck
+    Last resort for an untrusted vCenter, ESXi or NSX certificate: connect without checking it, for this run only. A -TrustedThumbprint pin still wins. The report lists the endpoints that were not checked.
 .PARAMETER Port
     Loopback port for the local UI. 0 selects a free port.
 .PARAMETER NoBrowser
@@ -150,6 +152,7 @@ param(
     [string]$Baseline,
     [switch]$Redact,
     [string[]]$TrustedThumbprint,
+    [switch]$SkipCertificateCheck,
     [ValidateRange(0, 65535)]
     [int]$Port = 0,
     [switch]$NoBrowser,

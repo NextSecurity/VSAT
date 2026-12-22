@@ -360,7 +360,7 @@ function Invoke-VsatMain {
     # A fatal error prints one line, then the diagnosis; a run that stopped before its output folder
     # existed saves collection.log first, so troubleshooting.txt has a folder to go to.
     param([hashtable]$A)
-    Reset-VsatProblems; $script:VsatDiagnosisShown = $false; $script:VsatLogFile = $null; $script:VsatUiMode = $false; $script:VsatProbedHosts = @{}; $script:VsatStage = $null
+    Reset-VsatProblems; $script:VsatDiagnosisShown = $false; $script:VsatLogFile = $null; $script:VsatUiMode = $false; $script:VsatProbedHosts = @{}; $script:VsatStage = $null; $script:VsatSkipCertAll = $false; $script:VsatSkipWarned = $false
     $code = $null; $fatal = $false; $returned = $false
     try { $code = Invoke-VsatMainBody -A $A; $returned = $true; return $code }
     catch {
@@ -400,7 +400,13 @@ function Invoke-VsatMainBody {
         Add-VsatProblem -Phase arguments -Id $id -Message $v3Error
         Write-Host (" {0}" -f (Protect-VsatText $v3Error)) -ForegroundColor Red; return 3
     }
+    if ($A.Guided -and $A.SkipCertificateCheck) {
+        $m = '-Guided checks each certificate with you and -SkipCertificateCheck turns that check off. Use one of them.'
+        Add-VsatProblem -Phase arguments -Id arguments -Message $m
+        Write-Host (" {0}" -f $m) -ForegroundColor Red; return 3
+    }
     Register-VsatPins $A.TrustedThumbprint
+    $script:VsatSkipCertAll = [bool]$A.SkipCertificateCheck
     $profileName = if ($A.Profile) { $A.Profile } else { 'standard' }
     Initialize-VsatProgress
     $script:VsatStage = 'scope'
